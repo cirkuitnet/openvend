@@ -1,0 +1,234 @@
+import type { ColumnType, Generated, Insertable, Selectable, Updateable } from 'kysely';
+
+type Timestamp = ColumnType<Date, Date | string, Date | string>;
+type CreatedAt = ColumnType<Date, Date | string | undefined, never>;
+type UpdatedAt = ColumnType<Date, Date | string | undefined, Date | string>;
+/** jsonb: pg parses it on read; we serialize on write. */
+type Json<T> = ColumnType<T, string, string>;
+type JsonDefault<T> = ColumnType<T, string | undefined, string>;
+
+export type ItemStatus = 'draft' | 'active' | 'sold' | 'archived';
+export type AccountStatus = 'connected' | 'needs_auth' | 'paused';
+export type ListingStatus = 'active' | 'sold' | 'ended' | 'draft' | 'unknown';
+export type LinkState = 'linked' | 'review' | 'ignored';
+export type SaleSource = 'api' | 'worker' | 'manual';
+export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+export type Executor = 'server' | 'worker';
+
+export interface MatchCandidate {
+  itemId: string;
+  score: number;
+  reasons: string[];
+}
+
+export interface AppUserTable {
+  id: Generated<string>;
+  email: string;
+  name: string;
+  password_hash: string;
+  is_admin: Generated<boolean>;
+  created_at: CreatedAt;
+}
+
+export interface SessionTable {
+  id: Generated<string>;
+  user_id: string;
+  token_hash: string;
+  created_at: CreatedAt;
+  last_used_at: UpdatedAt;
+  expires_at: Timestamp;
+}
+
+export interface ItemTable {
+  id: Generated<string>;
+  sku: string | null;
+  title: string;
+  description: Generated<string>;
+  price_cents: number | null;
+  cost_cents: number | null;
+  currency: Generated<string>;
+  quantity: Generated<number>;
+  condition: string | null;
+  brand: string | null;
+  size: string | null;
+  category: string | null;
+  notes: Generated<string>;
+  status: Generated<ItemStatus>;
+  sold_at: Timestamp | null;
+  created_at: CreatedAt;
+  updated_at: UpdatedAt;
+}
+
+export interface PhotoTable {
+  id: Generated<string>;
+  item_id: string;
+  position: Generated<number>;
+  storage_key: string | null;
+  source_url: string | null;
+  content_type: string | null;
+  bytes: number | null;
+  sha256: string | null;
+  created_at: CreatedAt;
+}
+
+export interface MarketplaceAccountTable {
+  id: Generated<string>;
+  marketplace: string;
+  label: string;
+  external_user_id: string | null;
+  status: Generated<AccountStatus>;
+  status_reason: string | null;
+  credentials: Buffer | null;
+  settings: JsonDefault<Record<string, unknown>>;
+  sales_checked_until: Timestamp | null;
+  last_import_at: Timestamp | null;
+  created_at: CreatedAt;
+  updated_at: UpdatedAt;
+}
+
+export interface ListingTable {
+  id: Generated<string>;
+  account_id: string;
+  marketplace: string;
+  item_id: string | null;
+  link_state: LinkState;
+  match_candidates: JsonDefault<MatchCandidate[]>;
+  external_id: string;
+  url: string | null;
+  status: ListingStatus;
+  title: string;
+  price_cents: number | null;
+  currency: string | null;
+  quantity: number | null;
+  sku: string | null;
+  data: JsonDefault<Record<string, unknown>>;
+  delist_requested_at: Timestamp | null;
+  listed_at: Timestamp | null;
+  first_seen_at: CreatedAt;
+  last_seen_at: UpdatedAt;
+  ended_at: Timestamp | null;
+  sold_at: Timestamp | null;
+  created_at: CreatedAt;
+  updated_at: UpdatedAt;
+}
+
+export interface SaleEventTable {
+  id: Generated<string>;
+  item_id: string | null;
+  listing_id: string | null;
+  account_id: string | null;
+  marketplace: string | null;
+  source: SaleSource;
+  external_order_id: string | null;
+  external_line_id: string | null;
+  quantity: Generated<number>;
+  price_cents: number | null;
+  currency: string | null;
+  cancelled: Generated<boolean>;
+  sold_at: Timestamp;
+  created_at: CreatedAt;
+}
+
+export interface JobTable {
+  id: Generated<string>;
+  type: string;
+  executor: Executor;
+  marketplace: string | null;
+  account_id: string | null;
+  item_id: string | null;
+  listing_id: string | null;
+  payload: JsonDefault<Record<string, unknown>>;
+  result: Json<Record<string, unknown> | null> | null;
+  error: Json<Record<string, unknown> | null> | null;
+  status: Generated<JobStatus>;
+  priority: Generated<number>;
+  attempts: Generated<number>;
+  max_attempts: Generated<number>;
+  run_after: ColumnType<Date, Date | string | undefined, Date | string>;
+  dedupe_key: string | null;
+  lease_owner: string | null;
+  lease_expires_at: Timestamp | null;
+  created_at: CreatedAt;
+  started_at: Timestamp | null;
+  finished_at: Timestamp | null;
+  updated_at: UpdatedAt;
+}
+
+export interface WorkerTable {
+  id: Generated<string>;
+  name: string;
+  kind: 'browser' | 'extension';
+  token_hash: string;
+  account_ids: string[] | null;
+  capabilities: JsonDefault<unknown[]>;
+  last_seen_at: Timestamp | null;
+  created_at: CreatedAt;
+  revoked_at: Timestamp | null;
+}
+
+export interface ImportRunTable {
+  id: Generated<string>;
+  account_id: string;
+  job_id: string | null;
+  complete: boolean;
+  stats: Json<ImportStats>;
+  created_at: CreatedAt;
+}
+
+export interface ImportStats {
+  seen: number;
+  updated: number;
+  linkedBySku: number;
+  createdItems: number;
+  needsReview: number;
+  ended: number;
+  sold: number;
+}
+
+export interface AlertTable {
+  id: Generated<string>;
+  kind: string;
+  message: string;
+  account_id: string | null;
+  item_id: string | null;
+  listing_id: string | null;
+  job_id: string | null;
+  created_at: CreatedAt;
+  resolved_at: Timestamp | null;
+}
+
+export interface OauthStateTable {
+  state: string;
+  marketplace: string;
+  user_id: string;
+  account_id: string | null;
+  created_at: CreatedAt;
+  expires_at: Timestamp;
+}
+
+export interface DB {
+  app_user: AppUserTable;
+  session: SessionTable;
+  item: ItemTable;
+  photo: PhotoTable;
+  marketplace_account: MarketplaceAccountTable;
+  listing: ListingTable;
+  sale_event: SaleEventTable;
+  job: JobTable;
+  worker: WorkerTable;
+  import_run: ImportRunTable;
+  alert: AlertTable;
+  oauth_state: OauthStateTable;
+}
+
+export type Item = Selectable<ItemTable>;
+export type NewItem = Insertable<ItemTable>;
+export type ItemUpdate = Updateable<ItemTable>;
+export type Photo = Selectable<PhotoTable>;
+export type Account = Selectable<MarketplaceAccountTable>;
+export type Listing = Selectable<ListingTable>;
+export type Job = Selectable<JobTable>;
+export type Worker = Selectable<WorkerTable>;
+export type SaleEvent = Selectable<SaleEventTable>;
+export type Alert = Selectable<AlertTable>;
+export type AppUser = Selectable<AppUserTable>;

@@ -1,0 +1,139 @@
+import multipart from '@fastify/multipart';
+import swagger from '@fastify/swagger';
+import swaggerUi from '@fastify/swagger-ui';
+import Fastify, { type FastifyInstance } from 'fastify';
+import {
+  type ZodTypeProvider,
+  hasZodFastifySchemaValidationErrors,
+  jsonSchemaTransform,
+  serializerCompiler,
+  validatorCompiler,
+} from 'fastify-type-provider-zod';
+import type { Config } from './config.js';
+import type { Database } from './db/index.js';
+import { HttpError } from './http/auth.js';
+import { Importer } from './inventory/importer.js';
+import { MAX_PHOTO_BYTES, PhotoStore } from './inventory/photos.js';
+import { ConflictError, InventoryService, NotFoundError } from './inventory/service.js';
+import { JobQueue } from './jobs/queue.js';
+import { ServerJobRunner } from './jobs/runner.js';
+import { Scheduler } from './jobs/scheduler.js';
+import { JobService } from './jobs/service.js';
+import { Sealer } from './lib/crypto.js';
+import { EbayAdapter } from './marketplaces/ebay/adapter.js';
+import { MarketplaceRegistry, facebookDescriptor } from './marketplaces/registry.js';
+import { accountRoutes } from './routes/accounts.js';
+import { authRoutes } from './routes/auth.js';
+import { ebayRoutes } from './routes/ebay.js';
+import { itemRoutes } from './routes/items.js';
+import { jobRoutes } from './routes/jobs.js';
+import { listingRoutes } from './routes/listings.js';
+import { workerRoutes } from './routes/workers.js';
+
+export interface Services {
+  config: Config;
+  db: Database;
+  sealer: Sealer;
+  queue: JobQueue;
+  registry: MarketplaceRegistry;
+  inventory: InventoryService;
+  importer: Importer;
+  jobs: JobService;
+  photos: PhotoStore;
+  ebay: EbayAdapter | null;
+  fetch: typeof fetch;
+}
+
+export function createServices(config: Config, db: Database, fetchImpl: typeof fetch = fetch): Services {
+  const sealer = new Sealer(config.SECRET_KEY);
+  const queue = new JobQueue(db);
+  const registry = new MarketplaceRegistry();
+  const ebay = config.ebay ? new EbayAdapter({ config: config.ebay, db, sealer, fetch: fetchImpl }) : null;
+  if (ebay) registry.registerServerAdapter(ebay);
+  registry.registerWorkerMarketplace(facebookDescriptor);
+  const inventory = new InventoryService(db, queue, registry);
+  const importer = new Importer(inventory);
+  const jobs = new JobService(db, queue, registry, inventory, importer);
+  const photos = new PhotoStore(db, config.UPLOAD_DIR, fetchImpl);
+  return { config, db, sealer, queue, registry, inventory, importer, jobs, photos, ebay, fetch: fetchImpl };
+}
+
+
+export async function buildApp(services: Services): Promise<{
+  app: FastifyInstance;
+  runner: ServerJobRunner;
+  scheduler: Scheduler;
+}> {
+  const { config } = services;
+  const app = Fastify({
+    logger: config.LOG_LEVEL === 'silent' ? false : { level: config.LOG_LEVEL },
+    trustProxy: true,
+    bodyLimit: 5 * 1024 * 1024,
+  }).withTypeProvider<ZodTypeProvider>();
+
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+  app.decorateRequest('user', null);
+  app.decorateRequest('worker', null);
+
+  app.setErrorHandler((error, req, reply) => {
+    const err = error as Error & { statusCode?: number; code?: string };
+    if (hasZodFastifySchemaValidationErrors(err)) {
+      return reply.code(400).send({
+        error: 'validation',
+        message: 'Request is invalid',
+        issues: err.validation.map((v) => ({ path: v.instancePath, message: v.message })),
+      });
+    }
+    if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: 'http', message: err.message });
+    if (err instanceof NotFoundError) return reply.code(404).send({ error: 'not_found', message: err.message });
+    if (err instanceof ConflictError) return reply.code(409).send({ error: 'conflict', message: err.message });
+    const pgCode = err.code;
+    if (pgCode === '23505') return reply.code(409).send({ error: 'conflict', message: 'Already exists' });
+    if (pgCode === '23503') return reply.code(409).send({ error: 'conflict', message: 'Still referenced' });
+    const status = err.statusCode;
+    if (status && status < 500) return reply.code(status).send({ error: 'http', message: err.message });
+    req.log.error({ err }, 'request failed');
+    return reply.code(500).send({ error: 'internal', message: 'Internal error' });
+  });
+
+  await app.register(multipart, { limits: { fileSize: MAX_PHOTO_BYTES, files: 20 } });
+  await app.register(swagger, {
+    openapi: {
+      info: {
+        title: 'OpenVend API',
+        version: '0.1.0',
+        description: 'Self-hosted crosslisting inventory. Clients are generated from this spec.',
+      },
+      components: {
+        securitySchemes: {
+          session: { type: 'http', scheme: 'bearer', description: 'Session token (ovs_...) from /api/auth/login' },
+          worker: { type: 'http', scheme: 'bearer', description: 'Worker token (ovw_...) from /api/workers' },
+        },
+      },
+    },
+    transform: jsonSchemaTransform,
+  });
+  await app.register(swaggerUi, { routePrefix: '/api/docs' });
+
+  app.get('/api/health', { schema: { hide: true } }, async () => ({ ok: true }));
+
+  await app.register(authRoutes(services), { prefix: '/api' });
+  await app.register(itemRoutes(services), { prefix: '/api' });
+  await app.register(listingRoutes(services), { prefix: '/api' });
+  await app.register(accountRoutes(services), { prefix: '/api' });
+  await app.register(jobRoutes(services), { prefix: '/api' });
+  await app.register(workerRoutes(services), { prefix: '/api' });
+  await app.register(ebayRoutes(services), { prefix: '/api' });
+
+  const runner = new ServerJobRunner(
+    services.db,
+    services.jobs,
+    services.registry,
+    services.photos,
+    app.log,
+    config.JOB_CONCURRENCY,
+  );
+  const scheduler = new Scheduler(services.db, services.jobs, services.registry, app.log);
+  return { app, runner, scheduler };
+}

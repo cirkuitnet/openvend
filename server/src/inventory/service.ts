@@ -1,0 +1,487 @@
+import type {
+  DelistPayload,
+  DelistReason,
+  DelistResult,
+  ExternalListing,
+  ExternalSale,
+  ListingStatus,
+} from '@openvend/contract';
+import { type Database, json } from '../db/index.js';
+import type { Item, Listing, SaleSource } from '../db/schema.js';
+import type { JobQueue } from '../jobs/queue.js';
+import type { MarketplaceRegistry } from '../marketplaces/registry.js';
+import { raiseAlert } from './alerts.js';
+import { htmlToText } from '../lib/text.js';
+
+export interface ManualSaleInput {
+  quantity?: number;
+  priceCents?: number | null;
+  soldAt?: Date;
+  /** The listing it sold through, if it sold on a marketplace OpenVend tracks. */
+  listingId?: string | null;
+}
+
+export interface SaleOutcome {
+  duplicate: boolean;
+  itemSoldOut: boolean;
+  delistJobs: number;
+}
+
+/**
+ * Inventory rules: what a sale does to an item and its other listings.
+ *
+ * The core loop of OpenVend lives here: a sale on one marketplace decrements the item, and
+ * when nothing is left, every other live listing of that item is queued for delisting.
+ */
+export class InventoryService {
+  constructor(
+    private readonly db: Database,
+    private readonly queue: JobQueue,
+    private readonly registry: MarketplaceRegistry,
+  ) {}
+
+  /** Record a marketplace-reported sale. Idempotent per (account, order, line). */
+  async recordSale(
+    trx: Database,
+    accountId: string,
+    sale: ExternalSale,
+    source: SaleSource,
+  ): Promise<SaleOutcome> {
+    const listing = await trx
+      .selectFrom('listing')
+      .selectAll()
+      .where('account_id', '=', accountId)
+      .where('external_id', '=', sale.externalListingId)
+      .forUpdate()
+      .executeTakeFirst();
+    const account = await trx
+      .selectFrom('marketplace_account')
+      .select(['marketplace', 'label'])
+      .where('id', '=', accountId)
+      .executeTakeFirstOrThrow();
+
+    const inserted = await trx
+      .insertInto('sale_event')
+      .values({
+        account_id: accountId,
+        marketplace: account.marketplace,
+        listing_id: listing?.id ?? null,
+        item_id: listing?.item_id ?? null,
+        source,
+        external_order_id: sale.orderId,
+        external_line_id: sale.lineId,
+        quantity: sale.quantity,
+        price_cents: sale.price?.amountCents ?? null,
+        currency: sale.price?.currency ?? null,
+        cancelled: sale.cancelled,
+        sold_at: sale.soldAt,
+      })
+      .onConflict((oc) =>
+        oc.columns(['account_id', 'external_order_id', 'external_line_id']).doNothing(),
+      )
+      .returning('id')
+      .executeTakeFirst();
+
+    const none: SaleOutcome = { duplicate: !inserted, itemSoldOut: false, delistJobs: 0 };
+
+    if (!inserted) {
+      if (sale.cancelled) {
+        const flipped = await trx
+          .updateTable('sale_event')
+          .set({ cancelled: true })
+          .where('account_id', '=', accountId)
+          .where('external_order_id', '=', sale.orderId)
+          .where('external_line_id', '=', sale.lineId)
+          .where('cancelled', '=', false)
+          .returning(['item_id'])
+          .executeTakeFirst();
+        if (flipped) {
+          await raiseAlert(trx, {
+            kind: 'sale_cancelled',
+            message: `Order ${sale.orderId} on ${account.label} was cancelled. If OpenVend already delisted the item elsewhere, relist it.`,
+            accountId,
+            itemId: flipped.item_id,
+            listingId: listing?.id ?? null,
+          });
+        }
+      }
+      return none;
+    }
+    // First seen already cancelled: nothing happened to the inventory.
+    if (sale.cancelled) return none;
+
+    if (!listing) {
+      await raiseAlert(trx, {
+        kind: 'unmatched_sale',
+        message: `A sale on ${account.label} (listing ${sale.externalListingId}) isn't in OpenVend yet. Importing that account.`,
+        accountId,
+      });
+      await this.enqueueImport(trx, accountId);
+      return none;
+    }
+
+    const remaining = Math.max(0, (listing.quantity ?? 1) - sale.quantity);
+    await trx
+      .updateTable('listing')
+      .set({
+        quantity: remaining,
+        ...(remaining === 0
+          ? { status: 'sold', sold_at: sale.soldAt, delist_requested_at: null }
+          : {}),
+        updated_at: new Date(),
+      })
+      .where('id', '=', listing.id)
+      .execute();
+
+    if (!listing.item_id) {
+      await raiseAlert(trx, {
+        kind: 'unmatched_sale',
+        message: `"${listing.title}" sold on ${account.label} but isn't linked to an item. Link it so OpenVend can delist it elsewhere.`,
+        accountId,
+        listingId: listing.id,
+      });
+      return none;
+    }
+    return this.applySaleToItem(trx, listing.item_id, sale.quantity, new Date(sale.soldAt), listing.id);
+  }
+
+  /** "It sold" from the app: in person, on an untracked marketplace, or on a tracked listing. */
+  async recordManualSale(itemId: string, input: ManualSaleInput): Promise<SaleOutcome> {
+    return this.db.transaction().execute(async (trx) => {
+      const item = await trx.selectFrom('item').selectAll().where('id', '=', itemId).forUpdate().executeTakeFirst();
+      if (!item) throw new NotFoundError('item');
+      const quantity = input.quantity ?? 1;
+      const soldAt = input.soldAt ?? new Date();
+      let listing: Listing | undefined;
+      if (input.listingId) {
+        listing = await trx
+          .selectFrom('listing')
+          .selectAll()
+          .where('id', '=', input.listingId)
+          .where('item_id', '=', itemId)
+          .executeTakeFirst();
+        if (!listing) throw new NotFoundError('listing');
+        await trx
+          .updateTable('listing')
+          .set({ status: 'sold', sold_at: soldAt, delist_requested_at: null, updated_at: new Date() })
+          .where('id', '=', listing.id)
+          .execute();
+      }
+      await trx
+        .insertInto('sale_event')
+        .values({
+          item_id: itemId,
+          listing_id: listing?.id ?? null,
+          account_id: listing?.account_id ?? null,
+          marketplace: listing?.marketplace ?? null,
+          source: 'manual',
+          quantity,
+          price_cents: input.priceCents ?? null,
+          currency: item.currency,
+          sold_at: soldAt,
+        })
+        .execute();
+      return this.applySaleToItem(trx, itemId, quantity, soldAt, listing?.id ?? null);
+    });
+  }
+
+  private async applySaleToItem(
+    trx: Database,
+    itemId: string,
+    quantity: number,
+    soldAt: Date,
+    soldListingId: string | null,
+  ): Promise<SaleOutcome> {
+    const item = await trx
+      .updateTable('item')
+      .set((eb) => ({
+        quantity: eb.fn('greatest', [eb.lit(0), eb('quantity', '-', quantity)]),
+        updated_at: new Date(),
+      }))
+      .where('id', '=', itemId)
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    if (item.quantity > 0) return { duplicate: false, itemSoldOut: false, delistJobs: 0 };
+
+    await trx
+      .updateTable('item')
+      .set({ status: 'sold', sold_at: soldAt, updated_at: new Date() })
+      .where('id', '=', itemId)
+      .execute();
+    const delistJobs = await this.requestDelists(trx, item, {
+      exceptListingId: soldListingId,
+      reason: 'sold_elsewhere',
+    });
+    return { duplicate: false, itemSoldOut: true, delistJobs };
+  }
+
+  /**
+   * Ask for every other live listing of the item to come down. Automated marketplaces get a
+   * delist job; the rest get a "do it by hand" alert. Returns the number of jobs queued.
+   */
+  async requestDelists(
+    trx: Database,
+    item: Pick<Item, 'id' | 'title'>,
+    opts: { exceptListingId?: string | null; reason: DelistReason; listingIds?: string[] },
+  ): Promise<number> {
+    let q = trx
+      .selectFrom('listing')
+      .selectAll()
+      .where('item_id', '=', item.id)
+      .where('link_state', '=', 'linked')
+      .where('status', 'in', ['active', 'draft', 'unknown']);
+    if (opts.exceptListingId) q = q.where('id', '!=', opts.exceptListingId);
+    if (opts.listingIds) q = q.where('id', 'in', opts.listingIds.length ? opts.listingIds : ['00000000-0000-0000-0000-000000000000']);
+    const listings = await q.execute();
+
+    let jobs = 0;
+    for (const l of listings) {
+      await trx
+        .updateTable('listing')
+        .set({ delist_requested_at: new Date(), updated_at: new Date() })
+        .where('id', '=', l.id)
+        .execute();
+      const descriptor = this.registry.get(l.marketplace);
+      if (descriptor && this.registry.supports(l.marketplace, 'delist')) {
+        const payload: DelistPayload = {
+          accountId: l.account_id,
+          listingId: l.id,
+          externalId: l.external_id,
+          reason: opts.reason,
+          ...(l.url ? { url: l.url } : {}),
+          ...(l.data.extra ? { extra: l.data.extra as Record<string, unknown> } : {}),
+        };
+        await this.queue.enqueue(
+          {
+            type: 'delist',
+            executor: descriptor.executor,
+            marketplace: l.marketplace,
+            accountId: l.account_id,
+            itemId: item.id,
+            listingId: l.id,
+            payload,
+            priority: 10,
+            dedupeKey: `delist:${l.id}`,
+          },
+          trx,
+        );
+        jobs++;
+      } else {
+        await raiseAlert(trx, {
+          kind: 'manual_delist',
+          message: `Remove "${item.title}" from ${descriptor?.displayName ?? l.marketplace} by hand${l.url ? `: ${l.url}` : '.'}`,
+          accountId: l.account_id,
+          itemId: item.id,
+          listingId: l.id,
+        });
+      }
+    }
+    return jobs;
+  }
+
+  async applyDelistResult(trx: Database, listingId: string, result: DelistResult, jobId: string): Promise<void> {
+    const now = new Date();
+    if (result.outcome === 'sold') {
+      const l = await trx
+        .updateTable('listing')
+        .set({ status: 'sold', sold_at: now, delist_requested_at: null, updated_at: now })
+        .where('id', '=', listingId)
+        .returning(['account_id', 'item_id', 'title'])
+        .executeTakeFirst();
+      if (l) {
+        await raiseAlert(trx, {
+          kind: 'double_sale',
+          message: `"${l.title}" had already sold here too before OpenVend could delist it. Two buyers may be waiting on one item.`,
+          accountId: l.account_id,
+          itemId: l.item_id,
+          listingId,
+          jobId,
+        });
+      }
+      return;
+    }
+    await trx
+      .updateTable('listing')
+      .set({ status: 'ended', ended_at: now, delist_requested_at: null, updated_at: now })
+      .where('id', '=', listingId)
+      .execute();
+  }
+
+  /**
+   * A listing changed status without an order record (browser adapters see "sold" on the
+   * listing itself). A sale becomes a synthetic, idempotent order.
+   */
+  async applyStatusUpdate(
+    trx: Database,
+    listing: Listing,
+    status: ListingStatus,
+    source: SaleSource,
+  ): Promise<void> {
+    if (listing.status === status) return;
+    if (status === 'sold') {
+      await this.recordSale(
+        trx,
+        listing.account_id,
+        {
+          externalListingId: listing.external_id,
+          orderId: `status:${listing.external_id}`,
+          lineId: `status:${listing.external_id}`,
+          quantity: listing.quantity && listing.quantity > 0 ? listing.quantity : 1,
+          soldAt: new Date().toISOString(),
+          cancelled: false,
+        },
+        source,
+      );
+      return;
+    }
+    const now = new Date();
+    await trx
+      .updateTable('listing')
+      .set({
+        status,
+        ...(status === 'ended' ? { ended_at: now, delist_requested_at: null } : {}),
+        updated_at: now,
+      })
+      .where('id', '=', listing.id)
+      .execute();
+  }
+
+  /** Link a reviewed listing to an existing item. A listing that already sold counts as a sale. */
+  async linkListing(listingId: string, itemId: string): Promise<Listing> {
+    return this.db.transaction().execute(async (trx) => {
+      const item = await trx.selectFrom('item').select(['id', 'status']).where('id', '=', itemId).executeTakeFirst();
+      if (!item) throw new NotFoundError('item');
+      const listing = await trx
+        .updateTable('listing')
+        .set({ item_id: itemId, link_state: 'linked', match_candidates: json([]), updated_at: new Date() })
+        .where('id', '=', listingId)
+        .returningAll()
+        .executeTakeFirst();
+      if (!listing) throw new NotFoundError('listing');
+      await this.afterLink(trx, listing, item.status);
+      return listing;
+    });
+  }
+
+  /** Turn a reviewed listing into a new item. */
+  async createItemFromListing(listingId: string): Promise<{ item: Item; listing: Listing }> {
+    return this.db.transaction().execute(async (trx) => {
+      const listing = await trx.selectFrom('listing').selectAll().where('id', '=', listingId).forUpdate().executeTakeFirst();
+      if (!listing) throw new NotFoundError('listing');
+      if (listing.item_id) throw new ConflictError('Listing is already linked to an item');
+      const item = await this.createItem(trx, listing.data as unknown as ExternalListing, listing.status);
+      const linked = await trx
+        .updateTable('listing')
+        .set({ item_id: item.id, link_state: 'linked', match_candidates: json([]), updated_at: new Date() })
+        .where('id', '=', listingId)
+        .returningAll()
+        .executeTakeFirstOrThrow();
+      return { item, listing: linked };
+    });
+  }
+
+  private async afterLink(trx: Database, listing: Listing, itemStatus: Item['status']): Promise<void> {
+    if (listing.status === 'sold' && itemStatus !== 'sold') {
+      const sale = await trx
+        .selectFrom('sale_event')
+        .select(['id', 'quantity', 'sold_at'])
+        .where('listing_id', '=', listing.id)
+        .where('cancelled', '=', false)
+        .where('item_id', 'is', null)
+        .execute();
+      await trx
+        .updateTable('sale_event')
+        .set({ item_id: listing.item_id })
+        .where('listing_id', '=', listing.id)
+        .where('item_id', 'is', null)
+        .execute();
+      const qty = sale.reduce((n, s) => n + s.quantity, 0) || 1;
+      await this.applySaleToItem(trx, listing.item_id!, qty, sale[0]?.sold_at ?? listing.sold_at ?? new Date(), listing.id);
+    } else if (listing.status === 'active' && itemStatus === 'sold') {
+      await raiseAlert(trx, {
+        kind: 'listing_for_sold_item',
+        message: `"${listing.title}" is live on ${listing.marketplace} but its item is marked sold.`,
+        accountId: listing.account_id,
+        itemId: listing.item_id,
+        listingId: listing.id,
+      });
+    }
+  }
+
+  /** Create an item (and its photo records) from a marketplace listing. */
+  async createItem(trx: Database, ext: ExternalListing, status: ListingStatus): Promise<Item> {
+    const item = await trx
+      .insertInto('item')
+      .values({
+        title: ext.title,
+        description: ext.description ? htmlToText(ext.description) : '',
+        sku: ext.sku ?? null,
+        price_cents: ext.price?.amountCents ?? null,
+        currency: ext.price?.currency ?? 'USD',
+        quantity: status === 'sold' ? 0 : Math.max(1, ext.quantity ?? 1),
+        condition: ext.condition ?? null,
+        brand: ext.brand ?? null,
+        size: ext.size ?? null,
+        category: ext.category ?? null,
+        status: status === 'sold' ? 'sold' : status === 'draft' ? 'draft' : 'active',
+      })
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    const urls = ext.photoUrls ?? [];
+    for (const [position, url] of urls.entries()) {
+      const photo = await trx
+        .insertInto('photo')
+        .values({ item_id: item.id, position, source_url: url })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      await this.queue.enqueue(
+        {
+          type: 'fetch_photo',
+          executor: 'server',
+          payload: { photoId: photo.id },
+          itemId: item.id,
+          priority: -5,
+          dedupeKey: `photo:${photo.id}`,
+        },
+        trx,
+      );
+    }
+    return item;
+  }
+
+  async enqueueImport(trx: Database, accountId: string): Promise<void> {
+    const account = await trx
+      .selectFrom('marketplace_account')
+      .select(['marketplace'])
+      .where('id', '=', accountId)
+      .executeTakeFirstOrThrow();
+    const descriptor = this.registry.get(account.marketplace);
+    if (!descriptor || !this.registry.supports(account.marketplace, 'import_listings')) return;
+    // The payload is completed (known listing ids) when the job is claimed.
+    await this.queue.enqueue(
+      {
+        type: 'import_listings',
+        executor: descriptor.executor,
+        marketplace: account.marketplace,
+        accountId,
+        payload: { accountId },
+        dedupeKey: `import:${accountId}`,
+      },
+      trx,
+    );
+  }
+}
+
+export class NotFoundError extends Error {
+  constructor(what: string) {
+    super(`${what} not found`);
+    this.name = 'NotFoundError';
+  }
+}
+
+export class ConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConflictError';
+  }
+}

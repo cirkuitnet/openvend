@@ -1,0 +1,61 @@
+import type {
+  MarketplaceActions,
+  MarketplaceDescriptor,
+  MarketplaceJobType,
+} from '@openvend/contract';
+import type { Account } from '../db/schema.js';
+
+/** An adapter that runs inside the server, usually against an official API. */
+export interface ServerAdapter<Ctx = unknown> extends MarketplaceActions<Ctx> {
+  readonly descriptor: MarketplaceDescriptor & { executor: 'server' };
+  /** Build the per-account context (API client with credentials) for one job. */
+  context(account: Account): Promise<Ctx>;
+}
+
+/**
+ * Marketplaces the server knows about. A worker-executed marketplace only needs a
+ * descriptor here; its code lives in the browser worker / extension.
+ */
+export class MarketplaceRegistry {
+  private readonly descriptors = new Map<string, MarketplaceDescriptor>();
+  private readonly adapters = new Map<string, ServerAdapter>();
+
+  registerServerAdapter<Ctx>(adapter: ServerAdapter<Ctx>): this {
+    this.descriptors.set(adapter.descriptor.id, adapter.descriptor);
+    this.adapters.set(adapter.descriptor.id, adapter as ServerAdapter);
+    return this;
+  }
+
+  registerWorkerMarketplace(descriptor: MarketplaceDescriptor & { executor: 'worker' }): this {
+    this.descriptors.set(descriptor.id, descriptor);
+    return this;
+  }
+
+  get(id: string): MarketplaceDescriptor | undefined {
+    return this.descriptors.get(id);
+  }
+
+  list(): MarketplaceDescriptor[] {
+    return [...this.descriptors.values()];
+  }
+
+  serverAdapter(id: string): ServerAdapter | undefined {
+    return this.adapters.get(id);
+  }
+
+  supports(id: string, jobType: MarketplaceJobType): boolean {
+    return this.descriptors.get(id)?.jobTypes.includes(jobType) ?? false;
+  }
+}
+
+/** Facebook Marketplace runs in the browser worker (see spike/facebook for the feasibility work). */
+export const facebookDescriptor = {
+  id: 'facebook',
+  displayName: 'Facebook Marketplace',
+  executor: 'worker',
+  jobTypes: ['import_listings', 'check_sales', 'delist'],
+  // Slow on purpose: a person checking a few times a day, not a bot.
+  salesPollMinutes: 240,
+  importPollMinutes: 1440,
+  auth: 'browser_session',
+} as const satisfies MarketplaceDescriptor;

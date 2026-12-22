@@ -1,0 +1,99 @@
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { z } from 'zod';
+import type { Services } from '../app.js';
+import { HttpError, requireUser } from '../http/auth.js';
+import { AlertDto, IdParams, JobDto, Paging, toAlertDto, toJobDto } from '../http/dto.js';
+import { NotFoundError } from '../inventory/service.js';
+
+export const jobRoutes =
+  (s: Services): FastifyPluginAsyncZod =>
+  async (app) => {
+    const { db, queue } = s;
+    app.addHook('preHandler', requireUser(db));
+
+    app.get(
+      '/jobs',
+      {
+        schema: {
+          tags: ['jobs'],
+          querystring: Paging.extend({
+            status: z.enum(['queued', 'running', 'succeeded', 'failed', 'cancelled']).optional(),
+            type: z.string().optional(),
+            accountId: z.uuid().optional(),
+            itemId: z.uuid().optional(),
+          }),
+          response: { 200: z.array(JobDto) },
+        },
+      },
+      async (req) => {
+        const { status, type, accountId, itemId, limit, offset } = req.query;
+        let q = db.selectFrom('job').selectAll();
+        if (status) q = q.where('status', '=', status);
+        if (type) q = q.where('type', '=', type);
+        if (accountId) q = q.where('account_id', '=', accountId);
+        if (itemId) q = q.where('item_id', '=', itemId);
+        return (await q.orderBy('created_at', 'desc').limit(limit).offset(offset).execute()).map(toJobDto);
+      },
+    );
+
+    app.get(
+      '/jobs/:id',
+      { schema: { tags: ['jobs'], params: IdParams, response: { 200: JobDto } } },
+      async (req) => {
+        const j = await db.selectFrom('job').selectAll().where('id', '=', req.params.id).executeTakeFirst();
+        if (!j) throw new NotFoundError('job');
+        return toJobDto(j);
+      },
+    );
+
+    app.post(
+      '/jobs/:id/retry',
+      { schema: { tags: ['jobs'], params: IdParams, response: { 200: JobDto } } },
+      async (req) => {
+        const j = await queue.retry(req.params.id);
+        if (!j) throw new HttpError(409, 'Only failed or cancelled jobs can be retried');
+        return toJobDto(j);
+      },
+    );
+
+    app.post(
+      '/jobs/:id/cancel',
+      { schema: { tags: ['jobs'], params: IdParams, response: { 200: JobDto } } },
+      async (req) => {
+        const j = await queue.cancel(req.params.id);
+        if (!j) throw new HttpError(409, 'Only queued or running jobs can be cancelled');
+        return toJobDto(j);
+      },
+    );
+
+    app.get(
+      '/alerts',
+      {
+        schema: {
+          tags: ['alerts'],
+          querystring: z.object({ includeResolved: z.coerce.boolean().default(false) }),
+          response: { 200: z.array(AlertDto) },
+        },
+      },
+      async (req) => {
+        let q = db.selectFrom('alert').selectAll();
+        if (!req.query.includeResolved) q = q.where('resolved_at', 'is', null);
+        return (await q.orderBy('created_at', 'desc').limit(200).execute()).map(toAlertDto);
+      },
+    );
+
+    app.post(
+      '/alerts/:id/resolve',
+      { schema: { tags: ['alerts'], params: IdParams, response: { 200: AlertDto } } },
+      async (req) => {
+        const a = await db
+          .updateTable('alert')
+          .set({ resolved_at: new Date() })
+          .where('id', '=', req.params.id)
+          .returningAll()
+          .executeTakeFirst();
+        if (!a) throw new NotFoundError('alert');
+        return toAlertDto(a);
+      },
+    );
+  };

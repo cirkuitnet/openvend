@@ -10,3 +10,29 @@ List an item once and track it across eBay, Facebook Marketplace, Poshmark, Vint
 - **Pluggable.** Each marketplace is its own adapter, so the community can keep them working.
 
 > Early development. Not ready for use yet.
+
+## Status
+
+| Piece | State |
+|---|---|
+| Server: inventory, job queue, worker protocol, REST API | Working, tested |
+| eBay (official API): import, sale detection, delist | Working against mocks; sandbox testing next. Setup: [docs/ebay.md](docs/ebay.md) |
+| Import from marketplaces, with matching to existing items | Working |
+| Facebook Marketplace (browser worker) | Feasibility spike running (`spike/facebook`) |
+| Phone and web app (Flutter) | Not started |
+| Poshmark, Vinted, ... | Not started |
+
+## Repository
+
+```
+server/              REST API, inventory, job queue, API-based adapters (eBay)
+packages/contract/   job contract + adapter interface shared with workers and the extension
+docs/                architecture.md, ebay.md
+compose.yaml         server + Postgres
+```
+
+Run it: [server/README.md](server/README.md). How it fits together: [docs/architecture.md](docs/architecture.md).
+
+## License
+
+[AGPL-3.0](LICENSE). If you run a modified OpenVend for others, share your changes.

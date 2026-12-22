@@ -1,0 +1,364 @@
+import type { ExternalListingInput } from '@openvend/contract';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Services } from '../src/app.js';
+import type { Account } from '../src/db/schema.js';
+import { ServerJobRunner } from '../src/jobs/runner.js';
+import {
+  FetchMock,
+  type TestDb,
+  createTestDb,
+  mockEbayToken,
+  seedEbayAccount,
+  seedFacebookAccount,
+  testServices,
+  tradingItem,
+  tradingOk,
+  json,
+} from './helpers.js';
+
+let t: TestDb;
+let s: Services;
+let f: FetchMock;
+let ebay: Account;
+let fb: Account;
+let runner: ServerJobRunner;
+
+const silentLog = { child: () => silentLog, info() {}, warn() {}, error() {}, debug() {} } as never;
+
+beforeAll(async () => {
+  t = await createTestDb();
+});
+afterAll(() => t.drop());
+beforeEach(async () => {
+  for (const table of ['alert', 'import_run', 'job', 'sale_event', 'listing', 'photo', 'item', 'marketplace_account'] as const) {
+    await t.db.deleteFrom(table).execute();
+  }
+  f = mockEbayToken(new FetchMock());
+  s = await testServices(t.db, f.fetch);
+  ebay = await seedEbayAccount(s);
+  fb = await seedFacebookAccount(s);
+  runner = new ServerJobRunner(t.db, s.jobs, s.registry, s.photos, silentLog, 1);
+});
+
+/** Run a worker-side job the way the HTTP protocol would: claim, then complete with a result. */
+async function workerCompletes(type: string, accountId: string, result: unknown) {
+  await s.jobs.enqueueForAccount(accountId, type as 'import_listings');
+  const job = await s.queue.claim({ executor: 'worker', owner: 'w', capabilities: [{ marketplace: 'facebook', jobTypes: [type] }] });
+  expect(job).not.toBeNull();
+  await s.jobs.hydratePayload(job!);
+  return s.jobs.complete(job!, 'w', result, 'worker');
+}
+
+/** Run every queued server job (eBay, photo downloads) once. */
+async function drainServerJobs(types?: string[]) {
+  for (;;) {
+    const job = await s.queue.claim({ executor: 'server', owner: 'test', ...(types ? { types } : {}) });
+    if (!job) return;
+    await runner.execute(job);
+  }
+}
+
+const fbListing = (o: Partial<ExternalListingInput> & { externalId: string; title: string }): ExternalListingInput => ({
+  status: 'active',
+  price: { amountCents: 2500, currency: 'USD' },
+  photoUrls: [],
+  ...o,
+});
+
+describe('import', () => {
+  it('creates items for unknown listings, with photos downloaded in the background', async () => {
+    f.on(
+      (r) => r.url.hostname === 'scontent.example',
+      () => new Response(Buffer.from([0xff, 0xd8, 0xff, 0xe0]), { headers: { 'content-type': 'image/jpeg' } }),
+    );
+    await workerCompletes('import_listings', fb.id, {
+      complete: true,
+      listings: [
+        fbListing({ externalId: 'fb1', title: 'Mid-century teak side table', photoUrls: ['https://scontent.example/1.jpg', 'https://scontent.example/2.jpg'] }),
+      ],
+    });
+    const items = await t.db.selectFrom('item').selectAll().execute();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ title: 'Mid-century teak side table', price_cents: 2500, status: 'active', quantity: 1 });
+    const listing = await t.db.selectFrom('listing').selectAll().executeTakeFirstOrThrow();
+    expect(listing).toMatchObject({ item_id: items[0]!.id, link_state: 'linked', status: 'active', marketplace: 'facebook' });
+
+    await drainServerJobs(['fetch_photo']);
+    const photos = await t.db.selectFrom('photo').selectAll().orderBy('position').execute();
+    expect(photos.map((p) => [p.position, p.bytes, p.content_type])).toEqual([
+      [0, 4, 'image/jpeg'],
+      [1, 4, 'image/jpeg'],
+    ]);
+    const run = await t.db.selectFrom('import_run').selectAll().executeTakeFirstOrThrow();
+    expect(run.stats).toMatchObject({ seen: 1, createdItems: 1, needsReview: 0 });
+  });
+
+  it('links by SKU, and parks look-alikes for review instead of guessing', async () => {
+    const [bySku, lookAlike] = await t.db
+      .insertInto('item')
+      .values([
+        { title: 'Le Creuset dutch oven 5.5qt', sku: 'OV-7' },
+        { title: 'Pyrex Butterprint mixing bowl 403', brand: 'Pyrex' },
+      ])
+      .returning('id')
+      .execute();
+    await workerCompletes('import_listings', fb.id, {
+      complete: true,
+      listings: [
+        fbListing({ externalId: 'fb1', title: 'Dutch oven', sku: 'ov-7' }),
+        fbListing({ externalId: 'fb2', title: 'Vintage Pyrex 403 Butterprint Mixing Bowl', brand: 'Pyrex' }),
+      ],
+    });
+    const listings = await t.db.selectFrom('listing').selectAll().orderBy('external_id').execute();
+    expect(listings[0]).toMatchObject({ external_id: 'fb1', item_id: bySku!.id, link_state: 'linked' });
+    expect(listings[1]).toMatchObject({ external_id: 'fb2', item_id: null, link_state: 'review' });
+    expect(listings[1]!.match_candidates[0]!.itemId).toBe(lookAlike!.id);
+    expect(await t.db.selectFrom('item').select('id').execute()).toHaveLength(2);
+    const alerts = await t.db.selectFrom('alert').select('kind').execute();
+    expect(alerts.map((a) => a.kind)).toEqual(['import_review']);
+
+    // The human confirms the suggestion.
+    await s.inventory.linkListing(listings[1]!.id, lookAlike!.id);
+    const linked = await t.db.selectFrom('listing').selectAll().where('id', '=', listings[1]!.id).executeTakeFirstOrThrow();
+    expect(linked).toMatchObject({ item_id: lookAlike!.id, link_state: 'linked', match_candidates: [] });
+  });
+
+  it('can turn a reviewed listing into a new item instead', async () => {
+    await t.db.insertInto('item').values({ title: 'Red wool coat' }).execute();
+    await workerCompletes('import_listings', fb.id, { complete: true, listings: [fbListing({ externalId: 'fb1', title: 'Red wool coat size L' })] });
+    const l = await t.db.selectFrom('listing').selectAll().executeTakeFirstOrThrow();
+    expect(l.link_state).toBe('review');
+    const { item } = await s.inventory.createItemFromListing(l.id);
+    expect(item.title).toBe('Red wool coat size L');
+    expect(await t.db.selectFrom('item').select('id').execute()).toHaveLength(2);
+  });
+
+  it('refreshes known listings and ends the ones that disappeared from a complete import', async () => {
+    await workerCompletes('import_listings', fb.id, {
+      complete: true,
+      listings: [fbListing({ externalId: 'fb1', title: 'Lamp' }), fbListing({ externalId: 'fb2', title: 'Vase' })],
+    });
+    await workerCompletes('import_listings', fb.id, {
+      complete: true,
+      listings: [fbListing({ externalId: 'fb1', title: 'Brass lamp', price: { amountCents: 1800, currency: 'USD' } })],
+    });
+    const ls = await t.db.selectFrom('listing').selectAll().orderBy('external_id').execute();
+    expect(ls.map((l) => [l.external_id, l.title, l.price_cents, l.status])).toEqual([
+      ['fb1', 'Brass lamp', 1800, 'active'],
+      ['fb2', 'Vase', 2500, 'ended'],
+    ]);
+    // Re-imports never duplicate items.
+    expect(await t.db.selectFrom('item').select('id').execute()).toHaveLength(2);
+  });
+
+  it('leaves missing listings alone when the import was partial', async () => {
+    await workerCompletes('import_listings', fb.id, { complete: true, listings: [fbListing({ externalId: 'fb1', title: 'Lamp' })] });
+    await workerCompletes('import_listings', fb.id, { complete: false, listings: [] });
+    expect((await t.db.selectFrom('listing').select('status').executeTakeFirstOrThrow()).status).toBe('active');
+  });
+
+  it('rejects a malformed worker result', async () => {
+    await expect(workerCompletes('import_listings', fb.id, { listings: [{ title: 'no id' }] })).rejects.toThrow(/Invalid job result/);
+  });
+
+  it('imports eBay listings through the server runner', async () => {
+    f.trading('GetMyeBaySelling', () =>
+      tradingOk(
+        'GetMyeBaySelling',
+        `<ActiveList><ItemArray>${tradingItem({ id: '2001', title: 'Coach leather bag' })}</ItemArray><PaginationResult><TotalNumberOfPages>1</TotalNumberOfPages></PaginationResult></ActiveList>`,
+      ),
+    );
+    f.trading('GetItem', () => tradingOk('GetItem', tradingItem({ id: '2001', title: 'Coach leather bag', brand: 'Coach', price: '60.00' })));
+    await s.jobs.enqueueForAccount(ebay.id, 'import_listings');
+    await drainServerJobs(['import_listings']);
+    const job = await t.db.selectFrom('job').selectAll().where('type', '=', 'import_listings').executeTakeFirstOrThrow();
+    expect(job.status).toBe('succeeded');
+    expect(job.result).toMatchObject({ complete: true, count: 1, stats: { createdItems: 1 } });
+    expect(job.payload).toMatchObject({ accountId: ebay.id, knownExternalIds: [] });
+    const item = await t.db.selectFrom('item').selectAll().executeTakeFirstOrThrow();
+    expect(item).toMatchObject({ title: 'Coach leather bag', brand: 'Coach', price_cents: 6000 });
+  });
+});
+
+describe('sales and delisting', () => {
+  /** One item listed on both eBay and Facebook. */
+  async function crossListed() {
+    const item = await t.db.insertInto('item').values({ title: 'Wool coat', price_cents: 5000 }).returningAll().executeTakeFirstOrThrow();
+    const [eb, fbl] = await t.db
+      .insertInto('listing')
+      .values([
+        { account_id: ebay.id, marketplace: 'ebay', item_id: item.id, link_state: 'linked', external_id: '3001', status: 'active', title: 'Wool coat', quantity: 1, data: JSON.stringify({ extra: { listingType: 'FixedPriceItem' } }) },
+        { account_id: fb.id, marketplace: 'facebook', item_id: item.id, link_state: 'linked', external_id: 'fb9', status: 'active', title: 'Wool coat', quantity: 1, url: 'https://www.facebook.com/marketplace/item/fb9/' },
+      ])
+      .returningAll()
+      .execute();
+    return { item, eb: eb!, fbl: fbl! };
+  }
+
+  it('an eBay order sells the item and queues a Facebook delist for the worker', async () => {
+    const { item, fbl } = await crossListed();
+    f.on(
+      (r) => r.url.pathname === '/sell/fulfillment/v1/order',
+      () =>
+        json({
+          total: 1,
+          orders: [{ orderId: 'o1', creationDate: '2026-12-19T10:00:00.000Z', lineItems: [{ lineItemId: 'l1', legacyItemId: '3001', quantity: 1, lineItemCost: { value: '50.0', currency: 'USD' } }] }],
+        }),
+    );
+    await s.jobs.enqueueForAccount(ebay.id, 'check_sales');
+    await drainServerJobs(['check_sales']);
+
+    const sold = await t.db.selectFrom('item').selectAll().where('id', '=', item.id).executeTakeFirstOrThrow();
+    expect(sold).toMatchObject({ status: 'sold', quantity: 0 });
+    const sale = await t.db.selectFrom('sale_event').selectAll().executeTakeFirstOrThrow();
+    expect(sale).toMatchObject({ item_id: item.id, source: 'api', external_order_id: 'o1', price_cents: 5000 });
+
+    const delist = await t.db.selectFrom('job').selectAll().where('type', '=', 'delist').executeTakeFirstOrThrow();
+    expect(delist).toMatchObject({ executor: 'worker', marketplace: 'facebook', listing_id: fbl.id, priority: 10 });
+    expect(delist.payload).toMatchObject({ externalId: 'fb9', reason: 'sold_elsewhere', url: 'https://www.facebook.com/marketplace/item/fb9/' });
+
+    // The worker delists it.
+    const claimed = await s.queue.claim({ executor: 'worker', owner: 'w', capabilities: [{ marketplace: 'facebook', jobTypes: ['delist'] }] });
+    await s.jobs.complete(claimed!, 'w', { outcome: 'ended' }, 'worker');
+    const ended = await t.db.selectFrom('listing').selectAll().where('id', '=', fbl.id).executeTakeFirstOrThrow();
+    expect(ended).toMatchObject({ status: 'ended', delist_requested_at: null });
+
+    const account = await t.db.selectFrom('marketplace_account').selectAll().where('id', '=', ebay.id).executeTakeFirstOrThrow();
+    expect(account.sales_checked_until).not.toBeNull();
+  });
+
+  it('a Facebook "sold" status ends the eBay listing through the API', async () => {
+    const { item, eb } = await crossListed();
+    await workerCompletes('check_sales', fb.id, {
+      sales: [],
+      statusUpdates: [{ externalId: 'fb9', status: 'sold' }],
+      checkedUntil: new Date().toISOString(),
+    });
+    expect((await t.db.selectFrom('item').select('status').where('id', '=', item.id).executeTakeFirstOrThrow()).status).toBe('sold');
+
+    f.trading('GetItem', () => tradingOk('GetItem', tradingItem({ id: '3001', title: 'Wool coat' })));
+    f.trading('EndFixedPriceItem', () => tradingOk('EndFixedPriceItem', '<ItemID>3001</ItemID>'));
+    await drainServerJobs(['delist']);
+    expect(f.tradingCalls('EndFixedPriceItem')).toHaveLength(1);
+    const l = await t.db.selectFrom('listing').selectAll().where('id', '=', eb.id).executeTakeFirstOrThrow();
+    expect(l.status).toBe('ended');
+  });
+
+  it('is idempotent: the same order twice sells the item once', async () => {
+    const { item } = await crossListed();
+    const sale = { externalListingId: '3001', orderId: 'o1', lineId: 'l1', quantity: 1, soldAt: new Date().toISOString(), cancelled: false };
+    await t.db.transaction().execute((trx) => s.inventory.recordSale(trx, ebay.id, sale, 'api'));
+    const again = await t.db.transaction().execute((trx) => s.inventory.recordSale(trx, ebay.id, sale, 'api'));
+    expect(again.duplicate).toBe(true);
+    expect(await t.db.selectFrom('sale_event').select('id').execute()).toHaveLength(1);
+    expect(await t.db.selectFrom('job').select('id').where('type', '=', 'delist').execute()).toHaveLength(1);
+    expect((await t.db.selectFrom('item').select('quantity').where('id', '=', item.id).executeTakeFirstOrThrow()).quantity).toBe(0);
+  });
+
+  it('alerts on a cancelled order rather than relisting on its own', async () => {
+    await crossListed();
+    const sale = { externalListingId: '3001', orderId: 'o1', lineId: 'l1', quantity: 1, soldAt: new Date().toISOString(), cancelled: false };
+    await t.db.transaction().execute((trx) => s.inventory.recordSale(trx, ebay.id, sale, 'api'));
+    await t.db.transaction().execute((trx) => s.inventory.recordSale(trx, ebay.id, { ...sale, cancelled: true }, 'api'));
+    expect((await t.db.selectFrom('sale_event').select('cancelled').executeTakeFirstOrThrow()).cancelled).toBe(true);
+    expect((await t.db.selectFrom('alert').select('kind').execute()).map((a) => a.kind)).toContain('sale_cancelled');
+  });
+
+  it('keeps listings up while quantity remains', async () => {
+    const { item } = await crossListed();
+    await t.db.updateTable('item').set({ quantity: 2 }).where('id', '=', item.id).execute();
+    await s.inventory.recordManualSale(item.id, {});
+    const after = await t.db.selectFrom('item').selectAll().where('id', '=', item.id).executeTakeFirstOrThrow();
+    expect(after).toMatchObject({ quantity: 1, status: 'active' });
+    expect(await t.db.selectFrom('job').select('id').where('type', '=', 'delist').execute()).toHaveLength(0);
+  });
+
+  it('a manual sale delists everywhere', async () => {
+    const { item } = await crossListed();
+    const out = await s.inventory.recordManualSale(item.id, { priceCents: 4000 });
+    expect(out).toMatchObject({ itemSoldOut: true, delistJobs: 2 });
+    const jobs = await t.db.selectFrom('job').select(['marketplace', 'executor']).where('type', '=', 'delist').orderBy('marketplace').execute();
+    expect(jobs).toEqual([
+      { marketplace: 'ebay', executor: 'server' },
+      { marketplace: 'facebook', executor: 'worker' },
+    ]);
+  });
+
+  it('flags a double sale when the other listing had already sold', async () => {
+    const { item, eb } = await crossListed();
+    await s.inventory.recordManualSale(item.id, {});
+    f.trading('GetItem', () => tradingOk('GetItem', tradingItem({ id: '3001', title: 'Wool coat', status: 'Completed', sold: 1 })));
+    await drainServerJobs(['delist']);
+    const l = await t.db.selectFrom('listing').selectAll().where('id', '=', eb.id).executeTakeFirstOrThrow();
+    expect(l.status).toBe('sold');
+    expect((await t.db.selectFrom('alert').select('kind').execute()).map((a) => a.kind)).toContain('double_sale');
+  });
+
+  it('a sale for an unknown listing triggers an import', async () => {
+    await t.db.transaction().execute((trx) =>
+      s.inventory.recordSale(trx, ebay.id, { externalListingId: '9999', orderId: 'o9', lineId: 'l9', quantity: 1, soldAt: new Date().toISOString(), cancelled: false }, 'api'),
+    );
+    expect(await t.db.selectFrom('job').select('type').where('type', '=', 'import_listings').execute()).toHaveLength(1);
+    expect((await t.db.selectFrom('alert').select('kind').execute()).map((a) => a.kind)).toContain('unmatched_sale');
+  });
+
+  it('linking an already-sold review listing sells the item and delists the rest', async () => {
+    const { item, eb } = await crossListed();
+    // An imported Facebook listing that sold, waiting in review.
+    const review = await t.db
+      .insertInto('listing')
+      .values({ account_id: fb.id, marketplace: 'facebook', link_state: 'review', external_id: 'fb10', status: 'sold', title: 'Wool coat', sold_at: new Date() })
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    await s.inventory.linkListing(review.id, item.id);
+    expect((await t.db.selectFrom('item').select('status').where('id', '=', item.id).executeTakeFirstOrThrow()).status).toBe('sold');
+    const delists = await t.db.selectFrom('job').select('listing_id').where('type', '=', 'delist').execute();
+    expect(delists.map((d) => d.listing_id).sort()).toEqual(
+      [eb.id, (await t.db.selectFrom('listing').select('id').where('external_id', '=', 'fb9').executeTakeFirstOrThrow()).id].sort(),
+    );
+  });
+
+  it('auth failures pause the account, keep the job, and alert', async () => {
+    await crossListed();
+    await s.jobs.enqueueForAccount(fb.id, 'check_sales');
+    const job = await s.queue.claim({ executor: 'worker', owner: 'w' });
+    await s.jobs.fail(job!, 'w', { code: 'checkpoint', message: 'Facebook asked to confirm identity' });
+    const acc = await t.db.selectFrom('marketplace_account').selectAll().where('id', '=', fb.id).executeTakeFirstOrThrow();
+    expect(acc).toMatchObject({ status: 'paused', status_reason: 'Facebook asked to confirm identity' });
+    const after = await t.db.selectFrom('job').selectAll().where('id', '=', job!.id).executeTakeFirstOrThrow();
+    expect(after.status).toBe('queued');
+    // Not claimable until a human resumes the account.
+    expect(await s.queue.claim({ executor: 'worker', owner: 'w' })).toBeNull();
+    expect((await t.db.selectFrom('alert').select('kind').execute()).map((a) => a.kind)).toEqual(['checkpoint']);
+  });
+
+  it('a delist that keeps failing raises an alert', async () => {
+    const { item } = await crossListed();
+    await s.inventory.recordManualSale(item.id, {});
+    f.trading('GetItem', () => tradingOk('GetItem', tradingItem({ id: '3001', title: 'Wool coat' })));
+    f.trading('EndFixedPriceItem', () => tradingOk('X', '') /* malformed: no EndFixedPriceItemResponse */);
+    await t.db.updateTable('job').set({ max_attempts: 1 }).where('marketplace', '=', 'ebay').execute();
+    await drainServerJobs(['delist']);
+    const job = await t.db.selectFrom('job').selectAll().where('marketplace', '=', 'ebay').executeTakeFirstOrThrow();
+    expect(job.status).toBe('failed');
+    expect((await t.db.selectFrom('alert').select('kind').execute()).map((a) => a.kind)).toContain('delist_failed');
+  });
+});
+
+describe('scheduler', () => {
+  it('queues sale checks and imports per connected account at the marketplace pace, once', async () => {
+    const { Scheduler } = await import('../src/jobs/scheduler.js');
+    const sched = new Scheduler(t.db, s.jobs, s.registry, silentLog);
+    const first = await sched.tick();
+    expect(first.enqueued).toBe(4); // eBay + Facebook, sales + import each
+    const second = await sched.tick();
+    expect(second.enqueued).toBe(0);
+    const types = await t.db.selectFrom('job').select(['type', 'executor', 'marketplace']).orderBy('marketplace').orderBy('type').execute();
+    expect(types).toEqual([
+      { type: 'check_sales', executor: 'server', marketplace: 'ebay' },
+      { type: 'import_listings', executor: 'server', marketplace: 'ebay' },
+      { type: 'check_sales', executor: 'worker', marketplace: 'facebook' },
+      { type: 'import_listings', executor: 'worker', marketplace: 'facebook' },
+    ]);
+  });
+});

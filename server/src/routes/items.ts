@@ -1,0 +1,393 @@
+import { createReadStream } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { sql } from 'kysely';
+import { z } from 'zod';
+import type { Services } from '../app.js';
+import { json } from '../db/index.js';
+import type { ItemUpdate, NewItem } from '../db/schema.js';
+import { HttpError, requireUser } from '../http/auth.js';
+import {
+  IdParams,
+  ItemDto,
+  ItemStatusDto,
+  ListingDto,
+  Ok,
+  Paging,
+  PhotoDto,
+  SaleDto,
+  toItemDto,
+  toListingDto,
+  toPhotoDto,
+  toSaleDto,
+} from '../http/dto.js';
+import { isSupportedImageType } from '../inventory/photos.js';
+import { NotFoundError } from '../inventory/service.js';
+
+const ItemInput = z.object({
+  sku: z.string().trim().min(1).max(100).nullable().optional(),
+  title: z.string().trim().min(1).max(500),
+  description: z.string().max(100_000).optional(),
+  priceCents: z.number().int().nonnegative().nullable().optional(),
+  costCents: z.number().int().nonnegative().nullable().optional(),
+  currency: z.string().length(3).optional(),
+  quantity: z.number().int().nonnegative().optional(),
+  condition: z.string().max(200).nullable().optional(),
+  brand: z.string().max(200).nullable().optional(),
+  size: z.string().max(100).nullable().optional(),
+  category: z.string().max(500).nullable().optional(),
+  notes: z.string().max(10_000).optional(),
+  status: ItemStatusDto.optional(),
+});
+
+const ItemSummary = ItemDto.extend({
+  coverPhotoUrl: z.string().nullable(),
+  listings: z.array(ListingDto.pick({ id: true, marketplace: true, status: true, url: true, delistRequestedAt: true })),
+});
+
+const ItemDetail = ItemDto.extend({
+  photos: z.array(PhotoDto),
+  listings: z.array(ListingDto),
+  sales: z.array(SaleDto),
+});
+
+function toRow(b: z.infer<typeof ItemInput> | Partial<z.infer<typeof ItemInput>>): ItemUpdate {
+  const row: ItemUpdate = {};
+  if (b.sku !== undefined) row.sku = b.sku;
+  if (b.title !== undefined) row.title = b.title;
+  if (b.description !== undefined) row.description = b.description;
+  if (b.priceCents !== undefined) row.price_cents = b.priceCents;
+  if (b.costCents !== undefined) row.cost_cents = b.costCents;
+  if (b.currency !== undefined) row.currency = b.currency.toUpperCase();
+  if (b.quantity !== undefined) row.quantity = b.quantity;
+  if (b.condition !== undefined) row.condition = b.condition;
+  if (b.brand !== undefined) row.brand = b.brand;
+  if (b.size !== undefined) row.size = b.size;
+  if (b.category !== undefined) row.category = b.category;
+  if (b.notes !== undefined) row.notes = b.notes;
+  if (b.status !== undefined) row.status = b.status;
+  return row;
+}
+
+export const itemRoutes =
+  (s: Services): FastifyPluginAsyncZod =>
+  async (app) => {
+    const { db, inventory, photos } = s;
+    app.addHook('preHandler', requireUser(db));
+
+    app.get(
+      '/items',
+      {
+        schema: {
+          tags: ['items'],
+          querystring: Paging.extend({
+            status: ItemStatusDto.optional(),
+            q: z.string().max(200).optional(),
+          }),
+          response: { 200: z.object({ items: z.array(ItemSummary), total: z.number().int() }) },
+        },
+      },
+      async (req) => {
+        const { status, q, limit, offset } = req.query;
+        let base = db.selectFrom('item');
+        if (status) base = base.where('status', '=', status);
+        if (q) {
+          const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+          base = base.where((eb) =>
+            eb.or([eb('title', 'ilike', like), eb('sku', 'ilike', like), eb('brand', 'ilike', like)]),
+          );
+        }
+        const [rows, count] = await Promise.all([
+          base.selectAll().orderBy('created_at', 'desc').limit(limit).offset(offset).execute(),
+          base.select((eb) => eb.fn.countAll<string>().as('n')).executeTakeFirstOrThrow(),
+        ]);
+        const ids = rows.map((r) => r.id);
+        const [covers, listings] = ids.length
+          ? await Promise.all([
+              db
+                .selectFrom('photo')
+                .selectAll()
+                .where('item_id', 'in', ids)
+                .where('storage_key', 'is not', null)
+                .orderBy('item_id')
+                .orderBy('position')
+                .distinctOn('item_id')
+                .execute(),
+              db.selectFrom('listing').selectAll().where('item_id', 'in', ids).execute(),
+            ])
+          : [[], []];
+        return {
+          total: Number(count.n),
+          items: rows.map((r) => ({
+            ...toItemDto(r),
+            coverPhotoUrl: (() => {
+              const c = covers.find((p) => p.item_id === r.id);
+              return c ? toPhotoDto(c).url : null;
+            })(),
+            listings: listings
+              .filter((l) => l.item_id === r.id)
+              .map((l) => {
+                const d = toListingDto(l);
+                return { id: d.id, marketplace: d.marketplace, status: d.status, url: d.url, delistRequestedAt: d.delistRequestedAt };
+              }),
+          })),
+        };
+      },
+    );
+
+    app.post(
+      '/items',
+      { schema: { tags: ['items'], body: ItemInput, response: { 200: ItemDto } } },
+      async (req) => {
+        const row = toRow(req.body);
+        const item = await db
+          .insertInto('item')
+          .values({ ...row, title: req.body.title } as NewItem)
+          .returningAll()
+          .executeTakeFirstOrThrow();
+        return toItemDto(item);
+      },
+    );
+
+    app.get(
+      '/items/:id',
+      { schema: { tags: ['items'], params: IdParams, response: { 200: ItemDetail } } },
+      async (req) => {
+        const item = await db.selectFrom('item').selectAll().where('id', '=', req.params.id).executeTakeFirst();
+        if (!item) throw new NotFoundError('item');
+        const [ps, ls, ss] = await Promise.all([
+          db.selectFrom('photo').selectAll().where('item_id', '=', item.id).orderBy('position').execute(),
+          db.selectFrom('listing').selectAll().where('item_id', '=', item.id).orderBy('created_at').execute(),
+          db.selectFrom('sale_event').selectAll().where('item_id', '=', item.id).orderBy('sold_at', 'desc').execute(),
+        ]);
+        return {
+          ...toItemDto(item),
+          photos: ps.map(toPhotoDto),
+          listings: ls.map(toListingDto),
+          sales: ss.map(toSaleDto),
+        };
+      },
+    );
+
+    app.patch(
+      '/items/:id',
+      { schema: { tags: ['items'], params: IdParams, body: ItemInput.partial(), response: { 200: ItemDto } } },
+      async (req) => {
+        const item = await db
+          .updateTable('item')
+          .set({ ...toRow(req.body), updated_at: new Date() })
+          .where('id', '=', req.params.id)
+          .returningAll()
+          .executeTakeFirst();
+        if (!item) throw new NotFoundError('item');
+        return toItemDto(item);
+      },
+    );
+
+    app.delete(
+      '/items/:id',
+      {
+        schema: {
+          tags: ['items'],
+          description: 'Delete an item. Its marketplace listings stay tracked and go back to the review queue.',
+          params: IdParams,
+          response: { 200: Ok },
+        },
+      },
+      async (req) => {
+        const removed = await db.transaction().execute(async (trx) => {
+          await trx
+            .updateTable('listing')
+            .set({ item_id: null, link_state: 'review', match_candidates: json([]), updated_at: new Date() })
+            .where('item_id', '=', req.params.id)
+            .execute();
+          const ps = await trx.selectFrom('photo').select('storage_key').where('item_id', '=', req.params.id).execute();
+          const deleted = await trx.deleteFrom('item').where('id', '=', req.params.id).executeTakeFirst();
+          if (!deleted.numDeletedRows) throw new NotFoundError('item');
+          return ps;
+        });
+        await Promise.all(removed.map((p) => photos.remove(p.storage_key)));
+        return { ok: true as const };
+      },
+    );
+
+    app.post(
+      '/items/:id/sold',
+      {
+        schema: {
+          tags: ['items'],
+          description:
+            'Record a sale by hand (in person, an untracked marketplace, or a tracked listing). When the item sells out, every other live listing is queued for delisting.',
+          params: IdParams,
+          body: z.object({
+            quantity: z.number().int().positive().default(1),
+            priceCents: z.number().int().nonnegative().nullable().optional(),
+            soldAt: z.iso.datetime({ offset: true }).optional(),
+            listingId: z.uuid().nullable().optional(),
+          }),
+          response: {
+            200: z.object({ itemSoldOut: z.boolean(), delistJobs: z.number().int() }),
+          },
+        },
+      },
+      async (req) => {
+        const out = await inventory.recordManualSale(req.params.id, {
+          quantity: req.body.quantity,
+          priceCents: req.body.priceCents ?? null,
+          ...(req.body.soldAt ? { soldAt: new Date(req.body.soldAt) } : {}),
+          listingId: req.body.listingId ?? null,
+        });
+        return { itemSoldOut: out.itemSoldOut, delistJobs: out.delistJobs };
+      },
+    );
+
+    app.post(
+      '/items/:id/delist',
+      {
+        schema: {
+          tags: ['items'],
+          description: 'Take the item down from its live listings (all, or the ones given).',
+          params: IdParams,
+          body: z.object({ listingIds: z.array(z.uuid()).optional() }),
+          response: { 200: z.object({ delistJobs: z.number().int() }) },
+        },
+      },
+      async (req) => {
+        const delistJobs = await db.transaction().execute(async (trx) => {
+          const item = await trx.selectFrom('item').select(['id', 'title']).where('id', '=', req.params.id).executeTakeFirst();
+          if (!item) throw new NotFoundError('item');
+          return inventory.requestDelists(trx, item, {
+            reason: 'manual',
+            ...(req.body.listingIds ? { listingIds: req.body.listingIds } : {}),
+          });
+        });
+        return { delistJobs };
+      },
+    );
+
+    app.post(
+      '/items/:id/photos',
+      {
+        schema: {
+          tags: ['photos'],
+          description: 'Upload photos (multipart/form-data, one or more `file` parts).',
+          params: IdParams,
+          consumes: ['multipart/form-data'],
+          response: { 200: z.array(PhotoDto) },
+        },
+      },
+      async (req) => {
+        const item = await db.selectFrom('item').select('id').where('id', '=', req.params.id).executeTakeFirst();
+        if (!item) throw new NotFoundError('item');
+        const max = await db
+          .selectFrom('photo')
+          .select((eb) => eb.fn.max('position').as('max'))
+          .where('item_id', '=', item.id)
+          .executeTakeFirst();
+        let position = (max?.max ?? -1) + 1;
+        const created: string[] = [];
+        for await (const part of req.files()) {
+          if (!isSupportedImageType(part.mimetype)) throw new HttpError(415, `Unsupported image type ${part.mimetype}`);
+          const body = await part.toBuffer();
+          const id = randomUUID();
+          await db.insertInto('photo').values({ id, item_id: item.id, position: position++ }).execute();
+          try {
+            await photos.write(item.id, id, body, part.mimetype);
+          } catch (err) {
+            await db.deleteFrom('photo').where('id', '=', id).execute();
+            throw err;
+          }
+          created.push(id);
+        }
+        if (!created.length) throw new HttpError(400, 'No files in the upload');
+        const rows = await db.selectFrom('photo').selectAll().where('id', 'in', created).orderBy('position').execute();
+        return rows.map(toPhotoDto);
+      },
+    );
+
+    app.put(
+      '/items/:id/photos/order',
+      {
+        schema: {
+          tags: ['photos'],
+          description: 'Reorder photos: the given ids, first is the cover.',
+          params: IdParams,
+          body: z.object({ photoIds: z.array(z.uuid()).min(1) }),
+          response: { 200: Ok },
+        },
+      },
+      async (req) => {
+        await db.transaction().execute(async (trx) => {
+          for (const [i, id] of req.body.photoIds.entries()) {
+            await trx
+              .updateTable('photo')
+              .set({ position: i })
+              .where('id', '=', id)
+              .where('item_id', '=', req.params.id)
+              .execute();
+          }
+        });
+        return { ok: true as const };
+      },
+    );
+
+    app.delete(
+      '/photos/:id',
+      { schema: { tags: ['photos'], params: IdParams, response: { 200: Ok } } },
+      async (req) => {
+        const p = await db.deleteFrom('photo').where('id', '=', req.params.id).returning('storage_key').executeTakeFirst();
+        if (!p) throw new NotFoundError('photo');
+        await photos.remove(p.storage_key);
+        return { ok: true as const };
+      },
+    );
+
+    app.get(
+      '/photos/:id/file',
+      { schema: { tags: ['photos'], params: IdParams } },
+      async (req, reply) => {
+        const p = await db.selectFrom('photo').selectAll().where('id', '=', req.params.id).executeTakeFirst();
+        if (!p?.storage_key) throw new NotFoundError('photo');
+        reply.header('content-type', p.content_type ?? 'application/octet-stream');
+        reply.header('cache-control', 'private, max-age=31536000, immutable');
+        if (p.sha256) reply.header('etag', `"${p.sha256}"`);
+        return reply.send(createReadStream(photos.path(p.storage_key)));
+      },
+    );
+
+    // Dashboard counts for the app's home screen.
+    app.get(
+      '/stats',
+      {
+        schema: {
+          tags: ['items'],
+          response: {
+            200: z.object({
+              itemsByStatus: z.record(z.string(), z.number().int()),
+              listingsNeedingReview: z.number().int(),
+              pendingDelists: z.number().int(),
+              openAlerts: z.number().int(),
+            }),
+          },
+        },
+      },
+      async () => {
+        const [byStatus, review, pending, alerts] = await Promise.all([
+          db.selectFrom('item').select(['status', sql<string>`count(*)`.as('n')]).groupBy('status').execute(),
+          db.selectFrom('listing').select(sql<string>`count(*)`.as('n')).where('link_state', '=', 'review').executeTakeFirstOrThrow(),
+          db
+            .selectFrom('listing')
+            .select(sql<string>`count(*)`.as('n'))
+            .where('delist_requested_at', 'is not', null)
+            .executeTakeFirstOrThrow(),
+          db.selectFrom('alert').select(sql<string>`count(*)`.as('n')).where('resolved_at', 'is', null).executeTakeFirstOrThrow(),
+        ]);
+        return {
+          itemsByStatus: Object.fromEntries(byStatus.map((r) => [r.status, Number(r.n)])),
+          listingsNeedingReview: Number(review.n),
+          pendingDelists: Number(pending.n),
+          openAlerts: Number(alerts.n),
+        };
+      },
+    );
+  };

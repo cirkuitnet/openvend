@@ -1,0 +1,81 @@
+import type { FastifyBaseLogger } from 'fastify';
+import type { Database } from '../db/index.js';
+import type { MarketplaceRegistry } from '../marketplaces/registry.js';
+import type { JobService } from './service.js';
+
+/**
+ * Periodic work: sale checks and imports per connected account at each marketplace's own
+ * pace, lease reaping, and cleanup. Every enqueue is deduplicated, so running this in more
+ * than one server process is harmless.
+ */
+export class Scheduler {
+  private timer: NodeJS.Timeout | null = null;
+
+  constructor(
+    private readonly db: Database,
+    private readonly jobs: JobService,
+    private readonly registry: MarketplaceRegistry,
+    private readonly log: FastifyBaseLogger,
+    private readonly intervalMs = 60_000,
+  ) {}
+
+  start(): void {
+    const run = () =>
+      void this.tick().catch((err: unknown) => this.log.error({ err }, 'scheduler tick failed'));
+    run();
+    this.timer = setInterval(run, this.intervalMs);
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  async tick(now = new Date()): Promise<{ enqueued: number; reaped: number }> {
+    const reaped = await this.jobs.reapExpired();
+    let enqueued = 0;
+    const accounts = await this.db
+      .selectFrom('marketplace_account')
+      .select(['id', 'marketplace', 'sales_checked_until', 'last_import_at', 'settings'])
+      .where('status', '=', 'connected')
+      .execute();
+    for (const a of accounts) {
+      const d = this.registry.get(a.marketplace);
+      if (!d) continue;
+      const settings = a.settings as { salesPollMinutes?: number; importPollMinutes?: number };
+      const salesEvery = (settings.salesPollMinutes ?? d.salesPollMinutes) * 60_000;
+      const importEvery = (settings.importPollMinutes ?? d.importPollMinutes) * 60_000;
+
+      // A failing account shouldn't be retried every tick: also wait out the interval since
+      // the last attempt.
+      const last = await this.lastJobs(a.id);
+      const due = (lastDone: Date | null, lastTry: Date | undefined, every: number) =>
+        (!lastDone || now.getTime() - lastDone.getTime() >= every) &&
+        (!lastTry || now.getTime() - lastTry.getTime() >= every);
+
+      if (salesEvery > 0 && d.jobTypes.includes('check_sales')) {
+        if (due(a.sales_checked_until, last.check_sales, salesEvery)) {
+          if ((await this.jobs.enqueueForAccount(a.id, 'check_sales'))?.created) enqueued++;
+        }
+      }
+      if (importEvery > 0 && d.jobTypes.includes('import_listings')) {
+        if (due(a.last_import_at, last.import_listings, importEvery)) {
+          if ((await this.jobs.enqueueForAccount(a.id, 'import_listings', { priority: -1 }))?.created) enqueued++;
+        }
+      }
+    }
+    await this.db.deleteFrom('oauth_state').where('expires_at', '<', now).execute();
+    await this.db.deleteFrom('session').where('expires_at', '<', now).execute();
+    return { enqueued, reaped };
+  }
+
+  private async lastJobs(accountId: string): Promise<Record<string, Date | undefined>> {
+    const rows = await this.db
+      .selectFrom('job')
+      .select(['type', (eb) => eb.fn.max('created_at').as('last')])
+      .where('account_id', '=', accountId)
+      .where('type', 'in', ['check_sales', 'import_listings'])
+      .groupBy('type')
+      .execute();
+    return Object.fromEntries(rows.map((r) => [r.type, r.last as Date]));
+  }
+}

@@ -1,0 +1,43 @@
+import { Kysely, PostgresDialect } from 'kysely';
+import { type Migration, type MigrationProvider, Migrator } from 'kysely/migration';
+import pg from 'pg';
+import * as m0001 from './migrations/0001_initial.js';
+import type { DB } from './schema.js';
+
+export type Database = Kysely<DB>;
+
+export function createDb(connectionString: string, poolSize = 10): Database {
+  const pool = new pg.Pool({ connectionString, max: poolSize });
+  return new Kysely<DB>({ dialect: new PostgresDialect({ pool }) });
+}
+
+/** Migrations are compiled in, so the image needs no migration files on disk. */
+const migrations: Record<string, Migration> = {
+  '0001_initial': m0001,
+};
+
+class StaticProvider implements MigrationProvider {
+  async getMigrations(): Promise<Record<string, Migration>> {
+    return migrations;
+  }
+}
+
+export async function migrateToLatest(db: Kysely<unknown> | Database): Promise<string[]> {
+  const migrator = new Migrator({
+    db: db as Kysely<unknown>,
+    provider: new StaticProvider(),
+    migrationTableName: 'migration',
+    migrationLockTableName: 'migration_lock',
+  });
+  const { error, results } = await migrator.migrateToLatest();
+  if (error) throw error;
+  for (const r of results ?? []) {
+    if (r.status === 'Error') throw new Error(`Migration ${r.migrationName} failed`);
+  }
+  return (results ?? []).map((r) => r.migrationName);
+}
+
+/** Serialize a value for a jsonb column. */
+export function json(value: unknown): string {
+  return JSON.stringify(value);
+}

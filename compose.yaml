@@ -1,0 +1,40 @@
+# OpenVend server + Postgres.   cp .env.example .env   then   docker compose up -d --build
+name: openvend
+
+services:
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://openvend:${DB_PASSWORD:?set DB_PASSWORD in .env}@db:5432/openvend
+      UPLOAD_DIR: /data/uploads
+    volumes:
+      - uploads:/data/uploads
+    ports:
+      # LAN only by default. Put a reverse proxy with HTTPS in front for anything wider.
+      - "${BIND_ADDRESS:-127.0.0.1}:${OPENVEND_PORT:-2290}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: openvend
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      POSTGRES_DB: openvend
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openvend -d openvend"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  db:
+  uploads:

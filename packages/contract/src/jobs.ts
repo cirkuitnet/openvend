@@ -1,0 +1,190 @@
+import { z } from 'zod';
+import { ExternalListing, ExternalSale, ListingStatus, MarketplaceId } from './listing.js';
+
+/**
+ * Marketplace job types. Every adapter, whether it runs inside the server (API adapters like
+ * eBay) or in a browser worker / extension (Facebook, Poshmark, ...), implements the same
+ * three verbs with the same payload and result shapes, so the server applies results the
+ * same way regardless of who did the work.
+ */
+export const MarketplaceJobType = z.enum(['import_listings', 'check_sales', 'delist']);
+export type MarketplaceJobType = z.infer<typeof MarketplaceJobType>;
+
+// ---- payloads -------------------------------------------------------------------------------
+
+export const ImportListingsPayload = z.object({
+  accountId: z.uuid(),
+  /**
+   * Listings the server already knows for this account. Adapters may skip expensive detail
+   * fetches for these and return summary fields only.
+   */
+  knownExternalIds: z.array(z.string()).default([]),
+});
+export type ImportListingsPayload = z.infer<typeof ImportListingsPayload>;
+
+export const CheckSalesPayload = z.object({
+  accountId: z.uuid(),
+  /** Report sales at or after this instant. */
+  since: z.iso.datetime({ offset: true }),
+  /** Listings currently believed active, for adapters that detect sales by listing status. */
+  activeExternalIds: z.array(z.string()).default([]),
+});
+export type CheckSalesPayload = z.infer<typeof CheckSalesPayload>;
+
+export const DelistReason = z.enum(['sold_elsewhere', 'manual', 'item_archived']);
+export type DelistReason = z.infer<typeof DelistReason>;
+
+export const DelistPayload = z.object({
+  accountId: z.uuid(),
+  listingId: z.uuid(),
+  externalId: z.string(),
+  url: z.url().optional(),
+  reason: DelistReason,
+  /** Adapter extras stored at import time (ExternalListing.extra). */
+  extra: z.record(z.string(), z.unknown()).optional(),
+});
+export type DelistPayload = z.infer<typeof DelistPayload>;
+
+export const JobPayloads = {
+  import_listings: ImportListingsPayload,
+  check_sales: CheckSalesPayload,
+  delist: DelistPayload,
+} as const;
+export type JobPayload<T extends MarketplaceJobType> = z.infer<(typeof JobPayloads)[T]>;
+
+// ---- results --------------------------------------------------------------------------------
+
+export const ImportListingsResult = z.object({
+  listings: z.array(ExternalListing),
+  /**
+   * True when `listings` is every active listing on the account. Only then does the server
+   * treat a known active listing that is missing from the result as ended.
+   */
+  complete: z.boolean(),
+});
+export type ImportListingsResult = z.infer<typeof ImportListingsResult>;
+export type ImportListingsResultInput = z.input<typeof ImportListingsResult>;
+
+export const CheckSalesResult = z.object({
+  sales: z.array(ExternalSale).default([]),
+  /** Status changes seen without an order record (typical for browser adapters). */
+  statusUpdates: z
+    .array(z.object({ externalId: z.string(), status: ListingStatus }))
+    .default([]),
+  /** The next check can start from here. */
+  checkedUntil: z.iso.datetime({ offset: true }),
+});
+export type CheckSalesResult = z.infer<typeof CheckSalesResult>;
+export type CheckSalesResultInput = z.input<typeof CheckSalesResult>;
+
+export const DelistOutcome = z.enum([
+  /** We ended it. */
+  'ended',
+  /** It was already ended or deleted. */
+  'already_ended',
+  /** It had already sold on this marketplace: possible double sale, needs a human. */
+  'sold',
+]);
+export type DelistOutcome = z.infer<typeof DelistOutcome>;
+
+export const DelistResult = z.object({
+  outcome: DelistOutcome,
+  message: z.string().max(2000).optional(),
+});
+export type DelistResult = z.infer<typeof DelistResult>;
+
+export const JobResults = {
+  import_listings: ImportListingsResult,
+  check_sales: CheckSalesResult,
+  delist: DelistResult,
+} as const;
+export type JobResult<T extends MarketplaceJobType> = z.infer<(typeof JobResults)[T]>;
+
+// ---- failures -------------------------------------------------------------------------------
+
+export const JobErrorCode = z.enum([
+  /** Session gone; a human must log in again (noVNC, extension, or OAuth reconnect). */
+  'auth_required',
+  /** Checkpoint, captcha, "temporarily blocked": stop touching this account. */
+  'checkpoint',
+  'rate_limited',
+  'not_found',
+  'unsupported',
+  /** Network or 5xx; safe to retry. */
+  'transient',
+  'error',
+]);
+export type JobErrorCode = z.infer<typeof JobErrorCode>;
+
+export const JobError = z.object({
+  code: JobErrorCode,
+  message: z.string().max(4000),
+  /** Defaults by code: transient and rate_limited retry, everything else does not. */
+  retryable: z.boolean().optional(),
+  /** Seconds to wait before a retry (rate limits). */
+  retryAfterSeconds: z.number().int().positive().max(86_400).optional(),
+});
+export type JobError = z.infer<typeof JobError>;
+
+export function defaultRetryable(code: JobErrorCode): boolean {
+  return code === 'transient' || code === 'rate_limited';
+}
+
+/** Throw from an adapter to fail a job with a specific code. */
+export class AdapterError extends Error {
+  constructor(
+    readonly code: JobErrorCode,
+    message: string,
+    readonly options: { retryable?: boolean; retryAfterSeconds?: number; cause?: unknown } = {},
+  ) {
+    super(message, { cause: options.cause });
+    this.name = 'AdapterError';
+  }
+
+  toJobError(): JobError {
+    return {
+      code: this.code,
+      message: this.message,
+      retryable: this.options.retryable ?? defaultRetryable(this.code),
+      ...(this.options.retryAfterSeconds ? { retryAfterSeconds: this.options.retryAfterSeconds } : {}),
+    };
+  }
+}
+
+// ---- worker wire protocol -------------------------------------------------------------------
+
+/** What a worker can do: which job types for which marketplaces. */
+export const WorkerCapability = z.object({
+  marketplace: MarketplaceId,
+  jobTypes: z.array(MarketplaceJobType).min(1),
+});
+export type WorkerCapability = z.infer<typeof WorkerCapability>;
+
+/** POST /api/worker/jobs/claim */
+export const ClaimRequest = z.object({
+  capabilities: z.array(WorkerCapability).min(1),
+  /** Long-poll: wait up to this long for a job before answering 204. */
+  waitSeconds: z.number().int().min(0).max(30).default(0),
+});
+export type ClaimRequest = z.infer<typeof ClaimRequest>;
+
+export const ClaimedJob = z.object({
+  id: z.uuid(),
+  type: MarketplaceJobType,
+  marketplace: MarketplaceId,
+  accountId: z.uuid(),
+  payload: z.record(z.string(), z.unknown()),
+  attempt: z.number().int().positive(),
+  leaseExpiresAt: z.iso.datetime({ offset: true }),
+});
+export type ClaimedJob = z.infer<typeof ClaimedJob>;
+
+/** POST /api/worker/jobs/:id/complete */
+export const CompleteRequest = z.object({ result: z.record(z.string(), z.unknown()) });
+/** POST /api/worker/jobs/:id/fail */
+export const FailRequest = z.object({ error: JobError });
+/** POST /api/worker/jobs/:id/heartbeat */
+export const HeartbeatRequest = z.object({
+  /** Extend the lease by this many seconds from now. */
+  extendSeconds: z.number().int().min(10).max(1800).default(120),
+});

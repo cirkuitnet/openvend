@@ -1,0 +1,211 @@
+import { ClaimRequest, ClaimedJob, CompleteRequest, FailRequest, HeartbeatRequest } from '@openvend/contract';
+import type { FastifyPluginAsyncZod, ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
+import type { Services } from '../app.js';
+import { json } from '../db/index.js';
+import type { Job } from '../db/schema.js';
+import { HttpError, requireAdmin, requireWorker } from '../http/auth.js';
+import { IdParams, Ok, WorkerDto, toWorkerDto } from '../http/dto.js';
+import { hashToken, newToken } from '../lib/crypto.js';
+import { NotFoundError } from '../inventory/service.js';
+import { InvalidResultError } from '../jobs/service.js';
+
+const LEASE_SECONDS = 300;
+
+export const workerRoutes =
+  (s: Services): FastifyPluginAsyncZod =>
+  async (app) => {
+    const { db, queue, jobs, registry } = s;
+
+    // ---- admin: manage worker tokens -----------------------------------------------------
+
+    app.get(
+      '/workers',
+      { schema: { tags: ['workers'], response: { 200: z.array(WorkerDto) } }, preHandler: requireAdmin(db) },
+      async () => (await db.selectFrom('worker').selectAll().orderBy('created_at').execute()).map(toWorkerDto),
+    );
+
+    app.post(
+      '/workers',
+      {
+        schema: {
+          tags: ['workers'],
+          description:
+            'Register a browser worker or extension. The token is shown once. Limit it to accounts to keep, say, the extension in your browser from picking up jobs for someone else.',
+          body: z.object({
+            name: z.string().min(1).max(100),
+            kind: z.enum(['browser', 'extension']),
+            accountIds: z.array(z.uuid()).nullable().default(null),
+          }),
+          response: { 200: z.object({ worker: WorkerDto, token: z.string() }) },
+        },
+        preHandler: requireAdmin(db),
+      },
+      async (req) => {
+        const token = newToken('ovw');
+        const w = await db
+          .insertInto('worker')
+          .values({
+            name: req.body.name,
+            kind: req.body.kind,
+            token_hash: hashToken(token),
+            account_ids: req.body.accountIds,
+          })
+          .returningAll()
+          .executeTakeFirstOrThrow();
+        return { worker: toWorkerDto(w), token };
+      },
+    );
+
+    app.delete(
+      '/workers/:id',
+      { schema: { tags: ['workers'], params: IdParams, response: { 200: Ok } }, preHandler: requireAdmin(db) },
+      async (req) => {
+        const r = await db
+          .updateTable('worker')
+          .set({ revoked_at: new Date() })
+          .where('id', '=', req.params.id)
+          .where('revoked_at', 'is', null)
+          .executeTakeFirst();
+        if (!r.numUpdatedRows) throw new NotFoundError('worker');
+        return { ok: true as const };
+      },
+    );
+
+    // ---- worker protocol -----------------------------------------------------------------
+
+    await app.register(async (plain) => {
+      const w = plain.withTypeProvider<ZodTypeProvider>();
+      w.addHook('preHandler', requireWorker(db));
+      const owner = (id: string) => `worker:${id}`;
+
+      async function ownedRunningJob(jobId: string, workerId: string): Promise<Job> {
+        const job = await db.selectFrom('job').selectAll().where('id', '=', jobId).executeTakeFirst();
+        if (!job) throw new NotFoundError('job');
+        if (job.status !== 'running' || job.lease_owner !== owner(workerId)) {
+          throw new HttpError(409, 'Lease lost: the job was reassigned, cancelled or already finished');
+        }
+        return job;
+      }
+
+      w.get(
+        '/worker/me',
+        { schema: { tags: ['worker protocol'], response: { 200: WorkerDto } } },
+        async (req) => toWorkerDto(req.worker!),
+      );
+
+      w.post(
+        '/worker/jobs/claim',
+        {
+          schema: {
+            tags: ['worker protocol'],
+            description:
+              'Claim the next job this worker can do. Long-polls up to waitSeconds; 204 when there is nothing. The lease lasts 5 minutes; heartbeat to extend it.',
+            body: ClaimRequest,
+            response: { 200: ClaimedJob, 204: z.null() },
+          },
+        },
+        async (req, reply) => {
+          const worker = req.worker!;
+          // Only marketplaces the server routes to workers.
+          const capabilities = req.body.capabilities.filter((c) => registry.get(c.marketplace)?.executor === 'worker');
+          await db
+            .updateTable('worker')
+            .set({ capabilities: json(req.body.capabilities), last_seen_at: new Date() })
+            .where('id', '=', worker.id)
+            .execute();
+          if (!capabilities.length) return reply.code(204).send(null);
+
+          const deadline = Date.now() + req.body.waitSeconds * 1000;
+          for (;;) {
+            const job = await queue.claim({
+              executor: 'worker',
+              owner: owner(worker.id),
+              leaseSeconds: LEASE_SECONDS,
+              capabilities,
+              accountIds: worker.account_ids,
+            });
+            if (job) {
+              const payload = await jobs.hydratePayload(job);
+              return {
+                id: job.id,
+                type: job.type as ClaimedJob['type'],
+                marketplace: job.marketplace!,
+                accountId: job.account_id!,
+                payload,
+                attempt: job.attempts,
+                leaseExpiresAt: job.lease_expires_at!.toISOString(),
+              };
+            }
+            if (Date.now() >= deadline || req.raw.destroyed) return reply.code(204).send(null);
+            await new Promise((r) => setTimeout(r, 1000));
+          }
+        },
+      );
+
+      w.post(
+        '/worker/jobs/:id/heartbeat',
+        {
+          schema: {
+            tags: ['worker protocol'],
+            params: IdParams,
+            body: HeartbeatRequest,
+            response: { 200: z.object({ leaseExpiresAt: z.iso.datetime({ offset: true }) }) },
+          },
+        },
+        async (req) => {
+          const job = await queue.heartbeat(req.params.id, owner(req.worker!.id), req.body.extendSeconds);
+          if (!job) throw new HttpError(409, 'Lease lost');
+          return { leaseExpiresAt: job.lease_expires_at!.toISOString() };
+        },
+      );
+
+      w.post(
+        '/worker/jobs/:id/complete',
+        {
+          schema: {
+            tags: ['worker protocol'],
+            description: 'Report a result. It must match the job type\'s result schema in @openvend/contract.',
+            params: IdParams,
+            body: CompleteRequest,
+            response: { 200: Ok },
+          },
+        },
+        async (req) => {
+          const job = await ownedRunningJob(req.params.id, req.worker!.id);
+          try {
+            const done = await jobs.complete(job, owner(req.worker!.id), req.body.result, 'worker');
+            if (!done) throw new HttpError(409, 'Lease lost');
+          } catch (err) {
+            if (err instanceof InvalidResultError) {
+              // A malformed result is a worker bug: fail the job so it doesn't hang until lease expiry.
+              await jobs.fail(job, owner(req.worker!.id), { code: 'error', message: err.message, retryable: false });
+              throw new HttpError(422, err.message);
+            }
+            throw err;
+          }
+          return { ok: true as const };
+        },
+      );
+
+      w.post(
+        '/worker/jobs/:id/fail',
+        {
+          schema: {
+            tags: ['worker protocol'],
+            description:
+              'Report a failure. auth_required and checkpoint pause the account and alert the user; transient and rate_limited retry with backoff.',
+            params: IdParams,
+            body: FailRequest,
+            response: { 200: Ok },
+          },
+        },
+        async (req) => {
+          const job = await ownedRunningJob(req.params.id, req.worker!.id);
+          const failed = await jobs.fail(job, owner(req.worker!.id), req.body.error);
+          if (!failed) throw new HttpError(409, 'Lease lost');
+          return { ok: true as const };
+        },
+      );
+    });
+  };

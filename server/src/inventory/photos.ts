@@ -1,0 +1,85 @@
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve, sep } from 'node:path';
+import { AdapterError } from '@openvend/contract';
+import type { Database } from '../db/index.js';
+import { sha256Hex } from '../lib/crypto.js';
+
+export const MAX_PHOTO_BYTES = 25 * 1024 * 1024;
+
+const EXT_BY_TYPE: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
+  'image/avif': 'avif',
+};
+
+export function isSupportedImageType(type: string): boolean {
+  return type in EXT_BY_TYPE;
+}
+
+/** Photo files on the local volume, under UPLOAD_DIR/items/<itemId>/<photoId>.<ext>. */
+export class PhotoStore {
+  private readonly root: string;
+
+  constructor(
+    private readonly db: Database,
+    uploadDir: string,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {
+    this.root = resolve(uploadDir);
+  }
+
+  /** Absolute path for a storage key, refusing anything that escapes the upload dir. */
+  path(storageKey: string): string {
+    const p = resolve(this.root, storageKey);
+    if (!p.startsWith(this.root + sep)) throw new Error('Invalid storage key');
+    return p;
+  }
+
+  async write(itemId: string, photoId: string, body: Buffer, contentType: string): Promise<void> {
+    const ext = EXT_BY_TYPE[contentType];
+    if (!ext) throw new Error(`Unsupported image type ${contentType}`);
+    const key = join('items', itemId, `${photoId}.${ext}`);
+    const path = this.path(key);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, body);
+    await this.db
+      .updateTable('photo')
+      .set({ storage_key: key, content_type: contentType, bytes: body.length, sha256: sha256Hex(body) })
+      .where('id', '=', photoId)
+      .execute();
+  }
+
+  async remove(storageKey: string | null): Promise<void> {
+    if (storageKey) await rm(this.path(storageKey), { force: true });
+  }
+
+  /** Download an imported photo (job `fetch_photo`). */
+  async fetchRemote(photoId: string): Promise<{ bytes: number } | { skipped: string }> {
+    const photo = await this.db.selectFrom('photo').selectAll().where('id', '=', photoId).executeTakeFirst();
+    if (!photo) return { skipped: 'photo deleted' };
+    if (photo.storage_key) return { skipped: 'already stored' };
+    if (!photo.source_url) return { skipped: 'no source url' };
+
+    let res: Response;
+    try {
+      res = await this.fetchImpl(photo.source_url, { signal: AbortSignal.timeout(30_000), redirect: 'follow' });
+    } catch (cause) {
+      throw new AdapterError('transient', `Photo download failed: ${String(cause)}`, { cause });
+    }
+    if (res.status === 404 || res.status === 410) throw new AdapterError('not_found', `Photo is gone (${res.status})`);
+    if (res.status >= 500 || res.status === 429) throw new AdapterError('transient', `Photo host answered ${res.status}`);
+    if (!res.ok) throw new AdapterError('error', `Photo host answered ${res.status}`);
+    const type = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+    if (!isSupportedImageType(type)) throw new AdapterError('error', `Not an image: ${type || 'no content type'}`);
+    const length = Number(res.headers.get('content-length') ?? 0);
+    if (length > MAX_PHOTO_BYTES) throw new AdapterError('error', 'Photo too large');
+    const body = Buffer.from(await res.arrayBuffer());
+    if (body.length > MAX_PHOTO_BYTES) throw new AdapterError('error', 'Photo too large');
+    await this.write(photo.item_id, photo.id, body, type);
+    return { bytes: body.length };
+  }
+}

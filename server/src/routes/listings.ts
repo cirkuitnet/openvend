@@ -1,0 +1,154 @@
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { z } from 'zod';
+import type { Services } from '../app.js';
+import { json } from '../db/index.js';
+import { requireUser } from '../http/auth.js';
+import { IdParams, ItemDto, ListingDto, Paging, toItemDto, toListingDto } from '../http/dto.js';
+import { NotFoundError } from '../inventory/service.js';
+
+const ReviewEntry = ListingDto.extend({
+  candidates: z.array(
+    z.object({ score: z.number(), reasons: z.array(z.string()), item: ItemDto, coverPhotoUrl: z.string().nullable() }),
+  ),
+});
+
+export const listingRoutes =
+  (s: Services): FastifyPluginAsyncZod =>
+  async (app) => {
+    const { db, inventory } = s;
+    app.addHook('preHandler', requireUser(db));
+
+    app.get(
+      '/listings',
+      {
+        schema: {
+          tags: ['listings'],
+          querystring: Paging.extend({
+            accountId: z.uuid().optional(),
+            itemId: z.uuid().optional(),
+            linkState: z.enum(['linked', 'review', 'ignored']).optional(),
+            status: z.enum(['active', 'sold', 'ended', 'draft', 'unknown']).optional(),
+            pendingDelist: z.coerce.boolean().optional(),
+          }),
+          response: { 200: z.object({ listings: z.array(ListingDto), total: z.number().int() }) },
+        },
+      },
+      async (req) => {
+        const { accountId, itemId, linkState, status, pendingDelist, limit, offset } = req.query;
+        let q = db.selectFrom('listing');
+        if (accountId) q = q.where('account_id', '=', accountId);
+        if (itemId) q = q.where('item_id', '=', itemId);
+        if (linkState) q = q.where('link_state', '=', linkState);
+        if (status) q = q.where('status', '=', status);
+        if (pendingDelist) q = q.where('delist_requested_at', 'is not', null);
+        const [rows, count] = await Promise.all([
+          q.selectAll().orderBy('created_at', 'desc').limit(limit).offset(offset).execute(),
+          q.select((eb) => eb.fn.countAll<string>().as('n')).executeTakeFirstOrThrow(),
+        ]);
+        return { listings: rows.map(toListingDto), total: Number(count.n) };
+      },
+    );
+
+    app.get(
+      '/listings/review',
+      {
+        schema: {
+          tags: ['listings', 'import'],
+          description:
+            'Imported listings that look like existing items. For each: link it to a candidate, make it a new item, or ignore it.',
+          response: { 200: z.array(ReviewEntry) },
+        },
+      },
+      async () => {
+        const rows = await db
+          .selectFrom('listing')
+          .selectAll()
+          .where('link_state', '=', 'review')
+          .orderBy('created_at')
+          .limit(500)
+          .execute();
+        const itemIds = [...new Set(rows.flatMap((r) => r.match_candidates.map((c) => c.itemId)))];
+        const [items, covers] = itemIds.length
+          ? await Promise.all([
+              db.selectFrom('item').selectAll().where('id', 'in', itemIds).execute(),
+              db
+                .selectFrom('photo')
+                .select(['id', 'item_id'])
+                .where('item_id', 'in', itemIds)
+                .where('storage_key', 'is not', null)
+                .orderBy('item_id')
+                .orderBy('position')
+                .distinctOn('item_id')
+                .execute(),
+            ])
+          : [[], []];
+        const byId = new Map(items.map((i) => [i.id, i]));
+        return rows.map((r) => ({
+          ...toListingDto(r),
+          candidates: r.match_candidates.flatMap((c) => {
+            const item = byId.get(c.itemId);
+            if (!item) return [];
+            const cover = covers.find((p) => p.item_id === item.id);
+            return [
+              {
+                score: c.score,
+                reasons: c.reasons,
+                item: toItemDto(item),
+                coverPhotoUrl: cover ? `/api/photos/${cover.id}/file` : null,
+              },
+            ];
+          }),
+        }));
+      },
+    );
+
+    app.post(
+      '/listings/:id/link',
+      {
+        schema: {
+          tags: ['listings', 'import'],
+          description: 'Link a listing to an existing item. If the listing already sold, that counts as the item selling.',
+          params: IdParams,
+          body: z.object({ itemId: z.uuid() }),
+          response: { 200: ListingDto },
+        },
+      },
+      async (req) => toListingDto(await inventory.linkListing(req.params.id, req.body.itemId)),
+    );
+
+    app.post(
+      '/listings/:id/create-item',
+      {
+        schema: {
+          tags: ['listings', 'import'],
+          description: 'Create a new item from a listing in review (copies title, price, details and photos).',
+          params: IdParams,
+          response: { 200: z.object({ item: ItemDto, listing: ListingDto }) },
+        },
+      },
+      async (req) => {
+        const { item, listing } = await inventory.createItemFromListing(req.params.id);
+        return { item: toItemDto(item), listing: toListingDto(listing) };
+      },
+    );
+
+    for (const [path, state, description] of [
+      ['ignore', 'ignored', 'Stop tracking this listing. OpenVend will not link, import or delist it.'],
+      ['unlink', 'review', 'Detach a listing from its item and put it back in the review queue.'],
+    ] as const) {
+      app.post(
+        `/listings/:id/${path}`,
+        { schema: { tags: ['listings'], description, params: IdParams, response: { 200: ListingDto } } },
+        async (req) => {
+          const l = await db
+            .updateTable('listing')
+            .set({ item_id: null, link_state: state, match_candidates: json([]), updated_at: new Date() })
+            .where('id', '=', req.params.id)
+            .returningAll()
+            .executeTakeFirst();
+          if (!l) throw new NotFoundError('listing');
+          return toListingDto(l);
+        },
+      );
+    }
+  };

@@ -1,0 +1,204 @@
+# eBay integration
+
+OpenVend talks to eBay through eBay's official APIs, with a developer keyset that **you**
+create. There is no shared OpenVend keyset: every self-hosted server brings its own, so
+your tokens never pass through anyone else.
+
+What it does:
+
+| | API | Calls |
+|---|---|---|
+| Import active listings | Trading API | `GetMyeBaySelling` (ActiveList, 200 per page), then `GetItem` for listings OpenVend hasn't seen yet (photos, description, item specifics) |
+| Detect sales | Fulfillment API | `getOrders` filtered by `lastmodifieddate`, every 10 minutes |
+| Delist when an item sold elsewhere | Trading API | `GetItem` (did it sell on eBay meanwhile?), then `EndFixedPriceItem` or `EndItem` with reason `NotAvailable` |
+| Identify the account | Trading API | `GetUser` |
+
+The Trading API is used for listings because it sees **every** listing on the account. The
+newer Inventory API only sees listings that were created through it, so it can't import
+or end listings made on ebay.com or in the eBay app.
+
+Rough call volume for one account: ~150 `getOrders` calls a day, plus one or two
+`GetMyeBaySelling` pages every 6 hours, plus one `GetItem` per new listing and two calls
+per delist. The default Trading API limit is 5,000 calls a day.
+
+## 1. Create a developer account
+
+1. Go to <https://developer.ebay.com> and join the Developers Program. Use your own email.
+   This is the *developer* account; it is separate from the seller account(s) OpenVend
+   will manage. The seller only appears later, on eBay's consent screen.
+2. Wait for the activation email. It can take up to a business day.
+
+## 2. Create keysets
+
+1. Open **Hi <you> → Application Keys** (<https://developer.ebay.com/my/keys>).
+2. Enter an application title, e.g. `OpenVend`.
+3. Create a **Sandbox** keyset and a **Production** keyset. Each has:
+   - **App ID** (Client ID) → `EBAY_CLIENT_ID`
+   - **Cert ID** (Client Secret) → `EBAY_CLIENT_SECRET`. Treat it like a password.
+   - **Dev ID**: not used by OpenVend.
+
+Start with Sandbox. Production comes after the next step.
+
+## 3. Marketplace Account Deletion (Production keyset)
+
+eBay disables a Production keyset ("Non Compliant") until you either subscribe to
+Marketplace Account Deletion notifications or opt out. Pick one:
+
+**Opt out (most self-hosters).** OpenVend does not store data about eBay users other than
+the seller who connected: from orders it keeps only the order id, line id, eBay item id,
+quantity, price and date. No buyer names, usernames, addresses or messages are read or
+stored (see `src/marketplaces/ebay/mapping.ts`). So:
+
+1. In the developer portal open **Alerts & Notifications** for the Production keyset, then
+   *Marketplace Account Deletion*. (A disabled keyset on the Application Keys page links
+   there too.)
+2. Turn on **Not persisting eBay data**, confirm, pick the reason that fits, submit.
+3. The keyset activates. You can turn notifications on later.
+
+**Subscribe (server reachable from the internet).** OpenVend has the endpoint:
+
+1. Pick a verification token: 32 to 80 characters, letters, digits, `_` and `-`.
+2. Set in `.env`:
+   ```
+   EBAY_DELETION_VERIFICATION_TOKEN=<token>
+   EBAY_DELETION_ENDPOINT=https://<your-host>/api/marketplaces/ebay/account-deletion
+   ```
+   The endpoint value must match exactly what you enter on eBay; it is part of the
+   challenge hash.
+3. On the eBay page enter the same endpoint and token, and an alert email. eBay sends a
+   challenge (`GET ?challenge_code=...`); OpenVend answers with
+   `sha256(challengeCode + verificationToken + endpoint)`. Notifications (`POST`) are
+   acknowledged with `204`. There is nothing to delete because no buyer data is kept.
+
+## 4. Create a RuName (redirect)
+
+eBay's OAuth uses a "RuName" instead of a redirect URL. Create one per environment:
+
+1. **Application Keys → User Tokens** (link next to the keyset's Client ID).
+2. **Get a Token from eBay via Your Application → Add eBay Redirect URL.**
+   Confirm the legal address form if asked.
+3. Fill in:
+   - **Display title:** `OpenVend` (shown on the consent screen).
+   - **Privacy policy URL:** required. You can use
+     `https://github.com/cirkuitnet/openvend/blob/main/PRIVACY.md`.
+   - **Auth accepted URL:** either
+     - `https://<your-host>/api/marketplaces/ebay/oauth/callback`, if the browser you sign
+       in with can reach OpenVend over HTTPS (any reverse proxy with a certificate, even a
+       LAN-only host name), or
+     - leave eBay's default. After consent you land on an eBay "thank you" page; copy that
+       page's URL and paste it into OpenVend (see step 6).
+   - **Auth declined URL:** same choice (eBay's default is fine).
+   - Turn on **OAuth Enabled**, then save.
+4. Copy the RuName (looks like `Your_Name-YourApp-OpenVe-abcde`) → `EBAY_RUNAME`.
+
+## 5. Configure the server
+
+In `.env` (see `.env.example`):
+
+```
+EBAY_ENV=sandbox            # or production; keys and RuName must be from the same one
+EBAY_CLIENT_ID=...
+EBAY_CLIENT_SECRET=...
+EBAY_RUNAME=...
+# EBAY_SITE_ID=0            # Trading API site: 0 = US, 3 = UK, 2 = Canada, 15 = Australia, 77 = Germany
+# EBAY_CURRENCY=USD
+```
+
+Restart: `docker compose up -d`. `GET /api/marketplaces` now lists eBay.
+
+### OAuth scopes
+
+OpenVend asks the seller to grant these. They are standard on every keyset; there is
+nothing to request from eBay.
+
+| Scope | Why |
+|---|---|
+| `https://api.ebay.com/oauth/api_scope` | Base scope; Trading API calls with an OAuth token |
+| `https://api.ebay.com/oauth/api_scope/sell.inventory` | Creating listings on eBay (crosslisting, planned) |
+| `https://api.ebay.com/oauth/api_scope/sell.account` | Business policies, needed to publish listings (planned) |
+| `https://api.ebay.com/oauth/api_scope/sell.fulfillment` | Reading orders: sale detection |
+
+Trading API calls send the OAuth user token in the `X-EBAY-API-IAF-TOKEN` header.
+
+## 6. Connect the seller account
+
+The seller (not the developer) signs in on eBay's consent page.
+
+1. `POST /api/marketplaces/ebay/connect` (the app's *Connect eBay* button) returns an
+   `authorizeUrl`. Open it in a browser and sign in **as the seller**. In Sandbox, sign in
+   as a sandbox test user, not your real eBay account.
+2. Accept.
+   - With the callback URL configured, the browser comes back to OpenVend: "eBay connected".
+   - With eBay's default page, copy the URL of the page you land on and send it to
+     `POST /api/marketplaces/ebay/oauth/complete` as `{ "response": "<url>" }` (the app's
+     *Paste* field). A bare authorization code works too. Codes expire after about 5
+     minutes.
+3. OpenVend stores the tokens encrypted (AES-256-GCM with a key derived from
+   `SECRET_KEY`), then queues an import and a sale check.
+
+Access tokens last two hours and are refreshed automatically. The refresh token lasts
+about 18 months; when it expires, or the seller revokes access, the account switches to
+`needs_auth`, an `auth_required` alert appears, and pending jobs wait until you connect
+again (same flow; the existing account is updated, not duplicated).
+
+## Import
+
+An import pulls every active listing and reconciles it with the inventory:
+
+| Listing | What happens |
+|---|---|
+| Already tracked | Title, price, quantity and status are refreshed. A change to *sold* is recorded as a sale. |
+| New, its SKU (eBay "Custom label") matches an item's SKU | Linked to that item. |
+| New, looks like an existing item (title, brand, size, price) | Parked in the review queue (`GET /api/listings/review`) with up to three candidate items. Nothing is linked automatically: a wrong link would later delist the wrong item. |
+| New, matches nothing | A new item is created from it, with photos downloaded in the background. |
+| Tracked as active, missing from a complete import | Marked ended. |
+
+Review actions: `POST /api/listings/:id/link {itemId}`, `POST /api/listings/:id/create-item`,
+`POST /api/listings/:id/ignore`.
+
+Imports run when an account is connected, every 6 hours, and on demand
+(`POST /api/accounts/:id/import`). To get exact links across marketplaces, give items a
+SKU in OpenVend and use the same value as the Custom label on eBay.
+
+## Sales and delisting
+
+Every 10 minutes OpenVend reads orders modified since the last check (with a 15 minute
+overlap; sales are idempotent per order line). A new order line for a tracked listing:
+
+1. records a sale event,
+2. decrements the item's quantity, and when it reaches zero marks the item sold,
+3. queues a delist job for every other live listing of that item (eBay jobs run in the
+   server, Facebook and other browser marketplaces in the worker).
+
+When a delist job on eBay runs, OpenVend first checks the listing. If it already sold on
+eBay too, nothing is ended and a `double_sale` alert is raised. A cancelled order raises a
+`sale_cancelled` alert; OpenVend does not relist on its own.
+
+## Sandbox notes
+
+- Register two sandbox test users in the developer portal (a seller and a buyer), then
+  list a few items on <https://sandbox.ebay.com> as the seller. Buy one as the buyer to
+  try sale detection.
+- The sandbox is slower and flakier than production and sometimes returns stale data.
+  Transient failures retry with backoff (30 s, 2 min, 8 min, ...).
+
+## Limitations
+
+- **Quantity across marketplaces.** Selling one of several identical units decrements the
+  item but doesn't yet update the quantity on the other marketplaces; delisting happens
+  when the item sells out.
+- **Listings created through the Inventory API** (by other tools) may refuse Trading API
+  `End*` calls. The job then fails with a `delist_failed` alert, and you end it by hand.
+- **Site.** One Trading API site per server (`EBAY_SITE_ID`). Order reading covers all
+  sites.
+
+## Troubleshooting
+
+| Symptom | Cause |
+|---|---|
+| `eBay is not configured` (503) | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` or `EBAY_RUNAME` missing |
+| Consent page: "invalid redirect_uri" / "unauthorized_client" | RuName from the other environment, or OAuth not enabled on the RuName |
+| `invalid_grant` when connecting | The code expired (≈5 min) or was used already; connect again |
+| Account `needs_auth` | Refresh token expired or revoked, or Trading error 931/932; connect again |
+| Production calls fail with "Non Compliant" | Step 3 not done |
+| Jobs `rate_limited` | Trading error 518 (daily call limit) or HTTP 429; they retry later |

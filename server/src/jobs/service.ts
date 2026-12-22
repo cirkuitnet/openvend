@@ -1,0 +1,256 @@
+import {
+  CheckSalesResult,
+  DelistResult,
+  ImportListingsResult,
+  type JobError,
+  type MarketplaceJobType,
+  MarketplaceJobType as JobTypeSchema,
+} from '@openvend/contract';
+import { z } from 'zod';
+import { type Database, json } from '../db/index.js';
+import type { Job } from '../db/schema.js';
+import { raiseAlert } from '../inventory/alerts.js';
+import type { Importer } from '../inventory/importer.js';
+import type { InventoryService } from '../inventory/service.js';
+import type { MarketplaceRegistry } from '../marketplaces/registry.js';
+import type { JobQueue } from './queue.js';
+
+/** Re-read window for sale checks, so a sale reported slightly late isn't skipped. */
+const SALES_OVERLAP_MS = 15 * 60_000;
+/** How far back the first sale check of a new account looks. */
+const INITIAL_SALES_LOOKBACK_MS = 30 * 24 * 3600_000;
+
+export class InvalidResultError extends Error {
+  constructor(readonly issues: z.core.$ZodIssue[]) {
+    super(`Invalid job result: ${issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
+    this.name = 'InvalidResultError';
+  }
+}
+
+/**
+ * What happens around a marketplace job, independent of who executes it: building the
+ * payload at claim time, applying a result, and reacting to a failure.
+ */
+export class JobService {
+  constructor(
+    private readonly db: Database,
+    readonly queue: JobQueue,
+    private readonly registry: MarketplaceRegistry,
+    private readonly inventory: InventoryService,
+    private readonly importer: Importer,
+  ) {}
+
+  /**
+   * Fill in the parts of a payload that must be fresh when the job runs (known listing ids,
+   * the sales window), and persist them so the job record shows what the executor got.
+   */
+  async hydratePayload(job: Job): Promise<Record<string, unknown>> {
+    if (!job.account_id) return job.payload;
+    let payload = job.payload;
+    if (job.type === 'import_listings') {
+      const known = await this.db
+        .selectFrom('listing')
+        .select('external_id')
+        .where('account_id', '=', job.account_id)
+        .execute();
+      payload = { ...payload, accountId: job.account_id, knownExternalIds: known.map((k) => k.external_id) };
+    } else if (job.type === 'check_sales') {
+      const account = await this.db
+        .selectFrom('marketplace_account')
+        .select('sales_checked_until')
+        .where('id', '=', job.account_id)
+        .executeTakeFirstOrThrow();
+      const since = account.sales_checked_until
+        ? new Date(account.sales_checked_until.getTime() - SALES_OVERLAP_MS)
+        : new Date(Date.now() - INITIAL_SALES_LOOKBACK_MS);
+      const active = await this.db
+        .selectFrom('listing')
+        .select('external_id')
+        .where('account_id', '=', job.account_id)
+        .where('status', '=', 'active')
+        .execute();
+      payload = {
+        ...payload,
+        accountId: job.account_id,
+        since: since.toISOString(),
+        activeExternalIds: active.map((a) => a.external_id),
+      };
+    } else {
+      return payload;
+    }
+    await this.db.updateTable('job').set({ payload: json(payload) }).where('id', '=', job.id).execute();
+    return payload;
+  }
+
+  /** Validate and apply a result, then mark the job succeeded, all in one transaction. */
+  async complete(job: Job, owner: string, rawResult: unknown, source: 'api' | 'worker'): Promise<Job | null> {
+    const type = JobTypeSchema.safeParse(job.type);
+    return this.db.transaction().execute(async (trx) => {
+      // Hold the job row first: a caller that lost its lease must not apply anything.
+      const held = await trx
+        .selectFrom('job')
+        .select('id')
+        .where('id', '=', job.id)
+        .where('status', '=', 'running')
+        .where('lease_owner', '=', owner)
+        .forUpdate()
+        .executeTakeFirst();
+      if (!held) return null;
+      let stored: Record<string, unknown> = (rawResult ?? {}) as Record<string, unknown>;
+      if (type.success && job.account_id) {
+        stored = await this.applyMarketplaceResult(trx, job, type.data, rawResult, source);
+      }
+      return this.queue.complete(job.id, owner, stored, trx);
+    });
+  }
+
+  private async applyMarketplaceResult(
+    trx: Database,
+    job: Job,
+    type: MarketplaceJobType,
+    raw: unknown,
+    source: 'api' | 'worker',
+  ): Promise<Record<string, unknown>> {
+    const accountId = job.account_id!;
+    switch (type) {
+      case 'import_listings': {
+        const result = parse(ImportListingsResult, raw);
+        const stats = await this.importer.apply(trx, accountId, result, { jobId: job.id, source });
+        // Keep the job row small: store the stats, not every listing.
+        return { complete: result.complete, count: result.listings.length, stats };
+      }
+      case 'check_sales': {
+        const result = parse(CheckSalesResult, raw);
+        let applied = 0;
+        for (const sale of result.sales) {
+          const outcome = await this.inventory.recordSale(trx, accountId, sale, source);
+          if (!outcome.duplicate) applied++;
+        }
+        for (const update of result.statusUpdates) {
+          const listing = await trx
+            .selectFrom('listing')
+            .selectAll()
+            .where('account_id', '=', accountId)
+            .where('external_id', '=', update.externalId)
+            .forUpdate()
+            .executeTakeFirst();
+          if (listing) await this.inventory.applyStatusUpdate(trx, listing, update.status, source);
+        }
+        await trx
+          .updateTable('marketplace_account')
+          .set({ sales_checked_until: result.checkedUntil, updated_at: new Date() })
+          .where('id', '=', accountId)
+          .execute();
+        return {
+          sales: result.sales.length,
+          newSales: applied,
+          statusUpdates: result.statusUpdates.length,
+          checkedUntil: result.checkedUntil,
+        };
+      }
+      case 'delist': {
+        const result = parse(DelistResult, raw);
+        if (job.listing_id) await this.inventory.applyDelistResult(trx, job.listing_id, result, job.id);
+        return result;
+      }
+    }
+  }
+
+  /** Record a failure and react to what it means for the account. */
+  async fail(job: Job, owner: string, error: JobError): Promise<Job | null> {
+    return this.db.transaction().execute(async (trx) => {
+      const failed = await this.queue.fail(job.id, owner, error, trx);
+      if (!failed) return null;
+      await this.onFailure(trx, failed.job, error, failed.final);
+      return failed.job;
+    });
+  }
+
+  async onFailure(trx: Database, job: Job, error: JobError, final: boolean): Promise<void> {
+    if (job.account_id && (error.code === 'auth_required' || error.code === 'checkpoint')) {
+      const status = error.code === 'auth_required' ? 'needs_auth' : 'paused';
+      const account = await trx
+        .updateTable('marketplace_account')
+        .set({ status, status_reason: error.message.slice(0, 500), updated_at: new Date() })
+        .where('id', '=', job.account_id)
+        .returning(['label'])
+        .executeTakeFirst();
+      // The job waits in the queue: once the account is reconnected it runs again.
+      await trx
+        .updateTable('job')
+        .set({ status: 'queued', finished_at: null, attempts: 0, updated_at: new Date() })
+        .where('id', '=', job.id)
+        .execute();
+      await raiseAlert(trx, {
+        kind: error.code,
+        message:
+          error.code === 'auth_required'
+            ? `${account?.label ?? 'A marketplace account'} needs you to log in again.`
+            : `${account?.label ?? 'A marketplace account'} hit a security check. OpenVend paused it; clear the check by hand, then resume the account.`,
+        accountId: job.account_id,
+        jobId: job.id,
+      });
+      return;
+    }
+    if (!final) return;
+    if (job.type === 'delist') {
+      await raiseAlert(trx, {
+        kind: 'delist_failed',
+        message: `Couldn't delist a listing on ${job.marketplace}: ${error.message}. It is still up; remove it by hand.`,
+        accountId: job.account_id,
+        itemId: job.item_id,
+        listingId: job.listing_id,
+        jobId: job.id,
+      });
+    } else if (job.type !== 'fetch_photo') {
+      await raiseAlert(trx, {
+        kind: 'job_failed',
+        message: `${job.type} on ${job.marketplace ?? 'server'} failed: ${error.message}`,
+        accountId: job.account_id,
+        jobId: job.id,
+      });
+    }
+  }
+
+  /** Lease expiry: requeue, and alert on jobs that ran out of attempts. */
+  async reapExpired(): Promise<number> {
+    const reaped = await this.queue.reapExpired();
+    for (const job of reaped) {
+      if (job.status === 'failed') {
+        await this.onFailure(this.db, job, job.error as unknown as JobError, true);
+      }
+    }
+    return reaped.length;
+  }
+
+  /** Queue a marketplace job for an account, routed to the right executor. */
+  async enqueueForAccount(
+    accountId: string,
+    type: Exclude<MarketplaceJobType, 'delist'>,
+    opts: { priority?: number } = {},
+  ): Promise<{ job: Job; created: boolean } | null> {
+    const account = await this.db
+      .selectFrom('marketplace_account')
+      .select(['id', 'marketplace'])
+      .where('id', '=', accountId)
+      .executeTakeFirst();
+    if (!account) return null;
+    const descriptor = this.registry.get(account.marketplace);
+    if (!descriptor || !this.registry.supports(account.marketplace, type)) return null;
+    return this.queue.enqueue({
+      type,
+      executor: descriptor.executor,
+      marketplace: account.marketplace,
+      accountId,
+      payload: { accountId },
+      priority: opts.priority ?? 0,
+      dedupeKey: `${type === 'import_listings' ? 'import' : 'sales'}:${accountId}`,
+    });
+  }
+}
+
+function parse<S extends z.ZodType>(schema: S, raw: unknown): z.infer<S> {
+  const r = schema.safeParse(raw);
+  if (!r.success) throw new InvalidResultError(r.error.issues);
+  return r.data;
+}
