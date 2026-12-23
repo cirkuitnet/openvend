@@ -12,6 +12,8 @@ import {
 import type { Config } from './config.js';
 import type { Database } from './db/index.js';
 import { HttpError } from './http/auth.js';
+import { openApiTransformObject } from './http/openapi.js';
+import { serveWebApp } from './http/web.js';
 import { Importer } from './inventory/importer.js';
 import { MAX_PHOTO_BYTES, PhotoStore } from './inventory/photos.js';
 import { ConflictError, InventoryService, NotFoundError } from './inventory/service.js';
@@ -113,6 +115,8 @@ export async function buildApp(services: Services): Promise<{
       },
     },
     transform: jsonSchemaTransform,
+    // DTOs with an id (`.meta({ id })`) become named components, so clients get named classes.
+    transformObject: openApiTransformObject,
   });
   await app.register(swaggerUi, { routePrefix: '/api/docs' });
 
@@ -125,6 +129,7 @@ export async function buildApp(services: Services): Promise<{
   await app.register(jobRoutes(services), { prefix: '/api' });
   await app.register(workerRoutes(services), { prefix: '/api' });
   await app.register(ebayRoutes(services), { prefix: '/api' });
+  if (config.WEB_DIR) await serveWebApp(app, config.WEB_DIR);
 
   const runner = new ServerJobRunner(
     services.db,

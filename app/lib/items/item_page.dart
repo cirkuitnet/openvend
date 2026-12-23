@@ -1,0 +1,438 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../core/api.dart';
+import '../core/data.dart';
+import '../core/format.dart';
+import '../theme.dart';
+import '../widgets/dialogs.dart';
+import '../widgets/page.dart';
+import '../widgets/photo_view.dart';
+import '../widgets/states.dart';
+import '../widgets/stickers.dart';
+import 'sold_dialog.dart';
+
+class ItemPageView extends ConsumerWidget {
+  const ItemPageView({super.key, required this.id});
+  final String id;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final item = ref.watch(itemProvider(id));
+    final loaded = item.value;
+    if (loaded == null) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: AsyncView(
+          value: item,
+          onRetry: () => ref.invalidate(itemProvider(id)),
+          builder: (_) => const SizedBox.shrink(),
+        ),
+      );
+    }
+    return _ItemView(loaded);
+  }
+}
+
+class _ItemView extends ConsumerWidget {
+  const _ItemView(this.item);
+  final ItemDetail item;
+
+  Future<void> _markSold(BuildContext context, WidgetRef ref) async {
+    final result = await showDialog<SoldResult>(
+      context: context,
+      builder: (_) => SoldDialog(item: item),
+    );
+    if (result == null || !context.mounted) return;
+    refreshInventory(ref.invalidate);
+    showMessage(context, switch ((result.itemSoldOut, result.delistJobs)) {
+      (false, _) => 'Sale recorded.',
+      (true, 0) => 'Marked sold.',
+      (true, final n) => 'Marked sold. Taking down ${plural(n, 'other listing')}.',
+    });
+  }
+
+  Future<void> _takeDown(BuildContext context, WidgetRef ref, {Listing? only}) async {
+    final where = only == null ? 'everywhere it is live' : marketplaceName(only.marketplace);
+    final ok = await confirm(
+      context,
+      title: 'Take this listing down?',
+      message: 'OpenVend ends "${item.title}" on $where. The item stays in your inventory.',
+      action: 'Take down',
+      destructive: true,
+    );
+    if (!ok || !context.mounted) return;
+    await attempt(context, () async {
+      final r = await ref
+          .read(apiProvider)
+          .items
+          .delistItem(
+            id: item.id,
+            body: DelistItemRequest(listingIds: only == null ? null : [only.id]),
+          );
+      refreshInventory(ref.invalidate);
+      if (context.mounted) {
+        showMessage(
+          context,
+          r.delistJobs == 0
+              ? "OpenVend can't take it down there. See Alerts for what to do by hand."
+              : 'Taking down ${plural(r.delistJobs, 'listing')}.',
+        );
+      }
+    });
+  }
+
+  Future<void> _setStatus(BuildContext context, WidgetRef ref, ItemStatus status, String message) =>
+      attempt(context, () async {
+        await ref
+            .read(apiProvider)
+            .items
+            .updateItem(
+              id: item.id,
+              body: ItemPatch(status: status),
+            );
+        refreshInventory(ref.invalidate);
+        if (context.mounted) showMessage(context, message);
+      });
+
+  Future<void> _delete(BuildContext context, WidgetRef ref) async {
+    final live = item.listings.where((l) => isLive(l.status)).length;
+    final ok = await confirm(
+      context,
+      title: 'Delete this item?',
+      message:
+          'This removes "${item.title}" and its photos for good.'
+          '${live > 0 ? ' Its ${plural(live, 'live listing')} stays up and goes back to Review.' : ''}',
+      action: 'Delete item',
+      destructive: true,
+    );
+    if (!ok || !context.mounted) return;
+    final done = await attempt(context, () => ref.read(apiProvider).items.deleteItem(id: item.id));
+    if (!done || !context.mounted) return;
+    context.go('/items');
+    ref
+      ..invalidate(statsProvider)
+      ..invalidate(itemsProvider)
+      ..invalidate(reviewProvider);
+    showMessage(context, 'Item deleted.');
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final hasLive = item.listings.any((l) => isLive(l.status) && l.delistRequestedAt == null);
+    final sellable = item.status == ItemStatus.active || item.status == ItemStatus.draft;
+    final gallery = _Gallery(photos: item.photos, title: item.title);
+    final details = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(header: true, child: SelectableText(item.title, style: context.text.headlineSmall)),
+        const SizedBox(height: 14),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: PriceTag(status: item.status, cents: item.priceCents, currency: item.currency, large: true),
+        ),
+        const SizedBox(height: 20),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            if (sellable) FilledButton(onPressed: () => _markSold(context, ref), child: const Text('Mark sold')),
+            OutlinedButton(onPressed: () => context.go('/items/${item.id}/edit'), child: const Text('Edit')),
+          ],
+        ),
+        const SectionTitle('Listings'),
+        if (item.listings.isEmpty)
+          Text(
+            'Not listed on a connected marketplace. When an import finds it, link it under Review.',
+            style: context.text.bodyMedium?.copyWith(color: context.colors.onSurfaceVariant),
+          )
+        else
+          RowsCard(
+            children: [
+              for (final l in item.listings)
+                _ListingRow(
+                  listing: l,
+                  onTakeDown: () => _takeDown(context, ref, only: l),
+                  onUnlink: () => attempt(context, () async {
+                    await ref.read(apiProvider).listings.unlinkListing(id: l.id);
+                    refreshInventory(ref.invalidate);
+                    if (context.mounted) showMessage(context, 'Unlinked. The listing is back in Review.');
+                  }),
+                ),
+            ],
+          ),
+        if (item.sales.isNotEmpty) ...[
+          const SectionTitle('Sales'),
+          RowsCard(children: [for (final s in item.sales) _SaleRow(s)]),
+        ],
+        const SectionTitle('Details'),
+        _Facts(item),
+        if (item.description.isNotEmpty) ...[
+          const SectionTitle('Description'),
+          SelectableText(item.description, style: context.text.bodyMedium),
+        ],
+        if (item.notes.isNotEmpty) ...[
+          const SectionTitle('Private notes'),
+          SelectableText(item.notes, style: context.text.bodyMedium),
+        ],
+      ],
+    );
+
+    return Scaffold(
+      appBar: AppBar(
+        actions: [
+          MenuAnchor(
+            builder: (_, menu, _) => IconButton(
+              tooltip: 'More actions',
+              icon: const Icon(Icons.more_vert),
+              onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+            ),
+            menuChildren: [
+              if (hasLive)
+                MenuItemButton(
+                  leadingIcon: const Icon(Icons.remove_shopping_cart_outlined),
+                  onPressed: () => _takeDown(context, ref),
+                  child: const Text('Take down all listings'),
+                ),
+              if (item.status == ItemStatus.archived)
+                MenuItemButton(
+                  leadingIcon: const Icon(Icons.unarchive_outlined),
+                  onPressed: () => _setStatus(context, ref, ItemStatus.active, 'Back to for sale.'),
+                  child: const Text('Move back to for sale'),
+                )
+              else
+                MenuItemButton(
+                  leadingIcon: const Icon(Icons.archive_outlined),
+                  onPressed: () => _setStatus(context, ref, ItemStatus.archived, 'Archived.'),
+                  child: const Text('Archive'),
+                ),
+              MenuItemButton(
+                leadingIcon: const Icon(Icons.delete_outline),
+                onPressed: () => _delete(context, ref),
+                child: const Text('Delete item'),
+              ),
+            ],
+          ),
+          SizedBox(width: context.isWide ? 24 : 4),
+        ],
+      ),
+      body: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(context.isWide ? 32 : 16, 0, context.isWide ? 32 : 16, 64),
+        child: context.isWide
+            ? Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Flexible(
+                    flex: 5,
+                    child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: gallery),
+                  ),
+                  const SizedBox(width: 40),
+                  Flexible(
+                    flex: 6,
+                    child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 620), child: details),
+                  ),
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [gallery, const SizedBox(height: 20), details],
+              ),
+      ),
+    );
+  }
+}
+
+class _Gallery extends StatefulWidget {
+  const _Gallery({required this.photos, required this.title});
+  final List<Photo> photos;
+  final String title;
+
+  @override
+  State<_Gallery> createState() => _GalleryState();
+}
+
+class _GalleryState extends State<_Gallery> {
+  int _index = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final photos = widget.photos;
+    final index = photos.isEmpty ? 0 : _index.clamp(0, photos.length - 1);
+    final waiting = photos.isNotEmpty && photos[index].url == null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AspectRatio(
+          aspectRatio: 1,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ColoredBox(
+                  color: context.colors.surfaceContainerHighest,
+                  child: PhotoView(
+                    photos.isEmpty ? null : photos[index].url,
+                    fit: BoxFit.contain,
+                    label: 'Photo ${index + 1} of ${photos.length}: ${widget.title}',
+                  ),
+                ),
+                if (waiting)
+                  Align(
+                    alignment: const Alignment(0, 0.4),
+                    child: Text('Downloading from the marketplace', style: context.text.bodySmall),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (photos.length > 1) ...[
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final (i, p) in photos.indexed)
+                Semantics(
+                  button: true,
+                  selected: i == index,
+                  label: 'Show photo ${i + 1}',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => setState(() => _index = i),
+                    child: Container(
+                      width: 64,
+                      height: 64,
+                      padding: const EdgeInsets.all(2),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(width: 2, color: i == index ? context.colors.primary : Colors.transparent),
+                      ),
+                      child: ClipRRect(borderRadius: BorderRadius.circular(5), child: PhotoView(p.url)),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _ListingRow extends ConsumerWidget {
+  const _ListingRow({required this.listing, required this.onTakeDown, required this.onUnlink});
+  final Listing listing;
+  final VoidCallback onTakeDown;
+  final VoidCallback onUnlink;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final accounts = ref.watch(accountsProvider).value ?? const [];
+    final account = accounts.where((a) => a.id == listing.accountId).firstOrNull;
+    return ListTile(
+      contentPadding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+      title: Text(account?.label ?? marketplaceName(listing.marketplace)),
+      subtitle: Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Wrap(
+          spacing: 14,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            StatusDot.listing(context, listing.status, listing.delistRequestedAt),
+            Text(money(listing.priceCents, listing.currency)),
+          ],
+        ),
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (listing.url != null)
+            IconButton(
+              tooltip: 'Open on ${marketplaceName(listing.marketplace)}',
+              icon: const Icon(Icons.open_in_new, size: 20),
+              onPressed: () => launchUrl(Uri.parse(listing.url!)),
+            ),
+          MenuAnchor(
+            builder: (_, menu, _) => IconButton(
+              tooltip: 'Listing actions',
+              icon: const Icon(Icons.more_vert, size: 20),
+              onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+            ),
+            menuChildren: [
+              if (isLive(listing.status) && listing.delistRequestedAt == null)
+                MenuItemButton(onPressed: onTakeDown, child: const Text('Take down')),
+              MenuItemButton(onPressed: onUnlink, child: const Text('Not this item: unlink')),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SaleRow extends StatelessWidget {
+  const _SaleRow(this.sale);
+  final Sale sale;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    title: Text(
+      '${marketplaceName(sale.marketplace)}${sale.quantity > 1 ? ', ${sale.quantity} sold' : ''}'
+      '${sale.cancelled ? ' (cancelled)' : ''}',
+    ),
+    subtitle: Text(shortDate(sale.soldAt)),
+    trailing: Text(
+      sale.priceCents == null ? '' : money(sale.priceCents, sale.currency),
+      style: priceStyle.copyWith(
+        fontSize: 16,
+        decoration: sale.cancelled ? TextDecoration.lineThrough : null,
+        color: context.colors.onSurface,
+      ),
+    ),
+  );
+}
+
+class _Facts extends StatelessWidget {
+  const _Facts(this.item);
+  final ItemDetail item;
+
+  @override
+  Widget build(BuildContext context) {
+    final facts = <(String, String?)>[
+      ('Quantity', '${item.quantity}'),
+      ('SKU', item.sku),
+      ('Brand', item.brand),
+      ('Size', item.size),
+      ('Condition', item.condition),
+      ('Category', item.category),
+      ('Paid', item.costCents == null ? null : money(item.costCents, item.currency)),
+      ('Added', shortDate(item.createdAt)),
+    ];
+    return Column(
+      children: [
+        for (final (label, value) in facts)
+          if (value != null && value.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 110,
+                    child: Text(
+                      label,
+                      style: context.text.bodyMedium?.copyWith(color: context.colors.onSurfaceVariant),
+                    ),
+                  ),
+                  Expanded(child: SelectableText(value, style: context.text.bodyMedium)),
+                ],
+              ),
+            ),
+      ],
+    );
+  }
+}

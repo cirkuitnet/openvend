@@ -1,9 +1,19 @@
 import { z } from 'zod';
 import type { Account, Alert, Item, Job, Listing, Photo, SaleEvent, Worker } from '../db/schema.js';
 
+// `.meta({ id })` names a schema in the OpenAPI spec; the app's Dart classes take these names.
+
 const date = z.iso.datetime({ offset: true });
 const nullableDate = date.nullable();
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
+
+export const LinkStateDto = z.enum(['linked', 'review', 'ignored']).meta({ id: 'LinkState' });
+export const ListingStatusDto = z.enum(['active', 'sold', 'ended', 'draft', 'unknown']).meta({ id: 'ListingStatus' });
+export const AccountStatusDto = z.enum(['connected', 'needs_auth', 'paused']).meta({ id: 'AccountStatus' });
+export const JobStatusDto = z.enum(['queued', 'running', 'succeeded', 'failed', 'cancelled']).meta({ id: 'JobStatus' });
+export const SaleSourceDto = z.enum(['api', 'worker', 'manual']).meta({ id: 'SaleSource' });
+export const WorkerKindDto = z.enum(['browser', 'extension']).meta({ id: 'WorkerKind' });
+export const ExecutorDto = z.enum(['server', 'worker']).meta({ id: 'Executor' });
 
 export const PhotoDto = z.object({
   id: z.uuid(),
@@ -14,7 +24,7 @@ export const PhotoDto = z.object({
   sourceUrl: z.string().nullable(),
   contentType: z.string().nullable(),
   bytes: z.number().int().nullable(),
-});
+}).meta({ id: 'Photo' });
 export const toPhotoDto = (p: Photo): z.infer<typeof PhotoDto> => ({
   id: p.id,
   itemId: p.item_id,
@@ -25,7 +35,7 @@ export const toPhotoDto = (p: Photo): z.infer<typeof PhotoDto> => ({
   bytes: p.bytes,
 });
 
-export const ItemStatusDto = z.enum(['draft', 'active', 'sold', 'archived']);
+export const ItemStatusDto = z.enum(['draft', 'active', 'sold', 'archived']).meta({ id: 'ItemStatus' });
 
 export const ItemDto = z.object({
   id: z.uuid(),
@@ -45,7 +55,7 @@ export const ItemDto = z.object({
   soldAt: nullableDate,
   createdAt: date,
   updatedAt: date,
-});
+}).meta({ id: 'Item' });
 export const toItemDto = (i: Item): z.infer<typeof ItemDto> => ({
   id: i.id,
   sku: i.sku,
@@ -70,18 +80,18 @@ export const MatchCandidateDto = z.object({
   itemId: z.uuid(),
   score: z.number(),
   reasons: z.array(z.string()),
-});
+}).meta({ id: 'MatchCandidate' });
 
 export const ListingDto = z.object({
   id: z.uuid(),
   accountId: z.uuid(),
   marketplace: z.string(),
   itemId: z.uuid().nullable(),
-  linkState: z.enum(['linked', 'review', 'ignored']),
+  linkState: LinkStateDto,
   matchCandidates: z.array(MatchCandidateDto),
   externalId: z.string(),
   url: z.string().nullable(),
-  status: z.enum(['active', 'sold', 'ended', 'draft', 'unknown']),
+  status: ListingStatusDto,
   title: z.string(),
   priceCents: z.number().int().nullable(),
   currency: z.string().nullable(),
@@ -94,7 +104,7 @@ export const ListingDto = z.object({
   lastSeenAt: date,
   endedAt: nullableDate,
   soldAt: nullableDate,
-});
+}).meta({ id: 'Listing' });
 export const toListingDto = (l: Listing): z.infer<typeof ListingDto> => ({
   id: l.id,
   accountId: l.account_id,
@@ -123,14 +133,14 @@ export const SaleDto = z.object({
   itemId: z.uuid().nullable(),
   listingId: z.uuid().nullable(),
   marketplace: z.string().nullable(),
-  source: z.enum(['api', 'worker', 'manual']),
+  source: SaleSourceDto,
   externalOrderId: z.string().nullable(),
   quantity: z.number().int(),
   priceCents: z.number().int().nullable(),
   currency: z.string().nullable(),
   cancelled: z.boolean(),
   soldAt: date,
-});
+}).meta({ id: 'Sale' });
 export const toSaleDto = (s: SaleEvent): z.infer<typeof SaleDto> => ({
   id: s.id,
   itemId: s.item_id,
@@ -150,13 +160,13 @@ export const AccountDto = z.object({
   marketplace: z.string(),
   label: z.string(),
   externalUserId: z.string().nullable(),
-  status: z.enum(['connected', 'needs_auth', 'paused']),
+  status: AccountStatusDto,
   statusReason: z.string().nullable(),
   settings: z.record(z.string(), z.unknown()),
   salesCheckedUntil: nullableDate,
   lastImportAt: nullableDate,
   createdAt: date,
-});
+}).meta({ id: 'Account' });
 export const toAccountDto = (a: Account): z.infer<typeof AccountDto> => ({
   id: a.id,
   marketplace: a.marketplace,
@@ -173,12 +183,12 @@ export const toAccountDto = (a: Account): z.infer<typeof AccountDto> => ({
 export const JobDto = z.object({
   id: z.uuid(),
   type: z.string(),
-  executor: z.enum(['server', 'worker']),
+  executor: ExecutorDto,
   marketplace: z.string().nullable(),
   accountId: z.uuid().nullable(),
   itemId: z.uuid().nullable(),
   listingId: z.uuid().nullable(),
-  status: z.enum(['queued', 'running', 'succeeded', 'failed', 'cancelled']),
+  status: JobStatusDto,
   attempts: z.number().int(),
   maxAttempts: z.number().int(),
   result: z.record(z.string(), z.unknown()).nullable(),
@@ -187,7 +197,7 @@ export const JobDto = z.object({
   createdAt: date,
   startedAt: nullableDate,
   finishedAt: nullableDate,
-});
+}).meta({ id: 'Job' });
 export const toJobDto = (j: Job): z.infer<typeof JobDto> => ({
   id: j.id,
   type: j.type,
@@ -217,7 +227,7 @@ export const AlertDto = z.object({
   jobId: z.uuid().nullable(),
   createdAt: date,
   resolvedAt: nullableDate,
-});
+}).meta({ id: 'Alert' });
 export const toAlertDto = (a: Alert): z.infer<typeof AlertDto> => ({
   id: a.id,
   kind: a.kind,
@@ -233,13 +243,13 @@ export const toAlertDto = (a: Alert): z.infer<typeof AlertDto> => ({
 export const WorkerDto = z.object({
   id: z.uuid(),
   name: z.string(),
-  kind: z.enum(['browser', 'extension']),
+  kind: WorkerKindDto,
   accountIds: z.array(z.uuid()).nullable(),
   capabilities: z.array(z.unknown()),
   lastSeenAt: nullableDate,
   createdAt: date,
   revokedAt: nullableDate,
-});
+}).meta({ id: 'Worker' });
 export const toWorkerDto = (w: Worker): z.infer<typeof WorkerDto> => ({
   id: w.id,
   name: w.name,
@@ -256,4 +266,4 @@ export const Paging = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(100),
   offset: z.coerce.number().int().min(0).default(0),
 });
-export const Ok = z.object({ ok: z.literal(true) });
+export const Ok = z.object({ ok: z.boolean() }).meta({ id: 'Ok' });

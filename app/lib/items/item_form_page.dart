@@ -1,0 +1,441 @@
+import 'dart:typed_data';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/api.dart';
+import '../core/data.dart';
+import '../core/errors.dart';
+import '../core/format.dart';
+import '../theme.dart';
+import '../widgets/dialogs.dart';
+import '../widgets/page.dart';
+import '../widgets/photo_view.dart';
+import '../widgets/states.dart';
+
+class ItemEditLoader extends ConsumerWidget {
+  const ItemEditLoader({super.key, required this.id});
+  final String id;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final item = ref.watch(itemProvider(id));
+    return switch (item) {
+      AsyncValue(:final value?) => ItemFormPage(key: ValueKey(id), item: value),
+      _ => Scaffold(
+        appBar: AppBar(),
+        body: AsyncView(
+          value: item,
+          onRetry: () => ref.invalidate(itemProvider(id)),
+          builder: (_) => const SizedBox.shrink(),
+        ),
+      ),
+    };
+  }
+}
+
+/// A photo on the form: already on the server, or picked and waiting for Save.
+sealed class _FormPhoto {
+  const _FormPhoto();
+}
+
+final class _SavedPhoto extends _FormPhoto {
+  const _SavedPhoto(this.photo);
+  final Photo photo;
+}
+
+final class _NewPhoto extends _FormPhoto {
+  const _NewPhoto(this.bytes, this.name, this.type);
+  final Uint8List bytes;
+  final String name;
+  final String type;
+}
+
+const _typeByExtension = {
+  'jpg': 'image/jpeg',
+  'jpeg': 'image/jpeg',
+  'png': 'image/png',
+  'webp': 'image/webp',
+  'gif': 'image/gif',
+  'avif': 'image/avif',
+  'heic': 'image/heic',
+  'heif': 'image/heif',
+};
+
+String? _imageType(XFile file) {
+  final reported = file.mimeType;
+  if (reported != null && _typeByExtension.containsValue(reported)) return reported;
+  return _typeByExtension[file.name.split('.').last.toLowerCase()];
+}
+
+/// Add or edit an item. Nothing is sent until Save, photos included.
+class ItemFormPage extends ConsumerStatefulWidget {
+  const ItemFormPage({super.key, this.item});
+  final ItemDetail? item;
+
+  @override
+  ConsumerState<ItemFormPage> createState() => _ItemFormPageState();
+}
+
+class _ItemFormPageState extends ConsumerState<ItemFormPage> {
+  final _form = GlobalKey<FormState>();
+  late final ItemDetail? _item = widget.item;
+  late final _title = TextEditingController(text: _item?.title);
+  late final _price = TextEditingController(text: centsToInput(_item?.priceCents));
+  late final _cost = TextEditingController(text: centsToInput(_item?.costCents));
+  late final _quantity = TextEditingController(text: '${_item?.quantity ?? 1}');
+  late final _sku = TextEditingController(text: _item?.sku);
+  late final _brand = TextEditingController(text: _item?.brand);
+  late final _size = TextEditingController(text: _item?.size);
+  late final _condition = TextEditingController(text: _item?.condition);
+  late final _category = TextEditingController(text: _item?.category);
+  late final _description = TextEditingController(text: _item?.description);
+  late final _notes = TextEditingController(text: _item?.notes);
+  late final List<_FormPhoto> _photos = [...?_item?.photos.map(_SavedPhoto.new)];
+  final List<String> _removed = [];
+
+  /// Set once the item exists, so a retry after a failed photo upload doesn't add it twice.
+  late String? _id = _item?.id;
+  String? _progress;
+  String? _error;
+
+  @override
+  void dispose() {
+    for (final c in [
+      _title,
+      _price,
+      _cost,
+      _quantity,
+      _sku,
+      _brand,
+      _size,
+      _condition,
+      _category,
+      _description,
+      _notes,
+    ]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _pick() async {
+    await attempt(context, () async {
+      // Plenty for every marketplace, and a fraction of what phone cameras produce.
+      final files = await ImagePicker().pickMultiImage(maxWidth: 2400, maxHeight: 2400, imageQuality: 88);
+      final skipped = <String>[];
+      final picked = <_NewPhoto>[];
+      for (final f in files) {
+        final type = _imageType(f);
+        if (type == null) {
+          skipped.add(f.name);
+        } else {
+          picked.add(_NewPhoto(await f.readAsBytes(), f.name, type));
+        }
+      }
+      if (!mounted) return;
+      setState(() => _photos.addAll(picked));
+      if (skipped.isNotEmpty) showMessage(context, 'Not a photo OpenVend can use: ${skipped.join(', ')}');
+    });
+  }
+
+  void _removePhoto(int i) => setState(() {
+    final photo = _photos.removeAt(i);
+    if (photo is _SavedPhoto) _removed.add(photo.photo.id);
+  });
+
+  String? _text(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
+
+  Future<void> _save(ItemStatus? status) async {
+    if (_progress != null) return;
+    if (!_form.currentState!.validate()) {
+      setState(() => _error = 'Fix the fields marked in red, then save again.');
+      return;
+    }
+    setState(() {
+      _progress = 'Saving…';
+      _error = null;
+    });
+    try {
+      final api = ref.read(apiProvider);
+      final dio = ref.read(dioProvider);
+      if (_id == null) {
+        final created = await api.items.createItem(
+          body: ItemFields(
+            title: _title.text.trim(),
+            description: _description.text.trim(),
+            priceCents: (value: parseCents(_price.text)),
+            costCents: (value: parseCents(_cost.text)),
+            quantity: int.parse(_quantity.text.trim()),
+            sku: (value: _text(_sku)),
+            brand: (value: _text(_brand)),
+            size: (value: _text(_size)),
+            condition: (value: _text(_condition)),
+            category: (value: _text(_category)),
+            notes: _notes.text.trim(),
+            status: status,
+          ),
+        );
+        _id = created.id;
+      } else {
+        await api.items.updateItem(
+          id: _id!,
+          body: ItemPatch(
+            title: _title.text.trim(),
+            description: _description.text.trim(),
+            priceCents: (value: parseCents(_price.text)),
+            costCents: (value: parseCents(_cost.text)),
+            quantity: int.parse(_quantity.text.trim()),
+            sku: (value: _text(_sku)),
+            brand: (value: _text(_brand)),
+            size: (value: _text(_size)),
+            condition: (value: _text(_condition)),
+            category: (value: _text(_category)),
+            notes: _notes.text.trim(),
+            status: status,
+          ),
+        );
+      }
+      while (_removed.isNotEmpty) {
+        await api.photos.deletePhoto(id: _removed.last);
+        _removed.removeLast();
+      }
+      final total = _photos.whereType<_NewPhoto>().length;
+      var done = 0;
+      for (var i = 0; i < _photos.length; i++) {
+        final photo = _photos[i];
+        if (photo is! _NewPhoto) continue;
+        setState(() => _progress = 'Uploading photo ${++done} of $total…');
+        _photos[i] = _SavedPhoto(await uploadPhoto(dio, _id!, photo.bytes, photo.name, photo.type));
+      }
+      final ids = _photos.whereType<_SavedPhoto>().map((p) => p.photo.id).toList();
+      if (ids.length > 1) {
+        await api.photos.reorderPhotos(
+          id: _id!,
+          body: ReorderPhotosRequest(photoIds: ids),
+        );
+      }
+      if (!mounted) return;
+      refreshInventory(ref.invalidate);
+      context.go('/items/$_id');
+    } catch (e) {
+      if (mounted) setState(() => _error = errorText(e));
+    } finally {
+      if (mounted) setState(() => _progress = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isNew = _item == null;
+    final isDraft = isNew || _item.status == ItemStatus.draft;
+    final busy = _progress != null;
+    String? amount(String v) => parseCents(v) == null ? 'Enter an amount, like 24.50' : null;
+    const money = TextInputType.numberWithOptions(decimal: true);
+
+    Widget pair(Widget a, Widget b) => LayoutBuilder(
+      builder: (_, box) => box.maxWidth < 420
+          ? Column(spacing: 16, children: [a, b])
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 16,
+              children: [
+                Expanded(child: a),
+                Expanded(child: b),
+              ],
+            ),
+    );
+
+    return AppPage(
+      title: isNew ? 'Add item' : 'Edit item',
+      maxWidth: 680,
+      children: [
+        Form(
+          key: _form,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 16,
+            children: [
+              _PhotoStrip(
+                photos: _photos,
+                onAdd: _pick,
+                onRemove: _removePhoto,
+                onMakeCover: (i) => setState(() => _photos.insert(0, _photos.removeAt(i))),
+                onMove: (from, to) => setState(() => _photos.insert(to, _photos.removeAt(from))),
+              ),
+              Field(_title, 'Title', required: true, capitalization: TextCapitalization.sentences),
+              pair(
+                Field(_price, 'Price', keyboard: money, validator: amount),
+                Field(_cost, 'What you paid', keyboard: money, validator: amount, help: 'Only you see this'),
+              ),
+              pair(Field(_brand, 'Brand', capitalization: TextCapitalization.words), Field(_size, 'Size')),
+              pair(
+                Field(
+                  _condition,
+                  'Condition',
+                  hint: 'Pre-owned, new with tags…',
+                  capitalization: TextCapitalization.sentences,
+                ),
+                Field(_category, 'Category', capitalization: TextCapitalization.sentences),
+              ),
+              Field(_description, 'Description', lines: 5, capitalization: TextCapitalization.sentences),
+              pair(
+                Field(_sku, 'SKU', help: 'Matching SKUs link marketplace listings to this item automatically'),
+                Field(
+                  _quantity,
+                  'Quantity',
+                  required: true,
+                  keyboard: TextInputType.number,
+                  validator: (v) => (int.tryParse(v) ?? -1) < 0 ? 'Enter a whole number' : null,
+                ),
+              ),
+              Field(_notes, 'Private notes', lines: 2, help: 'Where it is stored, flaws to photograph…'),
+              if (_error != null) ErrorNote(_error!),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilledButton(
+                    onPressed: busy ? null : () => _save(isDraft ? ItemStatus.active : null),
+                    child: Text(
+                      _progress ??
+                          (isNew
+                              ? 'Add item'
+                              : isDraft
+                              ? 'Save as for sale'
+                              : 'Save'),
+                    ),
+                  ),
+                  if (isDraft)
+                    OutlinedButton(
+                      onPressed: busy ? null : () => _save(ItemStatus.draft),
+                      child: const Text('Save draft'),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PhotoStrip extends StatelessWidget {
+  const _PhotoStrip({
+    required this.photos,
+    required this.onAdd,
+    required this.onRemove,
+    required this.onMakeCover,
+    required this.onMove,
+  });
+  final List<_FormPhoto> photos;
+  final VoidCallback onAdd;
+  final void Function(int index) onRemove;
+  final void Function(int index) onMakeCover;
+  final void Function(int from, int to) onMove;
+
+  static const _size = 112.0;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 10,
+    runSpacing: 10,
+    children: [
+      for (final (i, photo) in photos.indexed) _tile(context, i, photo),
+      SizedBox.square(
+        dimension: _size,
+        child: OutlinedButton(
+          style: OutlinedButton.styleFrom(
+            padding: EdgeInsets.zero,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+          onPressed: onAdd,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.add_a_photo_outlined, color: context.colors.primary),
+              const SizedBox(height: 6),
+              const Text('Add photos'),
+            ],
+          ),
+        ),
+      ),
+    ],
+  );
+
+  Widget _tile(BuildContext context, int i, _FormPhoto photo) {
+    final image = ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: SizedBox.square(
+        dimension: _size,
+        child: switch (photo) {
+          _SavedPhoto(:final photo) => PhotoView(photo.url),
+          _NewPhoto(:final bytes) => Image.memory(
+            bytes,
+            fit: BoxFit.cover,
+            cacheWidth: 336,
+            errorBuilder: (_, _, _) => const PhotoView(null),
+          ),
+        },
+      ),
+    );
+    final tile = MenuAnchor(
+      builder: (_, menu, _) => Semantics(
+        button: true,
+        label: 'Photo ${i + 1}${i == 0 ? ', cover' : ''}. Options',
+        child: InkWell(
+          onTap: () => menu.isOpen ? menu.close() : menu.open(),
+          child: Stack(
+            children: [
+              image,
+              if (i == 0)
+                Positioned(
+                  left: 6,
+                  bottom: 6,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: context.colors.surfaceContainerLowest,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text('Cover', style: context.text.labelSmall),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      menuChildren: [
+        if (i > 0) MenuItemButton(onPressed: () => onMakeCover(i), child: const Text('Make cover')),
+        if (i > 0) MenuItemButton(onPressed: () => onMove(i, i - 1), child: const Text('Move left')),
+        if (i < photos.length - 1) MenuItemButton(onPressed: () => onMove(i, i + 1), child: const Text('Move right')),
+        MenuItemButton(onPressed: () => onRemove(i), child: const Text('Remove')),
+      ],
+    );
+    return DragTarget<int>(
+      onWillAcceptWithDetails: (d) => d.data != i,
+      onAcceptWithDetails: (d) => onMove(d.data, i),
+      builder: (context, over, _) => LongPressDraggable<int>(
+        data: i,
+        delay: const Duration(milliseconds: 200),
+        feedback: Material(
+          color: Colors.transparent,
+          child: Opacity(opacity: 0.85, child: image),
+        ),
+        childWhenDragging: Opacity(opacity: 0.3, child: image),
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: over.isEmpty ? null : Border.all(color: context.colors.primary, width: 3),
+          ),
+          child: tile,
+        ),
+      ),
+    );
+  }
+}

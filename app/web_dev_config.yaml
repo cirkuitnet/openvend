@@ -1,0 +1,7 @@
+# `flutter run -d chrome` serves the app here and passes API calls to a local server, so the
+# session cookie works as it does in production.
+server:
+  port: 8081
+  proxy:
+    - target: "http://localhost:8080/"
+      prefix: "/api/"

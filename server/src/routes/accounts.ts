@@ -3,18 +3,19 @@ import { z } from 'zod';
 import type { Services } from '../app.js';
 import { json } from '../db/index.js';
 import { HttpError, requireUser } from '../http/auth.js';
-import { AccountDto, IdParams, JobDto, Ok, toAccountDto, toJobDto } from '../http/dto.js';
+import { AccountDto, ExecutorDto, IdParams, JobDto, Ok, toAccountDto, toJobDto } from '../http/dto.js';
+import { resolveAlerts } from '../inventory/alerts.js';
 import { NotFoundError } from '../inventory/service.js';
 
 const MarketplaceDto = z.object({
   id: z.string(),
   displayName: z.string(),
-  executor: z.enum(['server', 'worker']),
+  executor: ExecutorDto,
   auth: z.enum(['oauth', 'browser_session']),
   jobTypes: z.array(z.string()),
   salesPollMinutes: z.number(),
   importPollMinutes: z.number(),
-});
+}).meta({ id: 'Marketplace' });
 
 const ImportRunDto = z.object({
   id: z.uuid(),
@@ -22,7 +23,7 @@ const ImportRunDto = z.object({
   complete: z.boolean(),
   stats: z.record(z.string(), z.number()),
   createdAt: z.iso.datetime({ offset: true }),
-});
+}).meta({ id: 'ImportRun' });
 
 const AccountSettings = z.object({
   salesPollMinutes: z.number().int().min(5).max(10_080).optional(),
@@ -39,6 +40,7 @@ export const accountRoutes =
       '/marketplaces',
       {
         schema: {
+          operationId: 'listMarketplaces',
           tags: ['accounts'],
           description: 'Marketplaces this server can work with. eBay appears only when its API keys are configured.',
           response: { 200: z.array(MarketplaceDto) },
@@ -58,7 +60,7 @@ export const accountRoutes =
 
     app.get(
       '/accounts',
-      { schema: { tags: ['accounts'], response: { 200: z.array(AccountDto) } } },
+      { schema: { operationId: 'listAccounts', tags: ['accounts'], response: { 200: z.array(AccountDto) } } },
       async () => (await db.selectFrom('marketplace_account').selectAll().orderBy('created_at').execute()).map(toAccountDto),
     );
 
@@ -66,6 +68,7 @@ export const accountRoutes =
       '/accounts',
       {
         schema: {
+          operationId: 'createAccount',
           tags: ['accounts'],
           description:
             'Add an account on a browser-session marketplace (Facebook, ...). The login happens in the worker or extension, never here. OAuth marketplaces use their connect endpoint instead.',
@@ -90,6 +93,7 @@ export const accountRoutes =
       '/accounts/:id',
       {
         schema: {
+          operationId: 'updateAccount',
           tags: ['accounts'],
           description: 'Rename, pause or resume an account (resume after clearing a checkpoint), or change its polling pace.',
           params: IdParams,
@@ -118,6 +122,9 @@ export const accountRoutes =
           .where('id', '=', req.params.id)
           .returningAll()
           .executeTakeFirstOrThrow();
+        if (req.body.status === 'connected') {
+          await resolveAlerts(db, { kinds: ['auth_required', 'checkpoint'], accountId: a.id });
+        }
         return toAccountDto(a);
       },
     );
@@ -126,6 +133,7 @@ export const accountRoutes =
       '/accounts/:id',
       {
         schema: {
+          operationId: 'deleteAccount',
           tags: ['accounts'],
           description: 'Disconnect an account. Its listings and jobs are removed; items and sales history stay.',
           params: IdParams,
@@ -147,6 +155,7 @@ export const accountRoutes =
         `/accounts/:id/${path}`,
         {
           schema: {
+            operationId: type === 'import_listings' ? 'importNow' : 'checkSalesNow',
             tags: ['accounts', 'import'],
             description:
               type === 'import_listings'
@@ -166,7 +175,7 @@ export const accountRoutes =
 
     app.get(
       '/accounts/:id/imports',
-      { schema: { tags: ['accounts', 'import'], params: IdParams, response: { 200: z.array(ImportRunDto) } } },
+      { schema: { operationId: 'listImports', tags: ['accounts', 'import'], params: IdParams, response: { 200: z.array(ImportRunDto) } } },
       async (req) => {
         const runs = await db
           .selectFrom('import_run')

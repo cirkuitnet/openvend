@@ -7,6 +7,7 @@ import type { EbayConfig } from '../config.js';
 import type { Account } from '../db/schema.js';
 import { HttpError, requireUser } from '../http/auth.js';
 import { AccountDto, toAccountDto } from '../http/dto.js';
+import { resolveAlerts } from '../inventory/alerts.js';
 import { sha256Hex } from '../lib/crypto.js';
 import { EbayAdapter } from '../marketplaces/ebay/adapter.js';
 import { EbayClient } from '../marketplaces/ebay/client.js';
@@ -86,6 +87,7 @@ export const ebayRoutes =
           .returningAll()
           .executeTakeFirstOrThrow();
       });
+      await resolveAlerts(db, { kinds: ['auth_required', 'checkpoint'], accountId: account.id });
       await jobs.enqueueForAccount(account.id, 'import_listings', { priority: 5 });
       await jobs.enqueueForAccount(account.id, 'check_sales');
       return account;
@@ -95,11 +97,16 @@ export const ebayRoutes =
       '/marketplaces/ebay/connect',
       {
         schema: {
+          operationId: 'connectEbay',
           tags: ['ebay'],
           description:
             'Start connecting an eBay seller account. Open authorizeUrl in a browser where the seller can sign in to eBay.',
           body: z.object({ accountId: z.uuid().optional() }).default({}),
-          response: { 200: z.object({ authorizeUrl: z.url(), state: z.string(), expiresAt: z.iso.datetime({ offset: true }) }) },
+          response: {
+            200: z
+              .object({ authorizeUrl: z.url(), state: z.string(), expiresAt: z.iso.datetime({ offset: true }) })
+              .meta({ id: 'EbayConnect' }),
+          },
         },
         preHandler: requireUser(db),
       },
@@ -126,6 +133,7 @@ export const ebayRoutes =
       '/marketplaces/ebay/oauth/callback',
       {
         schema: {
+          operationId: 'ebayOauthCallback',
           tags: ['ebay'],
           description: "eBay redirects here after consent (set as the RuName's auth accepted URL).",
           querystring: z.object({
@@ -159,6 +167,7 @@ export const ebayRoutes =
       '/marketplaces/ebay/oauth/complete',
       {
         schema: {
+          operationId: 'completeEbayConnect',
           tags: ['ebay'],
           description:
             "For servers without HTTPS: leave the RuName on eBay's default success page, then paste the URL of that page (or just the code) here.",

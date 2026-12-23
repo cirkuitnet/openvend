@@ -10,7 +10,7 @@ import { type Database, json } from '../db/index.js';
 import type { Item, Listing, SaleSource } from '../db/schema.js';
 import type { JobQueue } from '../jobs/queue.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
-import { raiseAlert } from './alerts.js';
+import { listingReviewed, raiseAlert } from './alerts.js';
 import { htmlToText } from '../lib/text.js';
 
 export interface ManualSaleInput {
@@ -359,6 +359,7 @@ export class InventoryService {
         .executeTakeFirst();
       if (!listing) throw new NotFoundError('listing');
       await this.afterLink(trx, listing, item.status);
+      await listingReviewed(trx, listing);
       return listing;
     });
   }
@@ -376,6 +377,7 @@ export class InventoryService {
         .where('id', '=', listingId)
         .returningAll()
         .executeTakeFirstOrThrow();
+      await listingReviewed(trx, linked);
       return { item, listing: linked };
     });
   }

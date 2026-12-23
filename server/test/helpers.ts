@@ -213,7 +213,7 @@ export async function seedEbayAccount(s: Services, opts: { accessExpired?: boole
 export async function seedFacebookAccount(s: Services) {
   return s.db
     .insertInto('marketplace_account')
-    .values({ marketplace: 'facebook', label: 'Facebook: Emily', status: 'connected' })
+    .values({ marketplace: 'facebook', label: 'Facebook: Robin', status: 'connected' })
     .returningAll()
     .executeTakeFirstOrThrow();
 }

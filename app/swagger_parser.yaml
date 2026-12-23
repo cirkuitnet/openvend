@@ -1,0 +1,14 @@
+# Regenerate the API client after a server API change:
+#   npm run openapi -w @openvend/server && (cd app && dart run swagger_parser && dart format lib/api)
+schema_path: openapi.json
+output_directory: lib/api
+generation:
+  root_api_class_name: OpenVendApi
+  http_client: dio
+  serializer: plain
+  unknown_enum_values: preserve
+  use_presence_records: true # tells "leave alone" from "clear" in PATCH bodies
+  page_width: 100
+  prune_unused_models: true
+  operation_filters:
+    exclude_tags: ['worker protocol']

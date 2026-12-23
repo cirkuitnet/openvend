@@ -1,0 +1,104 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderOrFamily;
+
+import 'api.dart';
+
+final statsProvider = FutureProvider<Stats>((ref) => ref.watch(apiProvider).items.getStats());
+
+final itemProvider = FutureProvider.autoDispose.family<ItemDetail, String>(
+  (ref, id) => ref.watch(apiProvider).items.getItem(id: id),
+);
+
+final reviewProvider = FutureProvider.autoDispose<List<ReviewEntry>>(
+  (ref) => ref.watch(apiProvider).listings.listReviewQueue(),
+);
+
+final ignoredListingsProvider = FutureProvider.autoDispose<List<Listing>>(
+  (ref) async =>
+      (await ref.watch(apiProvider).listings.listListings(linkState: LinkState.ignored, limit: 500)).listings,
+);
+
+final alertsProvider = FutureProvider.autoDispose.family<List<Alert>, bool>(
+  (ref, includeResolved) => ref.watch(apiProvider).alerts.listAlerts(includeResolved: '$includeResolved'),
+);
+
+final marketplacesProvider = FutureProvider<List<Marketplace>>(
+  (ref) => ref.watch(apiProvider).accounts.listMarketplaces(),
+);
+
+final accountsProvider = FutureProvider<List<Account>>((ref) => ref.watch(apiProvider).accounts.listAccounts());
+
+final importsProvider = FutureProvider.autoDispose.family<List<ImportRun>, String>(
+  (ref, accountId) => ref.watch(apiProvider).accounts.listImports(id: accountId),
+);
+
+final jobsProvider = FutureProvider.autoDispose.family<List<Job>, JobStatus?>(
+  (ref, status) => ref.watch(apiProvider).jobs.listJobs(status: status, limit: 100),
+);
+
+final workersProvider = FutureProvider.autoDispose<List<Worker>>((ref) => ref.watch(apiProvider).workers.listWorkers());
+
+final usersProvider = FutureProvider.autoDispose<List<User>>((ref) => ref.watch(apiProvider).auth.listUsers());
+
+typedef ItemsQuery = ({ItemStatus? status, String text});
+
+class ItemsQueryNotifier extends Notifier<ItemsQuery> {
+  @override
+  ItemsQuery build() => (status: ItemStatus.active, text: '');
+  void setStatus(ItemStatus? status) => state = (status: status, text: state.text);
+  void setText(String text) => state = (status: state.status, text: text);
+}
+
+final itemsQueryProvider = NotifierProvider<ItemsQueryNotifier, ItemsQuery>(ItemsQueryNotifier.new);
+
+/// The items for one search, loaded page by page.
+class ItemsNotifier extends AsyncNotifier<ItemPage> {
+  ItemsNotifier(this.query);
+  final ItemsQuery query;
+
+  static const pageSize = 60;
+  int _loaded = pageSize;
+  bool _loadingMore = false;
+
+  Future<ItemPage> _fetch(int offset, int limit) => ref
+      .read(apiProvider)
+      .items
+      .listItems(status: query.status, q: query.text.isEmpty ? null : query.text, offset: offset, limit: limit);
+
+  /// A refresh reloads everything already on screen, so scrolling back doesn't lose its place.
+  @override
+  Future<ItemPage> build() => _fetch(0, _loaded.clamp(pageSize, 500));
+
+  Future<void> loadMore() async {
+    final current = state.value;
+    if (_loadingMore || state.isLoading || current == null || current.items.length >= current.total) return;
+    _loadingMore = true;
+    try {
+      final next = await _fetch(current.items.length, pageSize);
+      if (!ref.mounted) return;
+      final seen = current.items.map((i) => i.id).toSet();
+      final items = [...current.items, ...next.items.where((i) => !seen.contains(i.id))];
+      _loaded = items.length;
+      state = AsyncData(ItemPage(items: items, total: next.total));
+    } finally {
+      _loadingMore = false;
+    }
+  }
+}
+
+final itemsProvider = AsyncNotifierProvider.autoDispose.family<ItemsNotifier, ItemPage, ItemsQuery>(ItemsNotifier.new);
+
+/// After anything that changes items, listings or alerts. They affect each other (a sale ends
+/// listings, a link clears a review), so refresh them together.
+void refreshInventory(void Function(ProviderOrFamily) invalidate) {
+  for (final p in <ProviderOrFamily>[
+    statsProvider,
+    itemsProvider,
+    itemProvider,
+    reviewProvider,
+    ignoredListingsProvider,
+    alertsProvider,
+  ]) {
+    invalidate(p);
+  }
+}

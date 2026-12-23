@@ -12,11 +12,14 @@ cp .env.example .env        # set DB_PASSWORD and SECRET_KEY (openssl rand -base
 docker compose up -d --build
 ```
 
-Then create the first user (becomes admin):
+The first build also builds the web app and takes several minutes; later ones reuse it.
+
+Open <http://localhost:2290> and create the first user, who becomes the admin. It asks for a
+setup code, so that nobody else on your network can get there first. The server prints it to
+its log until a user exists:
 
 ```sh
-curl -X POST http://localhost:2290/api/auth/setup -H 'content-type: application/json' \
-  -d '{"email":"you@example.com","name":"You","password":"a long password"}'
+docker compose logs server
 ```
 
 API docs: <http://localhost:2290/api/docs>.
@@ -31,6 +34,12 @@ npm run build -w @openvend/contract
 cd server
 DATABASE_URL=postgres://... SECRET_KEY=$(openssl rand -base64 48) UPLOAD_DIR=./data NODE_ENV=development npm run dev
 ```
+
+The server serves the web app only when `WEB_DIR` points at a build of it. To work on the app,
+see [app/README.md](../app/README.md).
+
+After changing the API, regenerate the app's client (see [app/README.md](../app/README.md#layout)).
+CI fails when they are out of step.
 
 Tests use a real Postgres. Each test file creates and drops its own database:
 
@@ -57,6 +66,6 @@ src/
     registry.ts        descriptors and server adapters
     ebay/              OAuth, Trading + Fulfillment API client, mapping, adapter
   routes/              REST endpoints
-  http/                auth hooks, DTOs
+  http/                auth hooks, DTOs, OpenAPI naming, web app hosting
 test/                  vitest, against a real Postgres
 ```

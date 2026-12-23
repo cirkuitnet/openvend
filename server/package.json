@@ -11,10 +11,12 @@
     "dev": "tsx watch src/main.ts",
     "start": "node dist/main.js",
     "migrate": "node dist/cli/migrate.js",
+    "openapi": "tsx src/cli/openapi.ts ../app/openapi.json",
     "test": "vitest run"
   },
   "dependencies": {
     "@fastify/multipart": "^10.1.10",
+    "@fastify/static": "^11.0.0",
     "@fastify/swagger": "^9.10.0",
     "@fastify/swagger-ui": "^6.1.5",
     "@openvend/contract": "0.1.0",

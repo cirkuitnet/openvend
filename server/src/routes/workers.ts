@@ -5,7 +5,7 @@ import type { Services } from '../app.js';
 import { json } from '../db/index.js';
 import type { Job } from '../db/schema.js';
 import { HttpError, requireAdmin, requireWorker } from '../http/auth.js';
-import { IdParams, Ok, WorkerDto, toWorkerDto } from '../http/dto.js';
+import { IdParams, Ok, WorkerDto, WorkerKindDto, toWorkerDto } from '../http/dto.js';
 import { hashToken, newToken } from '../lib/crypto.js';
 import { NotFoundError } from '../inventory/service.js';
 import { InvalidResultError } from '../jobs/service.js';
@@ -21,7 +21,7 @@ export const workerRoutes =
 
     app.get(
       '/workers',
-      { schema: { tags: ['workers'], response: { 200: z.array(WorkerDto) } }, preHandler: requireAdmin(db) },
+      { schema: { operationId: 'listWorkers', tags: ['workers'], response: { 200: z.array(WorkerDto) } }, preHandler: requireAdmin(db) },
       async () => (await db.selectFrom('worker').selectAll().orderBy('created_at').execute()).map(toWorkerDto),
     );
 
@@ -29,15 +29,16 @@ export const workerRoutes =
       '/workers',
       {
         schema: {
+          operationId: 'createWorker',
           tags: ['workers'],
           description:
             'Register a browser worker or extension. The token is shown once. Limit it to accounts to keep, say, the extension in your browser from picking up jobs for someone else.',
           body: z.object({
             name: z.string().min(1).max(100),
-            kind: z.enum(['browser', 'extension']),
+            kind: WorkerKindDto,
             accountIds: z.array(z.uuid()).nullable().default(null),
           }),
-          response: { 200: z.object({ worker: WorkerDto, token: z.string() }) },
+          response: { 200: z.object({ worker: WorkerDto, token: z.string() }).meta({ id: 'RegisteredWorker' }) },
         },
         preHandler: requireAdmin(db),
       },
@@ -59,7 +60,7 @@ export const workerRoutes =
 
     app.delete(
       '/workers/:id',
-      { schema: { tags: ['workers'], params: IdParams, response: { 200: Ok } }, preHandler: requireAdmin(db) },
+      { schema: { operationId: 'revokeWorker', tags: ['workers'], params: IdParams, response: { 200: Ok } }, preHandler: requireAdmin(db) },
       async (req) => {
         const r = await db
           .updateTable('worker')
@@ -90,7 +91,7 @@ export const workerRoutes =
 
       w.get(
         '/worker/me',
-        { schema: { tags: ['worker protocol'], response: { 200: WorkerDto } } },
+        { schema: { operationId: 'workerMe', tags: ['worker protocol'], response: { 200: WorkerDto } } },
         async (req) => toWorkerDto(req.worker!),
       );
 
@@ -98,6 +99,7 @@ export const workerRoutes =
         '/worker/jobs/claim',
         {
           schema: {
+            operationId: 'workerClaimJob',
             tags: ['worker protocol'],
             description:
               'Claim the next job this worker can do. Long-polls up to waitSeconds; 204 when there is nothing. The lease lasts 5 minutes; heartbeat to extend it.',
@@ -147,6 +149,7 @@ export const workerRoutes =
         '/worker/jobs/:id/heartbeat',
         {
           schema: {
+            operationId: 'workerHeartbeat',
             tags: ['worker protocol'],
             params: IdParams,
             body: HeartbeatRequest,
@@ -164,6 +167,7 @@ export const workerRoutes =
         '/worker/jobs/:id/complete',
         {
           schema: {
+            operationId: 'workerCompleteJob',
             tags: ['worker protocol'],
             description: 'Report a result. It must match the job type\'s result schema in @openvend/contract.',
             params: IdParams,
@@ -192,6 +196,7 @@ export const workerRoutes =
         '/worker/jobs/:id/fail',
         {
           schema: {
+            operationId: 'workerFailJob',
             tags: ['worker protocol'],
             description:
               'Report a failure. auth_required and checkpoint pause the account and alert the user; transient and rate_limited retry with backoff.',

@@ -54,3 +54,31 @@ export async function raiseAlert(db: Database, spec: AlertSpec): Promise<void> {
     })
     .execute();
 }
+
+/** Close open alerts whose cause is gone. */
+export async function resolveAlerts(
+  db: Database,
+  where: { kinds: AlertKind[]; accountId?: string; listingId?: string },
+): Promise<void> {
+  let q = db
+    .updateTable('alert')
+    .set({ resolved_at: new Date() })
+    .where('kind', 'in', where.kinds)
+    .where('resolved_at', 'is', null);
+  if (where.accountId) q = q.where('account_id', '=', where.accountId);
+  if (where.listingId) q = q.where('listing_id', '=', where.listingId);
+  await q.execute();
+}
+
+/** A listing left the review queue: close its alerts, and the account's when it was the last. */
+export async function listingReviewed(db: Database, listing: { id: string; account_id: string }): Promise<void> {
+  await resolveAlerts(db, { kinds: ['unmatched_sale'], listingId: listing.id });
+  const waiting = await db
+    .selectFrom('listing')
+    .select('id')
+    .where('account_id', '=', listing.account_id)
+    .where('link_state', '=', 'review')
+    .limit(1)
+    .executeTakeFirst();
+  if (!waiting) await resolveAlerts(db, { kinds: ['import_review'], accountId: listing.account_id });
+}

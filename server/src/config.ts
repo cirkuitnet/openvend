@@ -16,6 +16,8 @@ const EnvSchema = z.object({
   /** Encrypts marketplace tokens at rest. Any string of 32+ characters; keep it stable. */
   SECRET_KEY: z.string().min(32),
   UPLOAD_DIR: z.string().default('/data/uploads'),
+  /** The built web app, served at `/`. Unset: API only. */
+  WEB_DIR: z.string().optional(),
 
   /** Run the in-process job runner and scheduler (off in tests). */
   JOBS_ENABLED: bool.default(true),

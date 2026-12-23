@@ -3,14 +3,17 @@ import { z } from 'zod';
 import type { Services } from '../app.js';
 import { json } from '../db/index.js';
 import { requireUser } from '../http/auth.js';
-import { IdParams, ItemDto, ListingDto, Paging, toItemDto, toListingDto } from '../http/dto.js';
+import { IdParams, ItemDto, LinkStateDto, ListingDto, ListingStatusDto, Paging, toItemDto, toListingDto } from '../http/dto.js';
+import { listingReviewed } from '../inventory/alerts.js';
 import { NotFoundError } from '../inventory/service.js';
 
 const ReviewEntry = ListingDto.extend({
   candidates: z.array(
-    z.object({ score: z.number(), reasons: z.array(z.string()), item: ItemDto, coverPhotoUrl: z.string().nullable() }),
+    z
+      .object({ score: z.number(), reasons: z.array(z.string()), item: ItemDto, coverPhotoUrl: z.string().nullable() })
+      .meta({ id: 'ReviewCandidate' }),
   ),
-});
+}).meta({ id: 'ReviewEntry' });
 
 export const listingRoutes =
   (s: Services): FastifyPluginAsyncZod =>
@@ -22,15 +25,16 @@ export const listingRoutes =
       '/listings',
       {
         schema: {
+          operationId: 'listListings',
           tags: ['listings'],
           querystring: Paging.extend({
             accountId: z.uuid().optional(),
             itemId: z.uuid().optional(),
-            linkState: z.enum(['linked', 'review', 'ignored']).optional(),
-            status: z.enum(['active', 'sold', 'ended', 'draft', 'unknown']).optional(),
-            pendingDelist: z.coerce.boolean().optional(),
+            linkState: LinkStateDto.optional(),
+            status: ListingStatusDto.optional(),
+            pendingDelist: z.stringbool().optional(),
           }),
-          response: { 200: z.object({ listings: z.array(ListingDto), total: z.number().int() }) },
+          response: { 200: z.object({ listings: z.array(ListingDto), total: z.number().int() }).meta({ id: 'ListingPage' }) },
         },
       },
       async (req) => {
@@ -53,6 +57,7 @@ export const listingRoutes =
       '/listings/review',
       {
         schema: {
+          operationId: 'listReviewQueue',
           tags: ['listings', 'import'],
           description:
             'Imported listings that look like existing items. For each: link it to a candidate, make it a new item, or ignore it.',
@@ -106,6 +111,7 @@ export const listingRoutes =
       '/listings/:id/link',
       {
         schema: {
+          operationId: 'linkListing',
           tags: ['listings', 'import'],
           description: 'Link a listing to an existing item. If the listing already sold, that counts as the item selling.',
           params: IdParams,
@@ -120,10 +126,11 @@ export const listingRoutes =
       '/listings/:id/create-item',
       {
         schema: {
+          operationId: 'createItemFromListing',
           tags: ['listings', 'import'],
           description: 'Create a new item from a listing in review (copies title, price, details and photos).',
           params: IdParams,
-          response: { 200: z.object({ item: ItemDto, listing: ListingDto }) },
+          response: { 200: z.object({ item: ItemDto, listing: ListingDto }).meta({ id: 'CreatedItem' }) },
         },
       },
       async (req) => {
@@ -138,7 +145,7 @@ export const listingRoutes =
     ] as const) {
       app.post(
         `/listings/:id/${path}`,
-        { schema: { tags: ['listings'], description, params: IdParams, response: { 200: ListingDto } } },
+        { schema: { operationId: `${path}Listing`, tags: ['listings'], description, params: IdParams, response: { 200: ListingDto } } },
         async (req) => {
           const l = await db
             .updateTable('listing')
@@ -147,6 +154,7 @@ export const listingRoutes =
             .returningAll()
             .executeTakeFirst();
           if (!l) throw new NotFoundError('listing');
+          if (state === 'ignored') await listingReviewed(db, l);
           return toListingDto(l);
         },
       );

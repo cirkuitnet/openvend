@@ -1,0 +1,46 @@
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { FetchMock, type TestDb, createTestDb, testApp, testServices } from './helpers.js';
+
+let t: TestDb;
+let app: FastifyInstance;
+const html = { accept: 'text/html,application/xhtml+xml' };
+
+beforeAll(async () => {
+  t = await createTestDb();
+  const dir = await mkdtemp(join(tmpdir(), 'ov-web-'));
+  await writeFile(join(dir, 'index.html'), '<title>OpenVend</title>');
+  await writeFile(join(dir, 'main.dart.js'), '// app');
+  ({ app } = await testApp(await testServices(t.db, new FetchMock().fetch, { WEB_DIR: dir })));
+});
+afterAll(async () => {
+  await app.close();
+  await t.drop();
+});
+
+describe('web app', () => {
+  it('serves the app and its deep links', async () => {
+    for (const url of ['/', '/items/123', '/settings/users?x=1', '/apiary']) {
+      const r = await app.inject({ method: 'GET', url, headers: html });
+      expect(r.statusCode, url).toBe(200);
+      expect(r.body, url).toContain('OpenVend');
+      expect(r.headers['cache-control']).toBe('no-cache');
+    }
+    expect((await app.inject({ method: 'GET', url: '/main.dart.js' })).headers['content-type']).toContain('javascript');
+  });
+
+  it('keeps API and missing-file 404s as 404s', async () => {
+    const api = await app.inject({ method: 'GET', url: '/api/nope', headers: html });
+    expect(api.statusCode).toBe(404);
+    expect(api.json().error).toBe('not_found');
+    expect((await app.inject({ method: 'GET', url: '/missing.js', headers: { accept: '*/*' } })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'GET', url: '/api/docs/json' })).statusCode).toBe(200);
+  });
+
+  it('refuses to start with a WEB_DIR that has no build in it', async () => {
+    await expect(testServices(t.db, new FetchMock().fetch, { WEB_DIR: '/nonexistent' }).then(testApp)).rejects.toThrow('WEB_DIR');
+  });
+});

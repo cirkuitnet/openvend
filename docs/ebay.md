@@ -104,7 +104,7 @@ EBAY_RUNAME=...
 # EBAY_CURRENCY=USD
 ```
 
-Restart: `docker compose up -d`. `GET /api/marketplaces` now lists eBay.
+Restart: `docker compose up -d`. eBay now has a **Connect** button under **Marketplaces**.
 
 ### OAuth scopes
 
@@ -124,15 +124,17 @@ Trading API calls send the OAuth user token in the `X-EBAY-API-IAF-TOKEN` header
 
 The seller (not the developer) signs in on eBay's consent page.
 
-1. `POST /api/marketplaces/ebay/connect` (the app's *Connect eBay* button) returns an
-   `authorizeUrl`. Open it in a browser and sign in **as the seller**. In Sandbox, sign in
-   as a sandbox test user, not your real eBay account.
+1. In OpenVend, open **Marketplaces**, press **Connect** next to eBay, then **Sign in on
+   eBay**. Sign in **as the seller**. In Sandbox, sign in as a sandbox test user, not your
+   real eBay account. (API: `POST /api/marketplaces/ebay/connect` returns the
+   `authorizeUrl`.)
 2. Accept.
-   - With the callback URL configured, the browser comes back to OpenVend: "eBay connected".
-   - With eBay's default page, copy the URL of the page you land on and send it to
-     `POST /api/marketplaces/ebay/oauth/complete` as `{ "response": "<url>" }` (the app's
-     *Paste* field). A bare authorization code works too. Codes expire after about 5
-     minutes.
+   - With the callback URL configured, eBay reports back on its own and the dialog in
+     OpenVend closes.
+   - With eBay's default page, copy the URL of the page you land on, paste it into the
+     dialog and press **Finish**. A bare authorization code works too. Codes expire after
+     about 5 minutes. (API: `POST /api/marketplaces/ebay/oauth/complete` with
+     `{ "response": "<url>" }`.)
 3. OpenVend stores the tokens encrypted (AES-256-GCM with a key derived from
    `SECRET_KEY`), then queues an import and a sale check.
 
@@ -153,7 +155,7 @@ An import pulls every active listing and reconciles it with the inventory:
 | New, matches nothing | A new item is created from it, with photos downloaded in the background. |
 | Tracked as active, missing from a complete import | Marked ended. |
 
-Review actions: `POST /api/listings/:id/link {itemId}`, `POST /api/listings/:id/create-item`,
+In the app this is **Review**. Its actions: `POST /api/listings/:id/link {itemId}`, `POST /api/listings/:id/create-item`,
 `POST /api/listings/:id/ignore`.
 
 Imports run when an account is connected, every 6 hours, and on demand

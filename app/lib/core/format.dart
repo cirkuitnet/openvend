@@ -1,0 +1,63 @@
+import 'package:intl/intl.dart';
+
+import 'api.dart';
+
+String money(int? cents, String? currency) => cents == null
+    ? 'No price'
+    : NumberFormat.simpleCurrency(name: currency ?? 'USD', decimalDigits: cents % 100 == 0 ? 0 : 2).format(cents / 100);
+
+/// "12", "12.5", "$1,250.00" to cents. Null when it isn't an amount.
+int? parseCents(String text) {
+  final cleaned = text.replaceAll(RegExp(r'[^0-9.\-]'), '');
+  final value = double.tryParse(cleaned);
+  if (value == null || value < 0) return null;
+  return (value * 100).round();
+}
+
+String centsToInput(int? cents) =>
+    cents == null ? '' : (cents % 100 == 0 ? '${cents ~/ 100}' : (cents / 100).toStringAsFixed(2));
+
+String shortDate(DateTime d) {
+  final local = d.toLocal();
+  return local.year == DateTime.now().year ? DateFormat.MMMd().format(local) : DateFormat.yMMMd().format(local);
+}
+
+String dateTime(DateTime d) => DateFormat.MMMd().add_jm().format(d.toLocal());
+
+String ago(DateTime d) {
+  final diff = DateTime.now().difference(d);
+  if (diff.inSeconds < 45) return 'just now';
+  if (diff.inMinutes < 60) return '${diff.inMinutes < 1 ? 1 : diff.inMinutes} min ago';
+  if (diff.inHours < 24) return '${diff.inHours} h ago';
+  if (diff.inDays < 7) return diff.inDays == 1 ? 'yesterday' : '${diff.inDays} days ago';
+  return shortDate(d);
+}
+
+String plural(int n, String one, [String? many]) => '$n ${n == 1 ? one : many ?? '${one}s'}';
+
+String marketplaceName(String? id) => switch (id) {
+  'ebay' => 'eBay',
+  'facebook' => 'Facebook',
+  null => 'Elsewhere',
+  _ => '${id[0].toUpperCase()}${id.substring(1)}',
+};
+
+String itemStatusLabel(ItemStatus s) => switch (s) {
+  ItemStatus.draft => 'Draft',
+  ItemStatus.active => 'For sale',
+  ItemStatus.sold => 'Sold',
+  ItemStatus.archived => 'Archived',
+  _ => s.toJson(),
+};
+
+String listingStatusLabel(ListingStatus s, DateTime? delistRequestedAt) => delistRequestedAt != null
+    ? 'Taking down'
+    : switch (s) {
+        ListingStatus.active => 'Live',
+        ListingStatus.sold => 'Sold',
+        ListingStatus.ended => 'Ended',
+        ListingStatus.draft => 'Draft',
+        _ => 'Unknown',
+      };
+
+bool isLive(ListingStatus s) => s == ListingStatus.active || s == ListingStatus.draft || s == ListingStatus.unknown;

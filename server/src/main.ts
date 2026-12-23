@@ -2,6 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import { buildApp, createServices } from './app.js';
 import { loadConfig } from './config.js';
 import { createDb, migrateToLatest } from './db/index.js';
+import { setupCode } from './lib/setup-code.js';
 
 const config = loadConfig();
 const db = createDb(config.DATABASE_URL);
@@ -32,3 +33,11 @@ process.on('SIGTERM', () => void shutdown('SIGTERM'));
 process.on('SIGINT', () => void shutdown('SIGINT'));
 
 await app.listen({ host: config.HOST, port: config.PORT });
+
+// First run: whoever creates the admin has to show they can read this log. Printed plainly
+// rather than through the JSON logger, so it is easy to spot and ignores LOG_LEVEL.
+if (!(await db.selectFrom('app_user').select('id').limit(1).executeTakeFirst())) {
+  console.log(
+    `\n  OpenVend has no users yet. Open it in a browser and create the admin with this setup code:\n\n      ${setupCode(config.SECRET_KEY)}\n`,
+  );
+}

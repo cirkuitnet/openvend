@@ -1,4 +1,5 @@
-# OpenVend server + Postgres.   cp .env.example .env   then   docker compose up -d --build
+# OpenVend (web app + API) and Postgres.
+#   cp .env.example .env   then   docker compose up -d --build
 name: openvend
 
 services:

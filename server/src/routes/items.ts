@@ -38,18 +38,22 @@ const ItemInput = z.object({
   category: z.string().max(500).nullable().optional(),
   notes: z.string().max(10_000).optional(),
   status: ItemStatusDto.optional(),
-});
+}).meta({ id: 'ItemFields' });
 
 const ItemSummary = ItemDto.extend({
   coverPhotoUrl: z.string().nullable(),
-  listings: z.array(ListingDto.pick({ id: true, marketplace: true, status: true, url: true, delistRequestedAt: true })),
-});
+  listings: z.array(
+    ListingDto.pick({ id: true, marketplace: true, status: true, url: true, delistRequestedAt: true }).meta({
+      id: 'ListingBadge',
+    }),
+  ),
+}).meta({ id: 'ItemSummary' });
 
 const ItemDetail = ItemDto.extend({
   photos: z.array(PhotoDto),
   listings: z.array(ListingDto),
   sales: z.array(SaleDto),
-});
+}).meta({ id: 'ItemDetail' });
 
 function toRow(b: z.infer<typeof ItemInput> | Partial<z.infer<typeof ItemInput>>): ItemUpdate {
   const row: ItemUpdate = {};
@@ -79,12 +83,13 @@ export const itemRoutes =
       '/items',
       {
         schema: {
+          operationId: 'listItems',
           tags: ['items'],
           querystring: Paging.extend({
             status: ItemStatusDto.optional(),
             q: z.string().max(200).optional(),
           }),
-          response: { 200: z.object({ items: z.array(ItemSummary), total: z.number().int() }) },
+          response: { 200: z.object({ items: z.array(ItemSummary), total: z.number().int() }).meta({ id: 'ItemPage' }) },
         },
       },
       async (req) => {
@@ -137,7 +142,7 @@ export const itemRoutes =
 
     app.post(
       '/items',
-      { schema: { tags: ['items'], body: ItemInput, response: { 200: ItemDto } } },
+      { schema: { operationId: 'createItem', tags: ['items'], body: ItemInput, response: { 200: ItemDto } } },
       async (req) => {
         const row = toRow(req.body);
         const item = await db
@@ -151,7 +156,7 @@ export const itemRoutes =
 
     app.get(
       '/items/:id',
-      { schema: { tags: ['items'], params: IdParams, response: { 200: ItemDetail } } },
+      { schema: { operationId: 'getItem', tags: ['items'], params: IdParams, response: { 200: ItemDetail } } },
       async (req) => {
         const item = await db.selectFrom('item').selectAll().where('id', '=', req.params.id).executeTakeFirst();
         if (!item) throw new NotFoundError('item');
@@ -171,7 +176,7 @@ export const itemRoutes =
 
     app.patch(
       '/items/:id',
-      { schema: { tags: ['items'], params: IdParams, body: ItemInput.partial(), response: { 200: ItemDto } } },
+      { schema: { operationId: 'updateItem', tags: ['items'], params: IdParams, body: ItemInput.partial().meta({ id: 'ItemPatch' }), response: { 200: ItemDto } } },
       async (req) => {
         const item = await db
           .updateTable('item')
@@ -188,6 +193,7 @@ export const itemRoutes =
       '/items/:id',
       {
         schema: {
+          operationId: 'deleteItem',
           tags: ['items'],
           description: 'Delete an item. Its marketplace listings stay tracked and go back to the review queue.',
           params: IdParams,
@@ -215,6 +221,7 @@ export const itemRoutes =
       '/items/:id/sold',
       {
         schema: {
+          operationId: 'markItemSold',
           tags: ['items'],
           description:
             'Record a sale by hand (in person, an untracked marketplace, or a tracked listing). When the item sells out, every other live listing is queued for delisting.',
@@ -226,7 +233,7 @@ export const itemRoutes =
             listingId: z.uuid().nullable().optional(),
           }),
           response: {
-            200: z.object({ itemSoldOut: z.boolean(), delistJobs: z.number().int() }),
+            200: z.object({ itemSoldOut: z.boolean(), delistJobs: z.number().int() }).meta({ id: 'SoldResult' }),
           },
         },
       },
@@ -245,11 +252,12 @@ export const itemRoutes =
       '/items/:id/delist',
       {
         schema: {
+          operationId: 'delistItem',
           tags: ['items'],
           description: 'Take the item down from its live listings (all, or the ones given).',
           params: IdParams,
           body: z.object({ listingIds: z.array(z.uuid()).optional() }),
-          response: { 200: z.object({ delistJobs: z.number().int() }) },
+          response: { 200: z.object({ delistJobs: z.number().int() }).meta({ id: 'DelistRequested' }) },
         },
       },
       async (req) => {
@@ -269,6 +277,7 @@ export const itemRoutes =
       '/items/:id/photos',
       {
         schema: {
+          operationId: 'uploadPhotos',
           tags: ['photos'],
           description: 'Upload photos (multipart/form-data, one or more `file` parts).',
           params: IdParams,
@@ -309,6 +318,7 @@ export const itemRoutes =
       '/items/:id/photos/order',
       {
         schema: {
+          operationId: 'reorderPhotos',
           tags: ['photos'],
           description: 'Reorder photos: the given ids, first is the cover.',
           params: IdParams,
@@ -333,7 +343,7 @@ export const itemRoutes =
 
     app.delete(
       '/photos/:id',
-      { schema: { tags: ['photos'], params: IdParams, response: { 200: Ok } } },
+      { schema: { operationId: 'deletePhoto', tags: ['photos'], params: IdParams, response: { 200: Ok } } },
       async (req) => {
         const p = await db.deleteFrom('photo').where('id', '=', req.params.id).returning('storage_key').executeTakeFirst();
         if (!p) throw new NotFoundError('photo');
@@ -344,7 +354,7 @@ export const itemRoutes =
 
     app.get(
       '/photos/:id/file',
-      { schema: { tags: ['photos'], params: IdParams } },
+      { schema: { operationId: 'getPhotoFile', tags: ['photos'], params: IdParams } },
       async (req, reply) => {
         const p = await db.selectFrom('photo').selectAll().where('id', '=', req.params.id).executeTakeFirst();
         if (!p?.storage_key) throw new NotFoundError('photo');
@@ -360,6 +370,7 @@ export const itemRoutes =
       '/stats',
       {
         schema: {
+          operationId: 'getStats',
           tags: ['items'],
           response: {
             200: z.object({
@@ -367,7 +378,7 @@ export const itemRoutes =
               listingsNeedingReview: z.number().int(),
               pendingDelists: z.number().int(),
               openAlerts: z.number().int(),
-            }),
+            }).meta({ id: 'Stats' }),
           },
         },
       },

@@ -1,0 +1,313 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/api.dart';
+import '../core/data.dart';
+import '../core/errors.dart';
+import '../core/format.dart';
+import '../theme.dart';
+import '../widgets/photo_view.dart';
+import '../widgets/states.dart';
+import '../widgets/stickers.dart';
+
+const _filters = <(ItemStatus?, String)>[
+  (ItemStatus.active, 'For sale'),
+  (ItemStatus.draft, 'Drafts'),
+  (ItemStatus.sold, 'Sold'),
+  (ItemStatus.archived, 'Archived'),
+  (null, 'All'),
+];
+
+class ItemsPage extends ConsumerStatefulWidget {
+  const ItemsPage({super.key});
+
+  @override
+  ConsumerState<ItemsPage> createState() => _ItemsPageState();
+}
+
+class _ItemsPageState extends ConsumerState<ItemsPage> {
+  late final _search = TextEditingController(text: ref.read(itemsQueryProvider).text);
+  final _scroll = ScrollController();
+  Timer? _debounce;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_maybeLoadMore);
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _search.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _maybeLoadMore() {
+    // No dimensions yet when the page sits behind another one, such as the add form.
+    if (!mounted || !_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
+    if (_scroll.position.extentAfter > 900) return;
+    final query = ref.read(itemsQueryProvider);
+    unawaited(attempt(context, ref.read(itemsProvider(query).notifier).loadMore));
+  }
+
+  void _onSearch(String text) {
+    _debounce?.cancel();
+    _debounce = Timer(
+      const Duration(milliseconds: 250),
+      () => ref.read(itemsQueryProvider.notifier).setText(text.trim()),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final query = ref.watch(itemsQueryProvider);
+    final items = ref.watch(itemsProvider(query));
+    final counts = ref.watch(statsProvider).value?.itemsByStatus;
+    final pad = context.isWide ? 32.0 : 16.0;
+
+    int? count(ItemStatus? s) {
+      if (counts == null) return null;
+      return s == null ? counts.values.fold<int>(0, (a, b) => a + b) : counts[s.toJson()] ?? 0;
+    }
+
+    // A window taller than the first page has nothing to scroll: fill it.
+    ref.listen(itemsProvider(query), (_, _) => WidgetsBinding.instance.addPostFrameCallback((_) => _maybeLoadMore()));
+
+    final search = TextField(
+      controller: _search,
+      onChanged: _onSearch,
+      textInputAction: TextInputAction.search,
+      decoration: InputDecoration(
+        hintText: 'Search title, SKU or brand',
+        prefixIcon: const Icon(Icons.search),
+        isDense: true,
+        suffixIcon: ListenableBuilder(
+          listenable: _search,
+          builder: (_, _) => _search.text.isEmpty
+              ? const SizedBox.shrink()
+              : IconButton(
+                  tooltip: 'Clear search',
+                  icon: const Icon(Icons.close),
+                  onPressed: () {
+                    _search.clear();
+                    _onSearch('');
+                  },
+                ),
+        ),
+      ),
+    );
+
+    return Scaffold(
+      floatingActionButton: context.isWide
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () => context.go('/items/new'),
+              icon: const Icon(Icons.add),
+              label: const Text('Add item'),
+            ),
+      body: SafeArea(
+        child: CustomScrollView(
+          controller: _scroll,
+          slivers: [
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(pad, 16, pad, 12),
+              sliver: SliverToBoxAdapter(
+                child: Row(
+                  children: [
+                    Expanded(child: search),
+                    if (context.isWide) ...[
+                      const SizedBox(width: 16),
+                      FilledButton.icon(
+                        onPressed: () => context.go('/items/new'),
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const Text('Add item'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: EdgeInsets.symmetric(horizontal: pad),
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    for (final (status, label) in _filters)
+                      ChoiceChip(
+                        label: Text(count(status) == null ? label : '$label ${count(status)}'),
+                        selected: query.status == status,
+                        onSelected: (_) => ref.read(itemsQueryProvider.notifier).setStatus(status),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SliverPadding(padding: EdgeInsets.only(top: 16)),
+            ...switch (items) {
+              AsyncValue(:final value?) when value.items.isEmpty => [
+                SliverToBoxAdapter(
+                  child: _Empty(query: query, hasAny: (count(null) ?? 0) > 0),
+                ),
+              ],
+              AsyncValue(:final value?) => [
+                SliverPadding(
+                  padding: EdgeInsets.symmetric(horizontal: pad),
+                  sliver: SliverGrid.builder(
+                    gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent: 230,
+                      mainAxisSpacing: 16,
+                      crossAxisSpacing: 12,
+                      childAspectRatio: 0.7,
+                    ),
+                    itemCount: value.items.length,
+                    itemBuilder: (_, i) => ItemCard(item: value.items[i]),
+                  ),
+                ),
+              ],
+              AsyncValue(:final error?) => [
+                SliverToBoxAdapter(
+                  child: ErrorState(message: errorText(error), onRetry: () => ref.invalidate(itemsProvider(query))),
+                ),
+              ],
+              _ => [const SliverToBoxAdapter(child: LoadingState())],
+            },
+            const SliverPadding(padding: EdgeInsets.only(bottom: 96)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Empty extends StatelessWidget {
+  const _Empty({required this.query, required this.hasAny});
+  final ItemsQuery query;
+  final bool hasAny;
+
+  @override
+  Widget build(BuildContext context) {
+    if (query.text.isNotEmpty) {
+      return EmptyState(
+        icon: Icons.search_off,
+        title: 'No match for "${query.text}"',
+        message: query.status == null
+            ? 'Check the spelling, or try fewer words.'
+            : 'It may have another status. Try All.',
+      );
+    }
+    if (hasAny) {
+      return const EmptyState(icon: Icons.sell_outlined, title: 'Nothing here', message: 'No items have this status.');
+    }
+    return EmptyState(
+      icon: Icons.sell_outlined,
+      title: 'No items yet',
+      message: 'Add your first item, or connect a marketplace and OpenVend imports what you already have listed.',
+      action: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        alignment: WrapAlignment.center,
+        children: [
+          FilledButton(onPressed: () => context.go('/items/new'), child: const Text('Add item')),
+          OutlinedButton(onPressed: () => context.go('/marketplaces'), child: const Text('Connect a marketplace')),
+        ],
+      ),
+    );
+  }
+}
+
+class ItemCard extends StatelessWidget {
+  const ItemCard({super.key, required this.item});
+  final ItemSummary item;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: InkWell(
+      onTap: () => context.go('/items/${item.id}'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AspectRatio(
+            aspectRatio: 1,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                PhotoView(item.coverPhotoUrl),
+                Positioned(
+                  left: 8,
+                  bottom: 8,
+                  child: PriceTag(status: item.status, cents: item.priceCents, currency: item.currency),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.quantity > 1 ? '${item.title} (${item.quantity})' : item.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.text.bodyMedium?.copyWith(height: 1.25, fontWeight: FontWeight.w500),
+                  ),
+                  const Spacer(),
+                  _Listings(item.listings),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Where an item is listed, on one line: a dot per listing with the marketplace's name.
+class _Listings extends StatelessWidget {
+  const _Listings(this.listings);
+  final List<ListingBadge> listings;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = context.text.bodySmall;
+    if (listings.isEmpty) return Text('Not listed', style: style);
+    return Text.rich(
+      TextSpan(
+        children: [
+          for (final (i, l) in listings.indexed) ...[
+            if (i > 0) const TextSpan(text: '   '),
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: Container(
+                width: 7,
+                height: 7,
+                margin: const EdgeInsets.only(right: 4),
+                decoration: BoxDecoration(
+                  color: StatusDot.listingColor(context, l.status, l.delistRequestedAt),
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+            TextSpan(
+              text: marketplaceName(l.marketplace),
+              semanticsLabel:
+                  '${marketplaceName(l.marketplace)}, ${listingStatusLabel(l.status, l.delistRequestedAt).toLowerCase()}',
+            ),
+          ],
+        ],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+  }
+}

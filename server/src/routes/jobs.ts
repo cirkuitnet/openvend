@@ -2,7 +2,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Services } from '../app.js';
 import { HttpError, requireUser } from '../http/auth.js';
-import { AlertDto, IdParams, JobDto, Paging, toAlertDto, toJobDto } from '../http/dto.js';
+import { AlertDto, IdParams, JobDto, JobStatusDto, Paging, toAlertDto, toJobDto } from '../http/dto.js';
 import { NotFoundError } from '../inventory/service.js';
 
 export const jobRoutes =
@@ -15,9 +15,10 @@ export const jobRoutes =
       '/jobs',
       {
         schema: {
+          operationId: 'listJobs',
           tags: ['jobs'],
           querystring: Paging.extend({
-            status: z.enum(['queued', 'running', 'succeeded', 'failed', 'cancelled']).optional(),
+            status: JobStatusDto.optional(),
             type: z.string().optional(),
             accountId: z.uuid().optional(),
             itemId: z.uuid().optional(),
@@ -38,7 +39,7 @@ export const jobRoutes =
 
     app.get(
       '/jobs/:id',
-      { schema: { tags: ['jobs'], params: IdParams, response: { 200: JobDto } } },
+      { schema: { operationId: 'getJob', tags: ['jobs'], params: IdParams, response: { 200: JobDto } } },
       async (req) => {
         const j = await db.selectFrom('job').selectAll().where('id', '=', req.params.id).executeTakeFirst();
         if (!j) throw new NotFoundError('job');
@@ -48,7 +49,7 @@ export const jobRoutes =
 
     app.post(
       '/jobs/:id/retry',
-      { schema: { tags: ['jobs'], params: IdParams, response: { 200: JobDto } } },
+      { schema: { operationId: 'retryJob', tags: ['jobs'], params: IdParams, response: { 200: JobDto } } },
       async (req) => {
         const j = await queue.retry(req.params.id);
         if (!j) throw new HttpError(409, 'Only failed or cancelled jobs can be retried');
@@ -58,7 +59,7 @@ export const jobRoutes =
 
     app.post(
       '/jobs/:id/cancel',
-      { schema: { tags: ['jobs'], params: IdParams, response: { 200: JobDto } } },
+      { schema: { operationId: 'cancelJob', tags: ['jobs'], params: IdParams, response: { 200: JobDto } } },
       async (req) => {
         const j = await queue.cancel(req.params.id);
         if (!j) throw new HttpError(409, 'Only queued or running jobs can be cancelled');
@@ -70,8 +71,9 @@ export const jobRoutes =
       '/alerts',
       {
         schema: {
+          operationId: 'listAlerts',
           tags: ['alerts'],
-          querystring: z.object({ includeResolved: z.coerce.boolean().default(false) }),
+          querystring: z.object({ includeResolved: z.stringbool().default(false) }),
           response: { 200: z.array(AlertDto) },
         },
       },
@@ -84,7 +86,7 @@ export const jobRoutes =
 
     app.post(
       '/alerts/:id/resolve',
-      { schema: { tags: ['alerts'], params: IdParams, response: { 200: AlertDto } } },
+      { schema: { operationId: 'resolveAlert', tags: ['alerts'], params: IdParams, response: { 200: AlertDto } } },
       async (req) => {
         const a = await db
           .updateTable('alert')

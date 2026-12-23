@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Services } from '../src/app.js';
+import { setupCode } from '../src/lib/setup-code.js';
 import { FetchMock, type TestDb, createTestDb, mockEbayToken, seedFacebookAccount, testApp, testServices, tradingOk } from './helpers.js';
 
 let t: TestDb;
@@ -13,7 +14,7 @@ const auth = () => ({ authorization: `Bearer ${token}` });
 beforeAll(async () => {
   t = await createTestDb();
   f = mockEbayToken(new FetchMock());
-  f.trading('GetUser', () => tradingOk('GetUser', '<User><UserID>emily_thrifts</UserID></User>'));
+  f.trading('GetUser', () => tradingOk('GetUser', '<User><UserID>robin_thrifts</UserID></User>'));
   s = await testServices(t.db, f.fetch, {
     EBAY_DELETION_VERIFICATION_TOKEN: 'v'.repeat(40),
     EBAY_DELETION_ENDPOINT: 'https://openvend.example.com/api/marketplaces/ebay/account-deletion',
@@ -28,14 +29,22 @@ afterAll(async () => {
 describe('auth', () => {
   it('sets up the first admin once, then logs in', async () => {
     expect((await app.inject({ method: 'GET', url: '/api/auth/status' })).json()).toEqual({ setupRequired: true });
+    for (const code of ['', 'AAAA-AAAA']) {
+      const refused = await app.inject({
+        method: 'POST',
+        url: '/api/auth/setup',
+        payload: { setupCode: code, email: 'intruder@example.com', name: 'I', password: 'correct horse battery' },
+      });
+      expect(refused.statusCode).toBe(403);
+    }
     const setup = await app.inject({
       method: 'POST',
       url: '/api/auth/setup',
-      payload: { email: 'Joe@example.com', name: 'Joe', password: 'correct horse battery' },
+      payload: { setupCode: ` ${setupCode(s.config.SECRET_KEY).toLowerCase().replace('-', ' ')}`, email: 'Joe@example.com', name: 'Joe', password: 'correct horse battery' },
     });
     expect(setup.statusCode).toBe(200);
     expect(setup.headers['set-cookie']).toContain('HttpOnly');
-    const again = await app.inject({ method: 'POST', url: '/api/auth/setup', payload: { email: 'x@example.com', name: 'X', password: 'correct horse battery' } });
+    const again = await app.inject({ method: 'POST', url: '/api/auth/setup', payload: { setupCode: setupCode(s.config.SECRET_KEY), email: 'x@example.com', name: 'X', password: 'correct horse battery' } });
     expect(again.statusCode).toBe(409);
 
     expect((await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'joe@example.com', password: 'wrong password!' } })).statusCode).toBe(401);
@@ -54,6 +63,52 @@ describe('auth', () => {
     const spec = (await app.inject({ method: 'GET', url: '/api/docs/json' })).json();
     expect(spec.openapi).toMatch(/^3\./);
     expect(Object.keys(spec.paths)).toContain('/api/worker/jobs/claim');
+    // The app's client is generated from this: every operation needs a unique name.
+    const visible = Object.values(spec.paths).flatMap((p) => Object.values(p as Record<string, { operationId?: string }>));
+    const ids = visible.map((o) => o.operationId);
+    expect(ids.every(Boolean)).toBe(true);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(Object.keys(spec.components.schemas)).toContain('ItemDetail');
+    expect(Object.keys(spec.components.schemas)).not.toContain('ItemDetailInput');
+  });
+});
+
+describe('users', () => {
+  const call = (method: 'POST' | 'PATCH' | 'DELETE' | 'GET', url: string, payload?: object, as = token) =>
+    app.inject({ method, url, headers: { authorization: `Bearer ${as}` }, ...(payload ? { payload } : {}) });
+  const login = async (email: string, password: string) =>
+    (await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email, password } })).json().token as string;
+
+  it('manages household users, and always keeps an admin', async () => {
+    const me = (await call('GET', '/api/auth/me')).json();
+    const robin = (await call('POST', '/api/users', { email: 'robin@example.com', name: 'Robin', password: 'first password' })).json();
+    expect(robin).toMatchObject({ name: 'Robin', isAdmin: false });
+    const hers = await login('robin@example.com', 'first password');
+    expect((await call('GET', '/api/users', undefined, hers)).statusCode).toBe(403);
+    expect((await call('PATCH', `/api/users/${robin.id}`, { isAdmin: true }, hers)).statusCode).toBe(403);
+
+    // The only admin can't step down or be removed.
+    expect((await call('PATCH', `/api/users/${me.id}`, { isAdmin: false })).statusCode).toBe(409);
+    expect((await call('DELETE', `/api/users/${me.id}`)).statusCode).toBe(409);
+
+    // A reset password signs her out.
+    expect((await call('PATCH', `/api/users/${robin.id}`, { password: 'second password', name: 'Em' })).json().name).toBe('Em');
+    expect((await call('GET', '/api/auth/me', undefined, hers)).statusCode).toBe(401);
+    const again = await login('robin@example.com', 'second password');
+    expect(again).toMatch(/^ovs_/);
+
+    expect((await call('DELETE', `/api/users/${robin.id}`)).statusCode).toBe(200);
+    expect((await call('GET', '/api/auth/me', undefined, again)).statusCode).toBe(401);
+    expect((await call('DELETE', `/api/users/${robin.id}`)).statusCode).toBe(404);
+  });
+
+  it('changes your own password and signs out other devices only', async () => {
+    const other = await login('joe@example.com', 'correct horse battery');
+    expect((await call('POST', '/api/auth/password', { currentPassword: 'nope', newPassword: 'staple staple staple' })).statusCode).toBe(403);
+    expect((await call('POST', '/api/auth/password', { currentPassword: 'correct horse battery', newPassword: 'staple staple staple' })).statusCode).toBe(200);
+    expect((await call('GET', '/api/auth/me')).statusCode).toBe(200);
+    expect((await call('GET', '/api/auth/me', undefined, other)).statusCode).toBe(401);
+    expect(await login('joe@example.com', 'staple staple staple')).toMatch(/^ovs_/);
   });
 });
 
@@ -199,10 +254,16 @@ describe('worker protocol', () => {
     expect(accounts.find((a: { id: string }) => a.id === fb).status).toBe('needs_auth');
     const alerts = (await app.inject({ method: 'GET', url: '/api/alerts', headers: auth() })).json();
     expect(alerts.map((a: { kind: string }) => a.kind)).toContain('auth_required');
+    await app.inject({ method: 'POST', url: `/api/alerts/${alerts[0].id}/resolve`, headers: auth() });
+    const open = (await app.inject({ method: 'GET', url: '/api/alerts?includeResolved=false', headers: auth() })).json();
+    expect(open).toHaveLength(alerts.length - 1);
 
     // After logging in again through noVNC, the user resumes the account.
     const resumed = await app.inject({ method: 'PATCH', url: `/api/accounts/${fb}`, headers: auth(), payload: { status: 'connected' } });
     expect(resumed.json().status).toBe('connected');
+    // Resuming answers the alert.
+    const after = (await app.inject({ method: 'GET', url: '/api/alerts', headers: auth() })).json();
+    expect(after.map((a: { kind: string }) => a.kind)).not.toContain('auth_required');
   });
 });
 
@@ -214,12 +275,12 @@ describe('eBay connect', () => {
 
     const cb = await app.inject({ method: 'GET', url: `/api/marketplaces/ebay/oauth/callback?state=${start.state}&code=good-code` });
     expect(cb.statusCode).toBe(200);
-    expect(cb.body).toContain('eBay: emily_thrifts (sandbox) is connected');
+    expect(cb.body).toContain('eBay: robin_thrifts (sandbox) is connected');
 
     const account = (await app.inject({ method: 'GET', url: '/api/accounts', headers: auth() }))
       .json()
       .find((a: { marketplace: string }) => a.marketplace === 'ebay');
-    expect(account).toMatchObject({ externalUserId: 'emily_thrifts', status: 'connected' });
+    expect(account).toMatchObject({ externalUserId: 'robin_thrifts', status: 'connected' });
     const jobs = (await app.inject({ method: 'GET', url: `/api/jobs?accountId=${account.id}`, headers: auth() })).json();
     expect(jobs.map((j: { type: string }) => j.type).sort()).toEqual(['check_sales', 'import_listings']);
 
@@ -233,7 +294,7 @@ describe('eBay connect', () => {
     const pasted = `https://auth2.ebay.com/oauth2/ThirdPartyAuthSucessFailure?isAuthSuccessful=true&code=another-code&expires_in=299`;
     const r = await app.inject({ method: 'POST', url: '/api/marketplaces/ebay/oauth/complete', headers: auth(), payload: { response: pasted } });
     expect(r.statusCode).toBe(200);
-    expect(r.json().externalUserId).toBe('emily_thrifts');
+    expect(r.json().externalUserId).toBe('robin_thrifts');
     const ebayAccounts = (await t.db.selectFrom('marketplace_account').select('id').where('marketplace', '=', 'ebay').execute()).length;
     expect(ebayAccounts).toBe(1);
     expect(start.state).toBeTruthy();
