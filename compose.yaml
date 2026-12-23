@@ -1,9 +1,13 @@
 # OpenVend (web app + API) and Postgres.
-#   cp .env.example .env   then   docker compose up -d --build
+#   cp .env.example .env   then   docker compose up -d
+# Update:  docker compose pull   then   docker compose up -d
+# Build from this source instead of the published image:  docker compose up -d --build
 name: openvend
 
 services:
   server:
+    # latest follows main. Pin a build with OPENVEND_VERSION=sha-<commit> in .env.
+    image: ghcr.io/cirkuitnet/openvend:${OPENVEND_VERSION:-latest}
     build:
       context: .
       dockerfile: server/Dockerfile

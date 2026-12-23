@@ -9,10 +9,15 @@ From the repository root:
 
 ```sh
 cp .env.example .env        # set DB_PASSWORD and SECRET_KEY (openssl rand -base64 48)
-docker compose up -d --build
+docker compose up -d
 ```
 
-The first build also builds the web app and takes several minutes; later ones reuse it.
+This pulls `ghcr.io/cirkuitnet/openvend` (x86-64), which CI publishes from `main`. To update:
+`docker compose pull && docker compose up -d`. To pin a version, set `OPENVEND_VERSION=sha-<commit>`
+in `.env`.
+
+To build it from source instead, use `docker compose up -d --build`. That compiles the web app too,
+so it takes several minutes and about 3 GB of free memory.
 
 Open <http://localhost:2290> and create the first user, who becomes the admin. It asks for a
 setup code, so that nobody else on your network can get there first. The server prints it to
