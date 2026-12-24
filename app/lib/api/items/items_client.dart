@@ -8,6 +8,8 @@ import '../auth/models/ok.dart' as models show Ok;
 import 'models/cancel_sale_result.dart' as models show CancelSaleResult;
 import 'models/delist_item_request.dart' as models show DelistItemRequest;
 import 'models/delist_requested.dart' as models show DelistRequested;
+import 'models/dismiss_duplicate_request.dart' as models show DismissDuplicateRequest;
+import 'models/duplicates.dart' as models show Duplicates;
 import 'models/item.dart' as models show Item;
 import 'models/item_detail.dart' as models show ItemDetail;
 import 'models/item_fields.dart' as models show ItemFields;
@@ -17,6 +19,7 @@ import 'models/item_patch.dart' as models show ItemPatch;
 import 'models/item_sort.dart' as models show ItemSort;
 import 'models/item_status.dart' as models show ItemStatus;
 import 'models/mark_item_sold_request.dart' as models show MarkItemSoldRequest;
+import 'models/merge_items_request.dart' as models show MergeItemsRequest;
 import 'models/set_sku_settings_request.dart' as models show SetSkuSettingsRequest;
 import 'models/sku_settings.dart' as models show SkuSettings;
 import 'models/sold_result.dart' as models show SoldResult;
@@ -294,6 +297,83 @@ class ItemsClient {
     );
     final response = await _transport.request<dynamic>("/api/stats", options: _options, cancelToken: cancelToken);
     return models.Stats.fromJson(response.data as Map<String, Object?>);
+  }
+
+  /// Items for sale that may be in OpenVend twice: the same cover photo, or the same title, size and price. At most 100 pairs.
+  Future<models.Duplicates> listDuplicates({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+  }) async {
+    final _options = (options ?? Options()).copyWith(
+      method: "GET",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      headers: {...?options?.headers, 'Accept': "application/json"},
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>("/api/duplicates", options: _options, cancelToken: cancelToken);
+    return models.Duplicates.fromJson(response.data as Map<String, Object?>);
+  }
+
+  /// These two are different items: stop suggesting that they are one.
+  Future<models.Ok> dismissDuplicate({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+    required models.DismissDuplicateRequest body,
+  }) async {
+    final _options = (options ?? Options()).copyWith(
+      method: "POST",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      contentType: "application/json",
+      headers: {
+        for (final entry in (options?.headers ?? const <String, Object?>{}).entries)
+          if (entry.key.toLowerCase() != 'content-type') entry.key: entry.value,
+        'Accept': "application/json",
+      },
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/duplicates/dismiss",
+      options: _options,
+      data: convert.jsonEncode(body),
+      cancelToken: cancelToken,
+    );
+    return models.Ok.fromJson(response.data as Map<String, Object?>);
+  }
+
+  /// These two are one item. Keeps this one, moves the listings, sales, tags and other photos of the other one to it, fills in details it lacks, and deletes the other one. Nothing changes on a marketplace.
+  Future<models.Ok> mergeItems({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+    required String id,
+    required models.MergeItemsRequest body,
+  }) async {
+    if (const {'', '.', '..'}.contains(Uri.encodeComponent(id))) {
+      throw ArgumentError('Invalid path segment.');
+    }
+    final _options = (options ?? Options()).copyWith(
+      method: "POST",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      contentType: "application/json",
+      headers: {
+        for (final entry in (options?.headers ?? const <String, Object?>{}).entries)
+          if (entry.key.toLowerCase() != 'content-type') entry.key: entry.value,
+        'Accept': "application/json",
+      },
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/items/" + Uri.encodeComponent(id) + "/merge",
+      options: _options,
+      data: convert.jsonEncode(body),
+      cancelToken: cancelToken,
+    );
+    return models.Ok.fromJson(response.data as Map<String, Object?>);
   }
 
   Future<models.SkuSettings> getSkuSettings({

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -44,18 +45,26 @@ class ItemEditLoader extends ConsumerWidget {
 /// A photo on the form: already on the server, or picked and waiting for Save.
 sealed class _FormPhoto {
   const _FormPhoto();
+  List<PhotoIssue> get issues;
 }
 
 final class _SavedPhoto extends _FormPhoto {
   const _SavedPhoto(this.photo);
   final Photo photo;
+  @override
+  List<PhotoIssue> get issues => photo.issues;
 }
 
 final class _NewPhoto extends _FormPhoto {
-  const _NewPhoto(this.bytes, this.name, this.type);
+  _NewPhoto(this.bytes, this.name, this.type);
   final Uint8List bytes;
   final String name;
   final String type;
+
+  /// Null until the server has had a look.
+  PhotoCheck? check;
+  @override
+  List<PhotoIssue> get issues => check?.issues ?? const [];
 }
 
 const _typeByExtension = {
@@ -180,9 +189,26 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
         }
       }
       if (!mounted) return;
-      if (picked.isNotEmpty) _editPhotos(() => _photos.addAll(picked));
+      if (picked.isNotEmpty) {
+        _editPhotos(() => _photos.addAll(picked));
+        unawaited(_check(picked));
+      }
       if (skipped.isNotEmpty) showMessage(context, 'Not a photo OpenVend can use: ${skipped.join(', ')}');
     });
+  }
+
+  /// Only advice, so a photo that can't be checked is fine.
+  Future<void> _check(List<_NewPhoto> photos) async {
+    final dio = ref.read(dioProvider);
+    for (final photo in photos) {
+      try {
+        photo.check = await checkPhoto(dio, photo.bytes, photo.type);
+      } catch (_) {
+        return;
+      }
+      if (!mounted) return;
+      setState(() {});
+    }
   }
 
   void _editPhotos(VoidCallback change) => setState(() {
@@ -336,6 +362,9 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
                 onMakeCover: (i) => _editPhotos(() => _photos.insert(0, _photos.removeAt(i))),
                 onMove: (from, to) => _editPhotos(() => _photos.insert(to, _photos.removeAt(from))),
               ),
+              if (isNew)
+                if (_photos.firstOrNull case _NewPhoto(:final check?) when check.sameCover.isNotEmpty)
+                  _SameCover(check.sameCover),
               DraftSection(
                 isNew: isNew,
                 photos: [
@@ -363,6 +392,12 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
                 choices: _marketplaces,
                 price: _price,
                 currency: _currency,
+                title: _title,
+                description: _description,
+                brand: _brand,
+                size: _size,
+                condition: _condition,
+                category: _category,
                 onEdited: () => setState(() => _edited = true),
               ),
               pair(Field(_brand, 'Brand', capitalization: TextCapitalization.words), Field(_size, 'Size')),
@@ -436,6 +471,44 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
   }
 }
 
+String _issueLabel(PhotoIssue issue) => switch (issue) {
+  PhotoIssue.dark => 'Dark',
+  PhotoIssue.blurry => 'Blurry',
+  _ => issue.toJson(),
+};
+
+/// The new cover photo is already the cover of something else.
+class _SameCover extends StatelessWidget {
+  const _SameCover(this.items);
+  final List<ItemCard> items;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+          child: Semantics(liveRegion: true, child: Text('You may already have this', style: context.text.titleSmall)),
+        ),
+        for (final item in items)
+          ListTile(
+            leading: ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: SizedBox.square(dimension: 44, child: PhotoView(item.coverPhotoUrl, thumbnail: 44)),
+            ),
+            title: Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+            subtitle: Text('${money(item.priceCents, item.currency)}, ${itemStatusLabel(item.status).toLowerCase()}'),
+            trailing: const Icon(Icons.chevron_right),
+            // On top of the form, so Back returns to it.
+            onTap: () => context.push('/items/${item.id}'),
+          ),
+        const SizedBox(height: 8),
+      ],
+    ),
+  );
+}
+
 class _PhotoStrip extends StatelessWidget {
   const _PhotoStrip({
     required this.photos,
@@ -498,7 +571,8 @@ class _PhotoStrip extends StatelessWidget {
     final tile = MenuAnchor(
       builder: (_, menu, _) => Semantics(
         button: true,
-        label: 'Photo ${i + 1}${i == 0 ? ', cover' : ''}. Options',
+        label: ['Photo ${i + 1}', if (i == 0) 'cover', ...photo.issues.map(_issueLabel)].join(', '),
+        hint: 'Options',
         child: InkWell(
           onTap: () => menu.isOpen ? menu.close() : menu.open(),
           child: Stack(
@@ -515,6 +589,28 @@ class _PhotoStrip extends StatelessWidget {
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Text('Cover', style: context.text.labelSmall),
+                  ),
+                ),
+              if (photo.issues.isNotEmpty)
+                Positioned(
+                  left: 6,
+                  top: 6,
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(4, 2, 6, 2),
+                    decoration: BoxDecoration(
+                      color: context.colors.inverseSurface,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Row(
+                      spacing: 4,
+                      children: [
+                        Icon(Icons.warning_amber_rounded, size: 14, color: context.colors.onInverseSurface),
+                        Text(
+                          photo.issues.length > 1 ? 'Dark, blurry' : _issueLabel(photo.issues.single),
+                          style: context.text.labelSmall?.copyWith(color: context.colors.onInverseSurface),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
             ],

@@ -85,6 +85,8 @@ export interface Choice {
   enabled: boolean;
   /** Set for this account by a person. */
   ownPriceCents: number | null;
+  ownTitle: string | null;
+  ownDescription: string | null;
   postError: string | null;
   state: ChoiceState;
 }
@@ -93,6 +95,9 @@ export interface ChoiceInput {
   accountId: string;
   enabled: boolean;
   priceCents?: number | null | undefined;
+  /** Null: the item's own. Left out: as it was. */
+  title?: string | null | undefined;
+  description?: string | null | undefined;
 }
 
 /** Which items go up on which account, at what price, and when. */
@@ -109,7 +114,7 @@ export class PostingService {
     const auto = postingSettings(account).listFromOthers;
     return sql`
       SELECT i.id AS "itemId", i.created_at, m.item_id IS NOT NULL AS chosen, e.enabled,
-        m.price_cents AS "ownPriceCents", m.post_error AS "postError",
+        m.price_cents AS "ownPriceCents", m.title AS "ownTitle", m.description AS "ownDescription", m.post_error AS "postError",
         CASE
           WHEN here.live THEN 'listed'
           WHEN NOT e.enabled THEN 'off'
@@ -160,7 +165,14 @@ export class PostingService {
   /** Save what a person chose. For an item they are adding, the next one starts out the same. */
   async choose(trx: Database, itemId: string, choices: ChoiceInput[], opts: { newItem: boolean }): Promise<void> {
     for (const c of choices) {
-      const row = { enabled: c.enabled, price_cents: c.priceCents ?? null, post_error: null, updated_at: new Date() };
+      const row = {
+        enabled: c.enabled,
+        price_cents: c.priceCents ?? null,
+        ...(c.title !== undefined ? { title: c.title } : {}),
+        ...(c.description !== undefined ? { description: c.description } : {}),
+        post_error: null,
+        updated_at: new Date(),
+      };
       await trx
         .insertInto('item_marketplace')
         .values({ item_id: itemId, account_id: c.accountId, ...row })
@@ -260,8 +272,8 @@ export class PostingService {
     return {
       accountId: account.id,
       itemId,
-      title: item.title,
-      description: item.description,
+      title: choice.ownTitle ?? item.title,
+      description: choice.ownDescription ?? item.description,
       price: { amountCents: priceOn(item, choice, account)!, currency: item.currency.trim() },
       quantity: item.quantity,
       photoIds: photos.map((p) => p.id),

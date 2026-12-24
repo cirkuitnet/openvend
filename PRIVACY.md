@@ -15,6 +15,8 @@ project, control the data in it. The project operates no service and receives no
   to that browser and is not stored.
 - **AI features, if you turn them on:** which model you use, and its API key, encrypted at rest.
   Suggestions are saved only as part of an item, when you save it.
+- **Checks of your photos:** whether each one is dark or blurry, and a short code that recognises
+  the same picture. Both are worked out on your server.
 - **Users of the server:** email, name, password hash, session tokens.
 
 ## What it does not store
@@ -33,6 +35,8 @@ They are off until an admin connects OpenAI, Claude or another server. Then that
 - **To suggest a listing:** up to four photos of the item, what you typed in its title,
   description, brand, size, condition and category, and your tag names. Photos are made smaller
   and lose their hidden data, such as where they were taken.
+- **To suggest text for each marketplace:** the title, description, brand, size, condition and
+  category of the item, and which marketplaces it is for. No photos.
 - **To search in your own words:** the sentence you type, the names of your marketplaces and your
   tag names. Never the items.
 

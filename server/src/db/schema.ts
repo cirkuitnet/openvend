@@ -111,6 +111,8 @@ export interface ItemTagTable {
   tag_id: string;
 }
 
+export type PhotoIssue = 'dark' | 'blurry';
+
 export interface PhotoTable {
   id: Generated<string>;
   item_id: string;
@@ -120,6 +122,10 @@ export interface PhotoTable {
   content_type: string | null;
   bytes: number | null;
   sha256: string | null;
+  /** Null: not checked. */
+  issues: PhotoIssue[] | null;
+  /** See inventory/photo-check.ts. Null: not checked, or too plain to tell apart. */
+  fingerprint: string | null;
   created_at: CreatedAt;
 }
 
@@ -150,12 +156,21 @@ export interface MarketplaceAccountTable {
 }
 
 /** Where a person wants an item listed. No row: the account's settings decide. */
+/** Looks alike, but a person said these are different items. `a` is the lower id. */
+export interface ItemDistinctTable {
+  a: string;
+  b: string;
+}
+
 export interface ItemMarketplaceTable {
   item_id: string;
   account_id: string;
   enabled: boolean;
   /** Null: the item's price plus the account's markup. */
   price_cents: number | null;
+  /** Null: the item's own. */
+  title: string | null;
+  description: string | null;
   post_error: string | null;
   updated_at: UpdatedAt;
 }
@@ -301,6 +316,7 @@ export interface DB {
   photo: PhotoTable;
   marketplace_account: MarketplaceAccountTable;
   item_marketplace: ItemMarketplaceTable;
+  item_distinct: ItemDistinctTable;
   listing: ListingTable;
   sale_event: SaleEventTable;
   job: JobTable;

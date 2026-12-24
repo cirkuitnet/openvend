@@ -209,13 +209,22 @@ void main() {
       'sales': <Object?>[],
       'marketplaces': marketplaces,
     };
-    Map<String, Object?> on(String account, String marketplace, String state, {int? own, String? error}) => {
+    Map<String, Object?> on(
+      String account,
+      String marketplace,
+      String state, {
+      int? own,
+      String? error,
+      String? title,
+    }) => {
       'accountId': account,
       'marketplace': marketplace,
       'label': marketplace,
       'enabled': state != 'off',
       'state': state,
       'ownPriceCents': own,
+      'ownTitle': title,
+      'ownDescription': null,
       'priceCents': own ?? 2000,
       'error': error,
     };
@@ -245,6 +254,7 @@ void main() {
               'jobTypes': jobs,
               'salesPollMinutes': 10,
               'importPollMinutes': 360,
+              'titleMax': id == 'ebay' ? 80 : 99,
             },
         ]);
     });
@@ -282,6 +292,78 @@ void main() {
       ]);
     });
 
+    testWidgets('the text can differ per marketplace, with suggestions from the AI', (t) async {
+      server
+        ..on('GET /api/ai', {'draft': false, 'autoDraft': false, 'search': false, 'adapt': true})
+        ..on('POST /api/ai/adapt', {
+          'texts': [
+            {'marketplace': 'ebay', 'title': 'Leather Boots Brown 9', 'description': 'Brown leather boots.'},
+          ],
+        })
+        ..on('POST /api/items', itemJson())
+        ..on('GET /api/items/$itemId', detail());
+      await t.pumpApp(server, size: const Size(1200, 2400));
+      await t.tap(find.text('Add item'));
+      await t.pumpAndSettle();
+      await enter(t, 'Title', 'Boots ${'very ' * 16}nice');
+      await t.pump();
+      expect(find.text('The title is too long here: 90 of 80 characters'), findsOneWidget);
+      expect(find.text('Suggest text for each marketplace'), findsNothing);
+
+      await t.tap(find.text('Write different text per marketplace'));
+      await t.pumpAndSettle();
+      await enter(t, 'Description on eBay', 'My own words');
+      await t.tap(find.text('Suggest text for each marketplace'));
+      await t.pumpAndSettle();
+      expect((server.sent('POST /api/ai/adapt')! as Map)['marketplaces'], ['ebay']);
+      expect(find.text('Leather Boots Brown 9'), findsOneWidget);
+      expect(find.text('My own words'), findsOneWidget);
+      expect(find.textContaining('too long'), findsNothing);
+
+      await enter(t, 'Title on eBay', 'x' * 81);
+      await t.tap(find.widgetWithText(FilledButton, 'Add item'));
+      await t.pumpAndSettle();
+      expect(find.text('Too long: 81 of 80 characters'), findsOneWidget);
+      await enter(t, 'Title on eBay', 'Leather Boots');
+      await t.tap(find.widgetWithText(FilledButton, 'Add item'));
+      await t.pumpAndSettle();
+      expect((server.sent('POST /api/items')! as Map)['marketplaces'], [
+        {
+          'accountId': accountId,
+          'enabled': true,
+          'priceCents': null,
+          'title': 'Leather Boots',
+          'description': 'My own words',
+        },
+        {'accountId': facebookId, 'enabled': false, 'priceCents': null},
+      ]);
+    });
+
+    testWidgets('going back to one text asks first, then clears the others', (t) async {
+      server
+        ..on(
+          'GET /api/items/$itemId',
+          detail([on(accountId, 'ebay', 'waiting', title: 'Boots for eBay'), on(facebookId, 'facebook', 'off')]),
+        )
+        ..on('PATCH /api/items/$itemId', itemJson());
+      await t.pumpApp(server, size: const Size(1200, 2400));
+      await t.tap(find.text('Wool blanket'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Edit'));
+      await t.pumpAndSettle();
+      expect(find.text('Boots for eBay'), findsOneWidget);
+      await t.tap(find.text('Use the same text again'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Use the same text'));
+      await t.pumpAndSettle();
+      expect(find.text('Boots for eBay'), findsNothing);
+      await t.tap(find.widgetWithText(FilledButton, 'Save'));
+      await t.pumpAndSettle();
+      expect((server.sent('PATCH /api/items/$itemId')! as Map)['marketplaces'], [
+        {'accountId': accountId, 'enabled': true, 'priceCents': null, 'title': null, 'description': null},
+      ]);
+    });
+
     testWidgets('editing sends only what changed, and leaves a live listing alone', (t) async {
       server
         ..on(
@@ -301,7 +383,7 @@ void main() {
       await t.tap(find.widgetWithText(FilledButton, 'Save'));
       await t.pumpAndSettle();
       expect((server.sent('PATCH /api/items/$itemId')! as Map)['marketplaces'], [
-        {'accountId': facebookId, 'enabled': true, 'priceCents': null},
+        {'accountId': facebookId, 'enabled': true, 'priceCents': null, 'title': null, 'description': null},
       ]);
     });
 
@@ -473,7 +555,7 @@ void main() {
       'tags': ['wool', 'winter'],
       'check': ['How large is it?'],
     };
-    const on = {'draft': true, 'autoDraft': true, 'search': true};
+    const on = {'draft': true, 'autoDraft': true, 'search': true, 'adapt': true};
     Map<String, Object?> settings([Map<String, Object?> changes = const {}]) => {
       'provider': 'custom',
       'baseUrl': 'http://192.168.1.60:11434/v1',
@@ -497,6 +579,7 @@ void main() {
             'itemId': itemId,
             'contentType': 'image/jpeg',
             'bytes': 1,
+            'issues': ['dark', 'blurry'],
           },
         ],
         'listings': <Object?>[],
@@ -516,6 +599,8 @@ void main() {
     testWidgets('are out of sight until an admin connects a model', (t) async {
       await editItem(t);
       expect(find.text('Suggest details from the photos'), findsNothing);
+      // Checking photos takes no AI.
+      expect(find.text('Dark, blurry'), findsOneWidget);
     });
 
     testWidgets('fill in what is empty and leave what was typed', (t) async {
@@ -700,6 +785,65 @@ void main() {
     await t.pumpAndSettle();
     expect(server.sent('POST /api/listings/$listingId/link'), {'itemId': itemId});
     expect(find.text('All sorted'), findsOneWidget);
+  });
+
+  group('possible duplicates', () {
+    const otherId = '00000000-0000-4000-8000-0000000000a2';
+    Map<String, Object?> card(String id, String title) => {
+      'id': id,
+      'title': title,
+      'sku': null,
+      'size': 'M',
+      'priceCents': 2500,
+      'currency': 'USD',
+      'status': 'active',
+      'createdAt': '2026-12-20T12:00:00.000Z',
+      'coverPhotoUrl': null,
+      'listedOn': id == otherId ? ['facebook'] : <Object?>[],
+    };
+    setUp(
+      () => server
+        ..on('GET /api/listings/review', <Object?>[])
+        ..on('GET /api/duplicates', {
+          'total': 1,
+          'pairs': [
+            {
+              'reasons': ['photo', 'title'],
+              'items': [card(itemId, 'Wool shirt'), card(otherId, 'Shirt, wool')],
+            },
+          ],
+        }),
+    );
+
+    testWidgets('are merged into the one someone keeps, after asking', (t) async {
+      server.on('POST /api/items/$otherId/merge', {'ok': true});
+      await t.pumpApp(server);
+      await t.tap(find.text('Review'));
+      await t.pumpAndSettle();
+      expect(find.text('Same photo, title and price'), findsOneWidget);
+      expect(find.text('All sorted'), findsNothing);
+      expect(find.textContaining('On Facebook'), findsOneWidget);
+      await t.tap(find.text('Keep this one').last);
+      // The button keeps turning while it waits for the answer.
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      expect(server.calls.where((c) => c.path.endsWith('/merge')), isEmpty);
+      server.on('GET /api/duplicates', {'total': 0, 'pairs': <Object?>[]});
+      await t.tap(find.text('Merge'));
+      await t.pumpAndSettle();
+      expect(server.sent('POST /api/items/$otherId/merge'), {'otherId': itemId});
+      expect(find.text('All sorted'), findsOneWidget);
+    });
+
+    testWidgets('can be told apart', (t) async {
+      server.on('POST /api/duplicates/dismiss', {'ok': true});
+      await t.pumpApp(server);
+      await t.tap(find.text('Review'));
+      await t.pumpAndSettle();
+      await t.tap(find.text("They're different items"));
+      await t.pumpAndSettle();
+      expect(server.sent('POST /api/duplicates/dismiss'), {'itemId': itemId, 'otherId': otherId});
+    });
   });
 
   testWidgets('a worker token is shown once, for the chosen kind of worker', (t) async {

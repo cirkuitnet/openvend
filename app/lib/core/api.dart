@@ -82,6 +82,17 @@ Future<Photo> uploadPhoto(Dio dio, String itemId, Uint8List bytes, String filena
   return Photo.fromJson(res.data!.single! as Map<String, Object?>);
 }
 
+/// What the server sees in a photo before it is uploaded.
+Future<PhotoCheck> checkPhoto(Dio dio, Uint8List bytes, String contentType) async {
+  final res = await dio.post<Map<String, Object?>>(
+    '/api/photos/check',
+    data: FormData.fromMap({
+      'file': MultipartFile.fromBytes(bytes, filename: 'photo', contentType: DioMediaType.parse(contentType)),
+    }),
+  );
+  return PhotoCheck.fromJson(res.data!);
+}
+
 /// A photo to write a listing from: one already on the server, or one still on this device.
 typedef DraftPhoto = ({String? id, Uint8List? bytes, String? type});
 

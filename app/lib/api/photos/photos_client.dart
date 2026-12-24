@@ -6,6 +6,7 @@ import 'package:dio/dio.dart' show Dio, Options, ResponseType, CancelToken;
 
 import '../auth/models/ok.dart' as models show Ok;
 import '../items/models/photo.dart' as models show Photo;
+import 'models/photo_check.dart' as models show PhotoCheck;
 import 'models/reorder_photos_request.dart' as models show ReorderPhotosRequest;
 
 class PhotosClient {
@@ -36,6 +37,27 @@ class PhotosClient {
       cancelToken: cancelToken,
     );
     return (response.data as List<Object?>).map((item) => models.Photo.fromJson(item as Map<String, Object?>)).toList();
+  }
+
+  /// Look at a photo (multipart/form-data, one `file` part) before it is uploaded: is it dark or blurry, and does an item have the same cover photo? Saves nothing.
+  Future<models.PhotoCheck> checkPhoto({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+  }) async {
+    final _options = (options ?? Options()).copyWith(
+      method: "POST",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      headers: {...?options?.headers, 'Accept': "application/json"},
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/photos/check",
+      options: _options,
+      cancelToken: cancelToken,
+    );
+    return models.PhotoCheck.fromJson(response.data as Map<String, Object?>);
   }
 
   /// Reorder photos: the given ids, first is the cover.

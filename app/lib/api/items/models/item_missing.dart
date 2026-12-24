@@ -4,7 +4,8 @@ enum ItemMissingValue {
   photos("photos"),
   price("price"),
   description("description"),
-  sku("sku");
+  sku("sku"),
+  betterPhotos("better_photos");
 
   const ItemMissingValue(this.value);
   final String value;
@@ -16,6 +17,7 @@ sealed class ItemMissing {
   static const price = ItemMissingKnown(ItemMissingValue.price);
   static const description = ItemMissingKnown(ItemMissingValue.description);
   static const sku = ItemMissingKnown(ItemMissingValue.sku);
+  static const betterPhotos = ItemMissingKnown(ItemMissingValue.betterPhotos);
   factory ItemMissing.fromJson(Object? json) {
     if (!(json is String)) {
       throw ArgumentError.value(json, "ItemMissing");

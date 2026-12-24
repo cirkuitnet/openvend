@@ -4,6 +4,7 @@ class Stats {
   const Stats({
     required this.itemsByStatus,
     required this.listingsNeedingReview,
+    required this.possibleDuplicates,
     required this.pendingDelists,
     required this.openAlerts,
     this.additionalProperties = const {},
@@ -12,6 +13,7 @@ class Stats {
   factory Stats.fromJson(Map<String, Object?> json) => Stats(
     itemsByStatus: (json["itemsByStatus"] as Map<String, Object?>).map((key, item) => MapEntry(key, item as int)),
     listingsNeedingReview: json["listingsNeedingReview"] as int,
+    possibleDuplicates: json["possibleDuplicates"] as int,
     pendingDelists: json["pendingDelists"] as int,
     openAlerts: json["openAlerts"] as int,
     additionalProperties: {
@@ -24,11 +26,19 @@ class Stats {
 
   final int listingsNeedingReview;
 
+  final int possibleDuplicates;
+
   final int pendingDelists;
 
   final int openAlerts;
 
-  static const _knownKeys = <String>{"itemsByStatus", "listingsNeedingReview", "pendingDelists", "openAlerts"};
+  static const _knownKeys = <String>{
+    "itemsByStatus",
+    "listingsNeedingReview",
+    "possibleDuplicates",
+    "pendingDelists",
+    "openAlerts",
+  };
 
   final Map<String, Object?> additionalProperties;
 
@@ -37,6 +47,7 @@ class Stats {
       if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
     "itemsByStatus": this.itemsByStatus.map((key, item) => MapEntry(key, item)),
     "listingsNeedingReview": this.listingsNeedingReview,
+    "possibleDuplicates": this.possibleDuplicates,
     "pendingDelists": this.pendingDelists,
     "openAlerts": this.openAlerts,
   };

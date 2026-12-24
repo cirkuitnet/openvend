@@ -10,6 +10,8 @@ import '../core/data.dart';
 import '../core/format.dart';
 import '../theme.dart';
 import '../widgets/buttons.dart';
+import '../widgets/dialogs.dart';
+import '../widgets/info_tip.dart';
 import '../widgets/page.dart';
 import '../widgets/photo_view.dart';
 import '../widgets/states.dart';
@@ -40,7 +42,7 @@ class _ReviewPageState extends ConsumerState<ReviewPage> {
         child: Text(_ignored ? 'Back to review' : 'Show ignored'),
       ),
     ],
-    children: [_ignored ? const _IgnoredList() : const _Queue()],
+    children: _ignored ? const [_IgnoredList()] : const [_Queue(), _PossibleDuplicates()],
   );
 }
 
@@ -52,18 +54,184 @@ class _Queue extends ConsumerWidget {
     value: ref.watch(reviewProvider),
     onRetry: () => ref.invalidate(reviewProvider),
     builder: (entries) => entries.isEmpty
-        ? EmptyState(
-            icon: Icons.rule_outlined,
-            title: 'All sorted',
-            message: 'New listings show up here after an import, when one might match an item you have.',
-            action: OutlinedButton(
-              onPressed: () => context.go('/marketplaces'),
-              child: const Text('Go to marketplaces'),
-            ),
-          )
+        ? (ref.watch(duplicatesProvider).value?.pairs.isNotEmpty ?? false)
+              ? const SizedBox.shrink()
+              : EmptyState(
+                  icon: Icons.rule_outlined,
+                  title: 'All sorted',
+                  message: 'New listings show up here after an import, when one might match an item you have.',
+                  action: OutlinedButton(
+                    onPressed: () => context.go('/marketplaces'),
+                    child: const Text('Go to marketplaces'),
+                  ),
+                )
         : Column(
             spacing: 16,
             children: [for (final e in entries) _ReviewCard(key: ValueKey(e.id), entry: e)],
+          ),
+  );
+}
+
+/// Items that look like one item added twice.
+class _PossibleDuplicates extends ConsumerWidget {
+  const _PossibleDuplicates();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final found = ref.watch(duplicatesProvider).value;
+    if (found == null || found.pairs.isEmpty) return const SizedBox.shrink();
+    final waiting = ref.watch(reviewProvider).value?.isNotEmpty ?? false;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 16,
+      children: [
+        Padding(
+          padding: EdgeInsets.only(top: waiting ? 28 : 0),
+          child: Semantics(
+            header: true,
+            child: TipTitle(
+              'Possible duplicates',
+              'Items for sale with the same cover photo, or the same title, size and price. If you added one item '
+                  'twice, keep one: it takes over the listings, photos, tags and missing details of the other. Nothing '
+                  'changes on the marketplaces.',
+              style: context.text.titleMedium,
+            ),
+          ),
+        ),
+        for (final p in found.pairs) _DuplicateCard(key: ValueKey(p.items.map((i) => i.id).join()), pair: p),
+        if (found.total > found.pairs.length)
+          Text('And ${found.total - found.pairs.length} more, once these are sorted.', style: context.text.bodyMedium),
+      ],
+    );
+  }
+}
+
+class _DuplicateCard extends ConsumerWidget {
+  const _DuplicateCard({super.key, required this.pair});
+  final DuplicatePair pair;
+
+  Future<void> _keep(BuildContext context, WidgetRef ref, ItemCard keep, ItemCard other) async {
+    final ok = await confirm(
+      context,
+      title: 'Merge these two items?',
+      message:
+          '"${keep.title}" stays, with the listings and photos of both. The other one is removed. You can\'t undo this.',
+      action: 'Merge',
+      destructive: true,
+    );
+    if (!ok) return;
+    await ref
+        .read(apiProvider)
+        .items
+        .mergeItems(
+          id: keep.id,
+          body: MergeItemsRequest(otherId: other.id),
+        );
+    refreshInventory(ref.invalidate);
+    if (context.mounted) showMessage(context, 'Merged into "${keep.title}".');
+  }
+
+  Future<void> _apart(WidgetRef ref) async {
+    await ref
+        .read(apiProvider)
+        .items
+        .dismissDuplicate(
+          body: DismissDuplicateRequest(itemId: pair.items.first.id, otherId: pair.items.last.id),
+        );
+    refreshInventory(ref.invalidate);
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final [a, b] = pair.items;
+    return Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+            child: Text(switch ((
+              pair.reasons.contains(DuplicateReason.photo),
+              pair.reasons.contains(DuplicateReason.title),
+            )) {
+              (true, true) => 'Same photo, title and price',
+              (true, _) => 'Same photo',
+              _ => 'Same title and price',
+            }, style: context.text.labelLarge),
+          ),
+          for (final (item, other) in [(a, b), (b, a)]) ...[
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: _Beside(
+                summary: _Summary(
+                  photoUrl: item.coverPhotoUrl,
+                  size: 72,
+                  title: item.title,
+                  titleStyle: context.text.bodyLarge?.copyWith(fontWeight: FontWeight.w600, height: 1.25),
+                  lines: [
+                    Text(
+                      [
+                        money(item.priceCents, item.currency),
+                        if (item.size != null) 'size ${item.size}',
+                        if (item.sku != null) 'SKU ${item.sku}',
+                      ].join(', '),
+                      style: context.text.bodySmall,
+                    ),
+                    Text(
+                      [
+                        if (item.status == ItemStatus.draft) 'Draft',
+                        item.listedOn.isEmpty
+                            ? 'Not listed anywhere'
+                            : 'On ${item.listedOn.map(marketplaceName).join(' and ')}',
+                        'added ${shortDate(item.createdAt)}',
+                      ].join(', '),
+                      style: context.text.bodySmall,
+                    ),
+                  ],
+                  trailing: IconButton(
+                    tooltip: 'Open item',
+                    icon: const Icon(Icons.chevron_right),
+                    onPressed: () => context.push('/items/${item.id}'),
+                  ),
+                ),
+                button: AsyncButton(
+                  label: 'Keep this one',
+                  kind: ButtonKind.outlined,
+                  onPressed: () => _keep(context, ref, item, other),
+                ),
+              ),
+            ),
+            const Divider(),
+          ],
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: AsyncButton(label: "They're different items", kind: ButtonKind.text, onPressed: () => _apart(ref)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A button next to what it is about, or below it on a phone.
+class _Beside extends StatelessWidget {
+  const _Beside({required this.summary, required this.button});
+  final Widget summary;
+  final Widget button;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (_, box) => box.maxWidth < 520
+        ? Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 12, children: [summary, button])
+        : Row(
+            spacing: 16,
+            children: [
+              Expanded(child: summary),
+              button,
+            ],
           ),
   );
 }
@@ -218,17 +386,7 @@ class _Candidate extends StatelessWidget {
         ),
       ],
     );
-    return LayoutBuilder(
-      builder: (_, box) => box.maxWidth < 520
-          ? Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 12, children: [summary, button])
-          : Row(
-              spacing: 16,
-              children: [
-                Expanded(child: summary),
-                button,
-              ],
-            ),
-    );
+    return _Beside(summary: summary, button: button);
   }
 }
 

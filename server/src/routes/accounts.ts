@@ -20,6 +20,8 @@ const MarketplaceDto = z.object({
   jobTypes: z.array(z.string()),
   salesPollMinutes: z.number(),
   importPollMinutes: z.number(),
+  /** Characters a title can have there. */
+  titleMax: z.number().int().optional(),
 }).meta({ id: 'Marketplace' });
 
 const ImportRunDto = z.object({
@@ -142,6 +144,7 @@ export const accountRoutes =
           jobTypes: [...d.jobTypes],
           salesPollMinutes: d.salesPollMinutes,
           importPollMinutes: d.importPollMinutes,
+          ...(d.text ? { titleMax: d.text.titleMax } : {}),
         })),
     );
 

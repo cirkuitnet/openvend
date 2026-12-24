@@ -40,6 +40,14 @@ export interface Pacing {
   quietHours: { from: number; to: number };
 }
 
+/** How a listing should read on a marketplace. */
+export interface TextRules {
+  /** Characters a title can have. */
+  titleMax: number;
+  /** For the AI that adapts an item's text, if someone switched that on. */
+  advice: string;
+}
+
 /** Static description of a marketplace. The server registers one per supported marketplace. */
 export interface MarketplaceDescriptor {
   id: string;
@@ -53,6 +61,7 @@ export interface MarketplaceDescriptor {
   importPollMinutes: number;
   /** Login model, shown in the UI: OAuth (connect button) or a browser session (worker/extension). */
   auth: 'oauth' | 'browser_session';
+  text?: TextRules;
   /** Set for browser marketplaces. */
   pacing?: Pacing;
 }

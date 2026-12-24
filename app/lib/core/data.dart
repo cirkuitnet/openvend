@@ -15,6 +15,10 @@ final reviewProvider = FutureProvider.autoDispose<List<ReviewEntry>>(
   (ref) => ref.watch(apiProvider).listings.listReviewQueue(),
 );
 
+final duplicatesProvider = FutureProvider.autoDispose<Duplicates>(
+  (ref) => ref.watch(apiProvider).items.listDuplicates(),
+);
+
 final ignoredListingsProvider = FutureProvider.autoDispose<List<Listing>>(
   (ref) async =>
       (await ref.watch(apiProvider).listings.listListings(linkState: LinkState.ignored, limit: 500)).listings,
@@ -178,6 +182,7 @@ void refreshInventory(void Function(ProviderOrFamily) invalidate) {
     tagsProvider,
     skuSettingsProvider,
     reviewProvider,
+    duplicatesProvider,
     ignoredListingsProvider,
     alertsProvider,
   ]) {

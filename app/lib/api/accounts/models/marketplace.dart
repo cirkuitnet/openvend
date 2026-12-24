@@ -12,6 +12,7 @@ class Marketplace {
     required this.jobTypes,
     required this.salesPollMinutes,
     required this.importPollMinutes,
+    this.titleMax,
     this.additionalProperties = const {},
   });
 
@@ -23,6 +24,7 @@ class Marketplace {
     jobTypes: (json["jobTypes"] as List<Object?>).map((item) => item as String).toList(),
     salesPollMinutes: json["salesPollMinutes"] as num,
     importPollMinutes: json["importPollMinutes"] as num,
+    titleMax: json.containsKey("titleMax") ? json["titleMax"] as int : null,
     additionalProperties: {
       for (final entry in json.entries)
         if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -43,6 +45,8 @@ class Marketplace {
 
   final num importPollMinutes;
 
+  final int? titleMax;
+
   static const _knownKeys = <String>{
     "id",
     "displayName",
@@ -51,6 +55,7 @@ class Marketplace {
     "jobTypes",
     "salesPollMinutes",
     "importPollMinutes",
+    "titleMax",
   };
 
   final Map<String, Object?> additionalProperties;
@@ -65,5 +70,6 @@ class Marketplace {
     "jobTypes": this.jobTypes.map((item) => item).toList(),
     "salesPollMinutes": this.salesPollMinutes,
     "importPollMinutes": this.importPollMinutes,
+    if (this.titleMax != null) "titleMax": this.titleMax,
   };
 }

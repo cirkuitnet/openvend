@@ -39,6 +39,9 @@ process.on('SIGTERM', () => void shutdown('SIGTERM'));
 process.on('SIGINT', () => void shutdown('SIGINT'));
 
 await app.listen({ host: config.HOST, port: config.PORT });
+services.photos.checkStored(() => stopping).catch((err: unknown) => {
+  if (!stopping) app.log.warn({ err }, 'could not check the stored photos');
+});
 
 // First run: whoever creates the admin has to show they can read this log. Printed plainly
 // rather than through the JSON logger, so it is easy to spot and ignores LOG_LEVEL.

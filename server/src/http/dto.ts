@@ -16,6 +16,8 @@ export const SaleSourceDto = z.enum(['api', 'worker', 'manual']).meta({ id: 'Sal
 export const WorkerKindDto = z.enum(['browser', 'extension']).meta({ id: 'WorkerKind' });
 export const ExecutorDto = z.enum(['server', 'worker']).meta({ id: 'Executor' });
 
+export const PhotoIssueDto = z.enum(['dark', 'blurry']).meta({ id: 'PhotoIssue' });
+
 export const PhotoDto = z.object({
   id: z.uuid(),
   itemId: z.uuid(),
@@ -25,6 +27,7 @@ export const PhotoDto = z.object({
   sourceUrl: z.string().nullable(),
   contentType: z.string().nullable(),
   bytes: z.number().int().nullable(),
+  issues: z.array(PhotoIssueDto),
 }).meta({ id: 'Photo' });
 export const toPhotoDto = (p: Photo): z.infer<typeof PhotoDto> => ({
   id: p.id,
@@ -34,6 +37,7 @@ export const toPhotoDto = (p: Photo): z.infer<typeof PhotoDto> => ({
   sourceUrl: p.source_url,
   contentType: p.content_type,
   bytes: p.bytes,
+  issues: p.issues ?? [],
 });
 
 export const ItemStatusDto = z.enum(['draft', 'active', 'sold', 'archived']).meta({ id: 'ItemStatus' });
@@ -135,6 +139,24 @@ export const toListingDto = (l: Listing): z.infer<typeof ListingDto> => ({
   soldAt: iso(l.sold_at),
 });
 
+/** Just enough of an item to recognise it. */
+export const ItemCardDto = z
+  .object({
+    id: z.uuid(),
+    title: z.string(),
+    sku: z.string().nullable(),
+    size: z.string().nullable(),
+    priceCents: z.number().int().nullable(),
+    currency: z.string(),
+    status: ItemStatusDto,
+    createdAt: z.iso.datetime({ offset: true }),
+    coverPhotoUrl: z.string().nullable(),
+    /** Marketplaces where it is live. */
+    listedOn: z.array(z.string()),
+  })
+  .meta({ id: 'ItemCard' });
+export type ItemCard = z.infer<typeof ItemCardDto>;
+
 export const ItemMarketplaceDto = z.object({
   accountId: z.uuid(),
   marketplace: z.string(),
@@ -143,6 +165,9 @@ export const ItemMarketplaceDto = z.object({
   state: z.enum(CHOICE_STATES).meta({ id: 'ItemMarketplaceState' }),
   /** Set for this marketplace by a person. Null: follows the item's price. */
   ownPriceCents: z.number().int().nullable(),
+  /** Written for this marketplace. Null: the item's own. */
+  ownTitle: z.string().nullable(),
+  ownDescription: z.string().nullable(),
   /** What it costs there: its own price, or the item's plus the markup. */
   priceCents: z.number().int().nullable(),
   /** Why listing it failed. */
@@ -155,6 +180,8 @@ export const toItemMarketplaceDto = (item: Item, c: Choice & { account: Account 
   enabled: c.enabled,
   state: c.state,
   ownPriceCents: c.ownPriceCents,
+  ownTitle: c.ownTitle,
+  ownDescription: c.ownDescription,
   priceCents: priceOn(item, c, c.account),
   error: c.postError,
 });

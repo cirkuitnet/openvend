@@ -77,7 +77,8 @@
           "photos",
           "price",
           "description",
-          "sku"
+          "sku",
+          "better_photos"
         ]
       },
       "ItemSort": {
@@ -113,6 +114,17 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
+          },
+          "title": {
+            "nullable": true,
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "description": {
+            "nullable": true,
+            "type": "string",
+            "maxLength": 100000
           }
         },
         "required": [
@@ -324,6 +336,13 @@
           "worker"
         ]
       },
+      "PhotoIssue": {
+        "type": "string",
+        "enum": [
+          "dark",
+          "blurry"
+        ]
+      },
       "Photo": {
         "type": "object",
         "properties": {
@@ -359,6 +378,12 @@
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PhotoIssue"
+            }
           }
         },
         "required": [
@@ -368,7 +393,8 @@
           "url",
           "sourceUrl",
           "contentType",
-          "bytes"
+          "bytes",
+          "issues"
         ]
       },
       "Item": {
@@ -620,6 +646,66 @@
           "soldAt"
         ]
       },
+      "ItemCard": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "title": {
+            "type": "string"
+          },
+          "sku": {
+            "nullable": true,
+            "type": "string"
+          },
+          "size": {
+            "nullable": true,
+            "type": "string"
+          },
+          "priceCents": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "currency": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ItemStatus"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "coverPhotoUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "listedOn": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "sku",
+          "size",
+          "priceCents",
+          "currency",
+          "status",
+          "createdAt",
+          "coverPhotoUrl",
+          "listedOn"
+        ]
+      },
       "ItemMarketplaceState": {
         "type": "string",
         "enum": [
@@ -660,6 +746,14 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "ownTitle": {
+            "nullable": true,
+            "type": "string"
+          },
+          "ownDescription": {
+            "nullable": true,
+            "type": "string"
+          },
           "priceCents": {
             "nullable": true,
             "type": "integer",
@@ -678,6 +772,8 @@
           "enabled",
           "state",
           "ownPriceCents",
+          "ownTitle",
+          "ownDescription",
           "priceCents",
           "error"
         ]
@@ -1266,6 +1362,11 @@
           },
           "importPollMinutes": {
             "type": "number"
+          },
+          "titleMax": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -2112,6 +2213,27 @@
           "delistJobs"
         ]
       },
+      "PhotoCheck": {
+        "type": "object",
+        "properties": {
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PhotoIssue"
+            }
+          },
+          "sameCover": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemCard"
+            }
+          }
+        },
+        "required": [
+          "issues",
+          "sameCover"
+        ]
+      },
       "Stats": {
         "type": "object",
         "properties": {
@@ -2124,6 +2246,11 @@
             }
           },
           "listingsNeedingReview": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "possibleDuplicates": {
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
@@ -2142,8 +2269,57 @@
         "required": [
           "itemsByStatus",
           "listingsNeedingReview",
+          "possibleDuplicates",
           "pendingDelists",
           "openAlerts"
+        ]
+      },
+      "DuplicateReason": {
+        "type": "string",
+        "enum": [
+          "photo",
+          "title"
+        ]
+      },
+      "DuplicatePair": {
+        "type": "object",
+        "properties": {
+          "reasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateReason"
+            }
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemCard"
+            }
+          }
+        },
+        "required": [
+          "reasons",
+          "items"
+        ]
+      },
+      "Duplicates": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "pairs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicatePair"
+            }
+          }
+        },
+        "required": [
+          "total",
+          "pairs"
         ]
       },
       "ListingPage": {
@@ -2207,12 +2383,16 @@
           },
           "search": {
             "type": "boolean"
+          },
+          "adapt": {
+            "type": "boolean"
           }
         },
         "required": [
           "draft",
           "autoDraft",
-          "search"
+          "search",
+          "adapt"
         ]
       },
       "AiSettingsState": {
@@ -2270,6 +2450,39 @@
         },
         "required": [
           "readsPhotos"
+        ]
+      },
+      "AdaptedText": {
+        "type": "object",
+        "properties": {
+          "marketplace": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "marketplace",
+          "title",
+          "description"
+        ]
+      },
+      "AdaptedTexts": {
+        "type": "object",
+        "properties": {
+          "texts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdaptedText"
+            }
+          }
+        },
+        "required": [
+          "texts"
         ]
       },
       "SmartSearchResult": {
@@ -3360,6 +3573,27 @@
         }
       }
     },
+    "/api/photos/check": {
+      "post": {
+        "operationId": "checkPhoto",
+        "tags": [
+          "photos"
+        ],
+        "description": "Look at a photo (multipart/form-data, one `file` part) before it is uploaded: is it dark or blurry, and does an item have the same cover photo? Saves nothing.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoCheck"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/items/{id}/photos/order": {
       "put": {
         "operationId": "reorderPhotos",
@@ -3575,6 +3809,127 @@
           "tags"
         ],
         "description": "Delete a tag and take it off every item. The items stay.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/duplicates": {
+      "get": {
+        "operationId": "listDuplicates",
+        "tags": [
+          "items"
+        ],
+        "description": "Items for sale that may be in OpenVend twice: the same cover photo, or the same title, size and price. At most 100 pairs.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Duplicates"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/duplicates/dismiss": {
+      "post": {
+        "operationId": "dismissDuplicate",
+        "tags": [
+          "items"
+        ],
+        "description": "These two are different items: stop suggesting that they are one.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "itemId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "otherId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  }
+                },
+                "required": [
+                  "itemId",
+                  "otherId"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/items/{id}/merge": {
+      "post": {
+        "operationId": "mergeItems",
+        "tags": [
+          "items"
+        ],
+        "description": "These two are one item. Keeps this one, moves the listings, sales, tags and other photos of the other one to it, fills in details it lacks, and deletes the other one. Nothing changes on a marketplace.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "otherId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  }
+                },
+                "required": [
+                  "otherId"
+                ]
+              }
+            }
+          }
+        },
         "parameters": [
           {
             "schema": {
@@ -5402,6 +5757,78 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ListingDraft"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/adapt": {
+      "post": {
+        "operationId": "adaptText",
+        "tags": [
+          "ai"
+        ],
+        "description": "Suggest a title and description for each marketplace, from an item's own. Saves nothing.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "description": {
+                    "default": "",
+                    "type": "string",
+                    "maxLength": 100000
+                  },
+                  "brand": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "size": {
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  "condition": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "category": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "marketplaces": {
+                    "minItems": 1,
+                    "maxItems": 10,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 50
+                    }
+                  }
+                },
+                "required": [
+                  "title",
+                  "marketplaces"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdaptedTexts"
                 }
               }
             }

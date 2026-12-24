@@ -5,6 +5,8 @@ class MarketplaceChoice {
     required this.accountId,
     required this.enabled,
     this.priceCents,
+    this.title,
+    this.description,
     this.additionalProperties = const {},
   });
 
@@ -12,6 +14,8 @@ class MarketplaceChoice {
     accountId: json["accountId"] as String,
     enabled: json["enabled"] as bool,
     priceCents: json.containsKey("priceCents") ? (value: json["priceCents"] as int?) : null,
+    title: json.containsKey("title") ? (value: json["title"] as String?) : null,
+    description: json.containsKey("description") ? (value: json["description"] as String?) : null,
     additionalProperties: {
       for (final entry in json.entries)
         if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -24,7 +28,11 @@ class MarketplaceChoice {
 
   final ({int? value})? priceCents;
 
-  static const _knownKeys = <String>{"accountId", "enabled", "priceCents"};
+  final ({String? value})? title;
+
+  final ({String? value})? description;
+
+  static const _knownKeys = <String>{"accountId", "enabled", "priceCents", "title", "description"};
 
   final Map<String, Object?> additionalProperties;
 
@@ -34,5 +42,7 @@ class MarketplaceChoice {
     "accountId": this.accountId,
     "enabled": this.enabled,
     if (this.priceCents case final record?) "priceCents": record.value,
+    if (this.title case final record?) "title": record.value,
+    if (this.description case final record?) "description": record.value,
   };
 }

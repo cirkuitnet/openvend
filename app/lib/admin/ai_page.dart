@@ -34,7 +34,8 @@ class _Sent extends StatelessWidget {
     return TipTitle(
       'Item photos and what you type about them go to $who.',
       'For a listing: up to four photos, what you typed in the title, description and details, and your tag names. '
-          'Photos are made smaller first, and lose hidden data such as where they were taken. For a search: the '
+          'Photos are made smaller first, and lose hidden data such as where they were taken. For the text of each marketplace: '
+          'the same details, without photos. For a search: the '
           'sentence, and the names of your marketplaces and tags. Never prices, costs, notes, sales or buyers.',
       style: context.text.bodyMedium,
     );

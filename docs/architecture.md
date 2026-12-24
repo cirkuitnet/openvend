@@ -42,10 +42,10 @@
 |---|---|
 | `item` | One physical item (or identical stack via `quantity`): title, description, price, cost, SKU, condition, brand, size, category, status `draft/active/sold/archived`. |
 | `tag`, `item_tag` | The household's own labels for items (a shelf, a season). Unique without regard to case, created when first put on an item, never sent to a marketplace. |
-| `photo` | Item photos on the uploads volume. Imported photos start with `source_url` and are downloaded by a `fetch_photo` job. |
+| `photo` | Item photos on the uploads volume. Imported photos start with `source_url` and are downloaded by a `fetch_photo` job. Each stored photo is checked once (`inventory/photo-check.ts`): `issues` says if it is dark or blurry, `fingerprint` recognises the same picture. |
 | `marketplace_account` | A seller account on one marketplace. OAuth tokens sealed in `credentials`; browser-session marketplaces store nothing here. Status `connected/needs_auth/paused`. `worker_id`: the worker whose browser holds the login; only it gets the account's jobs. |
 | `listing` | An item's listing on one account: external id, URL, status, price, last normalized snapshot (`data`). `link_state`: `linked` (has `item_id`), `review` (imported, waiting for a human, with `match_candidates`), `ignored`. `delist_requested_at` marks listings OpenVend wants gone; `taken_down_at` ones that came down for it, or may have, so that "sold" there isn't read as a sale. |
-| `item_marketplace` | A person's choice for one item on one account: listed there or not, its own price if it has one, and why posting it failed. No row: the account's settings decide. |
+| `item_marketplace` | A person's choice for one item on one account: listed there or not, its own price, title and description if it has them, and why posting it failed. No row: the account's settings decide. |
 | `sale_event` | One sale: order and line id (unique per account, so reports are idempotent), quantity, price, date, source `api/worker/manual`, `awaiting_payment`, and `applied_quantity` (what it took off the item, put back exactly if the sale is cancelled). No buyer data. |
 | `job` | Queue (below). |
 | `import_run` | Stats of each import. |
@@ -198,6 +198,14 @@ The AI features are optional ([ai.md](ai.md)). Code: `server/src/ai/`.
 - Photos are shrunk and re-encoded, which drops their location, before they leave the server.
 - A saved key is only used for the provider and address it was saved with.
 
+## Duplicates
+
+`server/src/inventory/duplicates.ts` pairs items for sale that are probably the same thing: the same
+cover photo, or the same words in the title at the same price. Two different sizes never pair, and
+neither does an item with more than three look-alikes. It only suggests. A person
+merges them, which moves photos, listings and tags to the item that stays, or says they are
+different, which is kept in `item_distinct`. A photo added to a new item is compared with the cover photos too.
+
 ## Adapters
 
 `packages/contract/src/adapter.ts`:
@@ -209,6 +217,7 @@ interface MarketplaceDescriptor {
   jobTypes: MarketplaceJobType[];
   salesPollMinutes: number; importPollMinutes: number;
   auth: 'oauth' | 'browser_session';
+  text?: TextRules;   // longest title, and what reads well there
   pacing?: Pacing;
 }
 

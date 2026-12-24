@@ -61,6 +61,14 @@ export const facebookDescriptor = {
   salesPollMinutes: 240,
   importPollMinutes: 1440,
   auth: 'browser_session',
+  text: {
+    // Seen in use. Facebook doesn't document a limit.
+    titleMax: 99,
+    advice:
+      'Buyers are local people who browse and skim. Title: what a neighbour would call the item, with brand and size, in plain ' +
+      'words rather than a string of search terms. Description: friendly and short. Only about the first 200 characters show ' +
+      'before "See more", so start with what it is, its size and its condition.',
+  },
   pacing: {
     listingsPerDay: 500,
     salesCheckListings: 250,

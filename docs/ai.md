@@ -11,13 +11,17 @@ What you get:
 - **Listings from photos.** Add photos to a new item, and it suggests a title, description, brand,
   size, condition, category and tags. It only fills in empty fields. If you typed something, the
   suggestion is shown next to it. Nothing is saved until you save the item.
+- **Text for each marketplace.** Under **Sell on**, choose **Write different text per marketplace**,
+  then **Suggest text for each marketplace**. It rewords your title and description the way each one
+  reads best and keeps to its title length. It adds no facts, and what you wrote yourself stays.
 - **Search in your own words.** "Winter coats under $50 that have been up for two months" sets the
   search, filters and order for you. You see what it set and can change it.
 
 It never suggests a price, and it asks about what it can't see instead of guessing. It still makes
 mistakes, so read a suggestion before you save it.
 
-The normal search, the filters and automatic SKUs work without any of this.
+The normal search, the filters, automatic SKUs, the check for dark or blurry photos and the search for
+duplicate items work without any of this. Those checks run on your own server.
 
 ## OpenAI or Claude
 
@@ -55,8 +59,8 @@ These servers usually have no password. Keep the port inside your home network.
 
 **The model has to read images** for listings from photos. With Qwen, that depends on the version
 you downloaded: in Ollama its page lists *Image* as input, LM Studio shows a vision badge, and
-llama.cpp needs the matching `mmproj` file. OpenVend tells you if the model can't. Search in your own
-words works with any model.
+llama.cpp needs the matching `mmproj` file. OpenVend tells you if the model can't. The other features
+work with any model.
 
 Small models run at home make more mistakes than the large ones, most of all with brands and small
 print.
@@ -78,6 +82,8 @@ To the provider you chose, and nobody else:
 - **For a listing**: up to four photos, the cover first, what you typed in the title, description,
   brand, size, condition and category, and the names of your tags. Photos are made smaller first,
   and lose hidden data such as where they were taken.
+- **For the text of each marketplace**: the title, description, brand, size, condition and category on
+  the form, and which marketplaces are switched on. No photos.
 - **For a search**: the sentence, the names of your marketplaces and your tags. Not your items.
 
 Never prices, costs, notes, sales, or anything about buyers. The key is encrypted with `SECRET_KEY` and

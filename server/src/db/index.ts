@@ -10,6 +10,7 @@ import * as m0006 from './migrations/0006_tags.js';
 import * as m0007 from './migrations/0007_marketplace_choices.js';
 import * as m0008 from './migrations/0008_ai_and_search.js';
 import * as m0009 from './migrations/0009_taken_down.js';
+import * as m0010 from './migrations/0010_texts_photo_checks_duplicates.js';
 import * as m0011 from './migrations/0011_listing_details.js';
 import type { DB } from './schema.js';
 
@@ -31,6 +32,7 @@ const migrations: Record<string, Migration> = {
   '0007_marketplace_choices': m0007,
   '0008_ai_and_search': m0008,
   '0009_taken_down': m0009,
+  '0010_texts_photo_checks_duplicates': m0010,
   '0011_listing_details': m0011,
 };
 

@@ -5,6 +5,7 @@ class AiFeatures {
     required this.draft,
     required this.autoDraft,
     required this.search,
+    required this.adapt,
     this.additionalProperties = const {},
   });
 
@@ -12,6 +13,7 @@ class AiFeatures {
     draft: json["draft"] as bool,
     autoDraft: json["autoDraft"] as bool,
     search: json["search"] as bool,
+    adapt: json["adapt"] as bool,
     additionalProperties: {
       for (final entry in json.entries)
         if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -24,7 +26,9 @@ class AiFeatures {
 
   final bool search;
 
-  static const _knownKeys = <String>{"draft", "autoDraft", "search"};
+  final bool adapt;
+
+  static const _knownKeys = <String>{"draft", "autoDraft", "search", "adapt"};
 
   final Map<String, Object?> additionalProperties;
 
@@ -34,5 +38,6 @@ class AiFeatures {
     "draft": this.draft,
     "autoDraft": this.autoDraft,
     "search": this.search,
+    "adapt": this.adapt,
   };
 }

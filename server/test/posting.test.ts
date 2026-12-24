@@ -200,6 +200,18 @@ describe('posting', () => {
     expect((await account(ebay)).posting.waiting).toBe(2);
   });
 
+  it('uses the text written for a marketplace', async () => {
+    const id = await add({ description: 'Warm.', marketplaces: [{ accountId: ebay, enabled: true, title: 'Wool Coat Womens M Grey', description: 'Long.' }] });
+    expect(await on(id)).toMatchObject({ ownTitle: 'Wool Coat Womens M Grey', ownDescription: 'Long.' });
+    // An app that doesn't know about texts leaves them alone.
+    await call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: ebay, enabled: true, priceCents: 2100 }] });
+    await round();
+    expect(posted[0]).toMatchObject({ title: 'Wool Coat Womens M Grey', description: 'Long.', price: { amountCents: 2100 } });
+
+    await call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: ebay, enabled: true, title: null, description: null }] });
+    expect(await on(id)).toMatchObject({ ownTitle: null, ownDescription: null });
+  });
+
   it('leaves imported items alone until someone turns that on', async () => {
     const id = await imported(1);
     expect(await on(id)).toMatchObject({ enabled: false, state: 'off' });

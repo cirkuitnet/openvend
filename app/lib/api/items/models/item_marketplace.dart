@@ -10,6 +10,8 @@ class ItemMarketplace {
     required this.enabled,
     required this.state,
     required this.ownPriceCents,
+    required this.ownTitle,
+    required this.ownDescription,
     required this.priceCents,
     required this.error,
     this.additionalProperties = const {},
@@ -18,6 +20,12 @@ class ItemMarketplace {
   factory ItemMarketplace.fromJson(Map<String, Object?> json) {
     if (!json.containsKey("ownPriceCents")) {
       throw ArgumentError("Missing required property: ownPriceCents");
+    }
+    if (!json.containsKey("ownTitle")) {
+      throw ArgumentError("Missing required property: ownTitle");
+    }
+    if (!json.containsKey("ownDescription")) {
+      throw ArgumentError("Missing required property: ownDescription");
     }
     if (!json.containsKey("priceCents")) {
       throw ArgumentError("Missing required property: priceCents");
@@ -32,6 +40,8 @@ class ItemMarketplace {
       enabled: json["enabled"] as bool,
       state: ItemMarketplaceState.fromJson(json["state"]),
       ownPriceCents: json["ownPriceCents"] as int?,
+      ownTitle: json["ownTitle"] as String?,
+      ownDescription: json["ownDescription"] as String?,
       priceCents: json["priceCents"] as int?,
       error: json["error"] as String?,
       additionalProperties: {
@@ -53,6 +63,10 @@ class ItemMarketplace {
 
   final int? ownPriceCents;
 
+  final String? ownTitle;
+
+  final String? ownDescription;
+
   final int? priceCents;
 
   final String? error;
@@ -64,6 +78,8 @@ class ItemMarketplace {
     "enabled",
     "state",
     "ownPriceCents",
+    "ownTitle",
+    "ownDescription",
     "priceCents",
     "error",
   };
@@ -79,6 +95,8 @@ class ItemMarketplace {
     "enabled": this.enabled,
     "state": this.state.toJson(),
     "ownPriceCents": this.ownPriceCents,
+    "ownTitle": this.ownTitle,
+    "ownDescription": this.ownDescription,
     "priceCents": this.priceCents,
     "error": this.error,
   };

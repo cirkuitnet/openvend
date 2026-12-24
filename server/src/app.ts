@@ -19,6 +19,7 @@ import { openApiTransformObject } from './http/openapi.js';
 import { LoginLimiter } from './http/login-limiter.js';
 import { serveWebApp } from './http/web.js';
 import { Importer } from './inventory/importer.js';
+import { Duplicates } from './inventory/duplicates.js';
 import { MAX_PHOTO_BYTES, PhotoStore } from './inventory/photos.js';
 import { DetailsService } from './inventory/details.js';
 import { PostingService } from './inventory/posting.js';
@@ -37,6 +38,7 @@ import { aiRoutes } from './routes/ai.js';
 import { authRoutes } from './routes/auth.js';
 import { ebayRoutes } from './routes/ebay.js';
 import { itemRoutes } from './routes/items.js';
+import { duplicateRoutes } from './routes/duplicates.js';
 import { tagRoutes } from './routes/tags.js';
 import { jobRoutes } from './routes/jobs.js';
 import { oidcRoutes } from './routes/oidc.js';
@@ -57,6 +59,7 @@ export interface Services {
   details: DetailsService;
   jobs: JobService;
   photos: PhotoStore;
+  duplicates: Duplicates;
   ebay: EbayAdapter | null;
   signIns: SignInHub;
   loginProviders: LoginProviders;
@@ -97,6 +100,7 @@ export function createServices(
     details,
     jobs,
     photos,
+    duplicates: new Duplicates(db, photos),
     ebay,
     signIns,
     loginProviders: new LoginProviders(db, sealer, fetchImpl),
@@ -195,6 +199,7 @@ export async function buildApp(services: Services): Promise<{
   await app.register(oidcRoutes(services, limiter), { prefix: '/api' });
   await app.register(itemRoutes(services), { prefix: '/api' });
   await app.register(tagRoutes(services), { prefix: '/api' });
+  await app.register(duplicateRoutes(services), { prefix: '/api' });
   await app.register(listingRoutes(services), { prefix: '/api' });
   await app.register(accountRoutes(services), { prefix: '/api' });
   await app.register(jobRoutes(services), { prefix: '/api' });

@@ -100,6 +100,8 @@ export const aiRoutes =
                 /** Do so by itself when a new item gets its first photos. */
                 autoDraft: z.boolean(),
                 search: z.boolean(),
+                /** Rewrite an item's text for a marketplace. */
+                adapt: z.boolean(),
               })
               .meta({ id: 'AiFeatures' }),
           },
@@ -109,7 +111,7 @@ export const aiRoutes =
       async () => {
         const a = await ai.settings();
         const draft = a !== null && a.reads_photos !== false;
-        return { draft, autoDraft: draft && a.auto_draft, search: a?.smart_search ?? false };
+        return { draft, autoDraft: draft && a.auto_draft, search: a?.smart_search ?? false, adapt: a !== null };
       },
     );
 
@@ -266,6 +268,44 @@ export const aiRoutes =
         // The cover first, in whatever order they came.
         const inOrder = [...images.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, image]) => image);
         return ai.draft(inOrder, note, await knownTags());
+      },
+    );
+
+    app.post(
+      '/ai/adapt',
+      {
+        schema: {
+          operationId: 'adaptText',
+          tags: ['ai'],
+          description: "Suggest a title and description for each marketplace, from an item's own. Saves nothing.",
+          body: z.object({
+            title: z.string().trim().min(1).max(500),
+            description: z.string().max(100_000).default(''),
+            brand: z.string().max(200).optional(),
+            size: z.string().max(100).optional(),
+            condition: z.string().max(200).optional(),
+            category: z.string().max(500).optional(),
+            marketplaces: z.array(z.string().max(50)).min(1).max(10),
+          }),
+          response: {
+            200: z
+              .object({
+                texts: z.array(
+                  z.object({ marketplace: z.string(), title: z.string(), description: z.string() }).meta({ id: 'AdaptedText' }),
+                ),
+              })
+              .meta({ id: 'AdaptedTexts' }),
+          },
+        },
+        preHandler: requireUser(db),
+      },
+      async (req) => {
+        const { marketplaces, ...item } = req.body;
+        const targets = [...new Set(marketplaces)].flatMap((id) => {
+          const d = registry.get(id);
+          return d?.text ? [{ id, name: d.displayName, ...d.text }] : [];
+        });
+        return { texts: targets.length ? await ai.adapt(item, targets) : [] };
       },
     );
 

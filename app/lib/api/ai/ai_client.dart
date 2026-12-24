@@ -5,6 +5,8 @@ import 'dart:convert' as convert;
 import 'package:dio/dio.dart' show Dio, Options, ResponseType, CancelToken;
 
 import '../auth/models/ok.dart' as models show Ok;
+import 'models/adapt_text_request.dart' as models show AdaptTextRequest;
+import 'models/adapted_texts.dart' as models show AdaptedTexts;
 import 'models/ai_check.dart' as models show AiCheck;
 import 'models/ai_features.dart' as models show AiFeatures;
 import 'models/ai_models.dart' as models show AiModels;
@@ -160,6 +162,34 @@ class AiClient {
     );
     final response = await _transport.request<dynamic>("/api/ai/draft", options: _options, cancelToken: cancelToken);
     return models.ListingDraft.fromJson(response.data as Map<String, Object?>);
+  }
+
+  /// Suggest a title and description for each marketplace, from an item's own. Saves nothing.
+  Future<models.AdaptedTexts> adaptText({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+    required models.AdaptTextRequest body,
+  }) async {
+    final _options = (options ?? Options()).copyWith(
+      method: "POST",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      contentType: "application/json",
+      headers: {
+        for (final entry in (options?.headers ?? const <String, Object?>{}).entries)
+          if (entry.key.toLowerCase() != 'content-type') entry.key: entry.value,
+        'Accept': "application/json",
+      },
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/ai/adapt",
+      options: _options,
+      data: convert.jsonEncode(body),
+      cancelToken: cancelToken,
+    );
+    return models.AdaptedTexts.fromJson(response.data as Map<String, Object?>);
   }
 
   /// Turn a sentence into filters for GET /items. The model gets the sentence and your tag names, no items.

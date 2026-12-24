@@ -1,8 +1,9 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { AdapterError } from '@openvend/contract';
 import type { Database } from '../db/index.js';
 import { sha256Hex } from '../lib/crypto.js';
+import { checkPhoto } from './photo-check.js';
 
 export const MAX_PHOTO_BYTES = 25 * 1024 * 1024;
 
@@ -48,9 +49,24 @@ export class PhotoStore {
     await writeFile(path, body);
     await this.db
       .updateTable('photo')
-      .set({ storage_key: key, content_type: contentType, bytes: body.length, sha256: sha256Hex(body) })
+      .set({ storage_key: key, content_type: contentType, bytes: body.length, sha256: sha256Hex(body), ...(await checkPhoto(body)) })
       .where('id', '=', photoId)
       .execute();
+  }
+
+  /** Check the photos that were stored before OpenVend did that. */
+  async checkStored(stop: () => boolean = () => false): Promise<void> {
+    const photos = await this.db
+      .selectFrom('photo')
+      .select(['id', 'storage_key'])
+      .where('storage_key', 'is not', null)
+      .where('issues', 'is', null)
+      .execute();
+    for (const p of photos) {
+      if (stop()) return;
+      const body = await readFile(this.path(p.storage_key!)).catch(() => null);
+      if (body) await this.db.updateTable('photo').set(await checkPhoto(body)).where('id', '=', p.id).execute();
+    }
   }
 
   async remove(storageKey: string | null): Promise<void> {

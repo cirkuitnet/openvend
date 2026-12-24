@@ -33,6 +33,7 @@ String _missingLabel(ItemMissing m) => switch (m) {
   ItemMissing.price => 'No price',
   ItemMissing.description => 'No description',
   ItemMissing.sku => 'No SKU',
+  ItemMissing.betterPhotos => 'Dark or blurry photos',
   _ => m.toJson(),
 };
 
@@ -225,7 +226,13 @@ class _FiltersDialogState extends ConsumerState<_FiltersDialog> {
           decoration: const InputDecoration(labelText: 'Still to do'),
           items: [
             const DropdownMenuItem(child: Text('Show all')),
-            for (final m in [ItemMissing.photos, ItemMissing.price, ItemMissing.description, ItemMissing.sku])
+            for (final m in [
+              ItemMissing.photos,
+              ItemMissing.betterPhotos,
+              ItemMissing.price,
+              ItemMissing.description,
+              ItemMissing.sku,
+            ])
               DropdownMenuItem(value: m, child: Text(_missingLabel(m))),
           ],
           onChanged: (v) => _missing = v,

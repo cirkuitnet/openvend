@@ -2,7 +2,7 @@ import { type SqlBool, sql } from 'kysely';
 import { z } from 'zod';
 import type { Database } from '../db/index.js';
 
-export const ItemMissing = z.enum(['photos', 'price', 'description', 'sku']).meta({ id: 'ItemMissing' });
+export const ItemMissing = z.enum(['photos', 'price', 'description', 'sku', 'better_photos']).meta({ id: 'ItemMissing' });
 export const ItemSort = z.enum(['newest', 'oldest', 'price_low', 'price_high']).meta({ id: 'ItemSort' });
 export type ItemSort = z.infer<typeof ItemSort>;
 
@@ -73,6 +73,9 @@ export function findItems(db: Database, f: ItemFilter, alike = false) {
   switch (f.missing) {
     case 'photos':
       q = q.where(sql<SqlBool>`NOT EXISTS (SELECT 1 FROM photo p WHERE p.item_id = item.id)`);
+      break;
+    case 'better_photos':
+      q = q.where(sql<SqlBool>`EXISTS (SELECT 1 FROM photo p WHERE p.item_id = item.id AND p.issues <> '{}')`);
       break;
     case 'price':
       q = q.where('item.price_cents', 'is', null);

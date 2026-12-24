@@ -84,7 +84,7 @@ const photo = (width = 3000, height = 2000) =>
 
 describe('off by default', () => {
   it('offers nothing and calls nobody', async () => {
-    expect((await call('GET', '/ai', undefined, user)).json()).toEqual({ draft: false, autoDraft: false, search: false });
+    expect((await call('GET', '/ai', undefined, user)).json()).toEqual({ draft: false, autoDraft: false, search: false, adapt: false });
     expect((await call('GET', '/ai/settings')).json()).toEqual({});
     expect((await draft([{ photo: await photo() }])).json().message).toMatch(/AI features are off/);
     expect((await call('POST', '/ai/search', { text: 'blue dress' }, user)).statusCode).toBe(424);
@@ -156,7 +156,7 @@ describe('connecting', () => {
 
     homeServer((b) => (JSON.stringify(b).includes('image_url') ? json({ error: 'image input is not supported' }, 400) : { colour: 'blue' }));
     expect((await call('POST', '/ai/check')).json()).toEqual({ readsPhotos: false });
-    expect((await call('GET', '/ai')).json()).toEqual({ draft: false, autoDraft: false, search: true });
+    expect((await call('GET', '/ai')).json()).toEqual({ draft: false, autoDraft: false, search: true, adapt: true });
 
     homeServer(() => json({ error: { message: 'model "qwen4:35b" not found' } }, 404));
     const broken = await call('POST', '/ai/check');
@@ -255,6 +255,39 @@ describe('listing drafts', () => {
     const body = chats()[0];
     expect(body.response_format.json_schema.schema).toMatchObject({ additionalProperties: false, required: expect.arrayContaining(['title', 'check']) });
     expect(body).not.toHaveProperty('reasoning_effort');
+  });
+});
+
+describe('text for each marketplace', () => {
+  const item = { title: 'Wool coat', description: 'Warm. Small hole in the left cuff.', size: 'M', marketplaces: ['ebay', 'facebook'] };
+
+  it('asks once, with the rules of each, and keeps to the title limits', async () => {
+    await useHome();
+    homeServer(() => ({
+      texts: [
+        { marketplace: 'eBay', title: `Wool Coat Womens Medium ${'Warm Winter '.repeat(8)}`, description: ' Long. ' },
+        { marketplace: 'facebook', title: 'Wool coat, size M', description: 'Short.' },
+        { marketplace: 'etsy', title: 'Not asked for', description: '' },
+      ],
+    }));
+    const res = await call('POST', '/ai/adapt', { ...item, marketplaces: [...item.marketplaces, 'nowhere'] }, user);
+    const { texts } = res.json();
+    expect(texts.map((x: { marketplace: string }) => x.marketplace)).toEqual(['ebay', 'facebook']);
+    expect(texts[0].title.length).toBeLessThanOrEqual(80);
+    expect(texts[0]).toMatchObject({ description: 'Long.' });
+    expect(chats()).toHaveLength(1);
+    const [system, question] = chats()[0].messages;
+    expect(system.content).toMatch(/ebay \(eBay\)\. Title of at most 80/);
+    expect(system.content).toMatch(/facebook \(Facebook Marketplace\)\. Title of at most 99/);
+    expect(JSON.stringify(question.content)).toContain('left cuff');
+  });
+
+  it('is offered as soon as a model is connected, one that sees no photos too', async () => {
+    expect((await call('GET', '/ai', undefined, user)).json().adapt).toBe(false);
+    expect((await call('POST', '/ai/adapt', item, user)).statusCode).toBe(424);
+    await useHome();
+    await t.db.updateTable('ai_settings').set({ reads_photos: false }).execute();
+    expect((await call('GET', '/ai', undefined, user)).json()).toMatchObject({ draft: false, adapt: true });
   });
 });
 

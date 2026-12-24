@@ -15,7 +15,9 @@ import {
   ListingDto,
   Ok,
   Paging,
+  ItemCardDto,
   PhotoDto,
+  PhotoIssueDto,
   SaleDto,
   TagName,
   toItemDto,
@@ -24,6 +26,7 @@ import {
   toPhotoDto,
   toSaleDto,
 } from '../http/dto.js';
+import { checkPhoto } from '../inventory/photo-check.js';
 import { isSupportedImageType } from '../inventory/photos.js';
 import { ItemFilter, ItemSort, findItems, itemOrder } from '../inventory/search.js';
 import { NotFoundError } from '../inventory/service.js';
@@ -54,6 +57,9 @@ const ItemInput = z.object({
           enabled: z.boolean(),
           /** Its own price there. Null: the item's price plus the account's markup. */
           priceCents: z.number().int().nonnegative().nullable().optional(),
+          /** Its own text there. Null: the item's. Left out: as it was. */
+          title: z.string().trim().min(1).max(500).nullable().optional(),
+          description: z.string().max(100_000).nullable().optional(),
         })
         .meta({ id: 'MarketplaceChoice' }),
     )
@@ -107,7 +113,7 @@ function toRow(b: z.infer<typeof ItemInput> | Partial<z.infer<typeof ItemInput>>
 export const itemRoutes =
   (s: Services): FastifyPluginAsyncZod =>
   async (app) => {
-    const { db, inventory, photos, posting } = s;
+    const { db, duplicates, inventory, photos, posting } = s;
     app.addHook('preHandler', requireUser(db));
 
     app.get(
@@ -407,6 +413,29 @@ export const itemRoutes =
       },
     );
 
+    app.post(
+      '/photos/check',
+      {
+        schema: {
+          operationId: 'checkPhoto',
+          tags: ['photos'],
+          description:
+            'Look at a photo (multipart/form-data, one `file` part) before it is uploaded: is it dark or blurry, and does an ' +
+            'item have the same cover photo? Saves nothing.',
+          consumes: ['multipart/form-data'],
+          response: {
+            200: z.object({ issues: z.array(PhotoIssueDto), sameCover: z.array(ItemCardDto) }).meta({ id: 'PhotoCheck' }),
+          },
+        },
+      },
+      async (req) => {
+        const part = await req.file();
+        if (!part) throw new HttpError(400, 'No file in the upload');
+        const { issues, fingerprint } = await checkPhoto(await part.toBuffer());
+        return { issues, sameCover: fingerprint ? await duplicates.withCover(fingerprint) : [] };
+      },
+    );
+
     app.put(
       '/items/:id/photos/order',
       {
@@ -469,6 +498,7 @@ export const itemRoutes =
             200: z.object({
               itemsByStatus: z.record(z.string(), z.number().int()),
               listingsNeedingReview: z.number().int(),
+              possibleDuplicates: z.number().int(),
               pendingDelists: z.number().int(),
               openAlerts: z.number().int(),
             }).meta({ id: 'Stats' }),
@@ -476,7 +506,7 @@ export const itemRoutes =
         },
       },
       async () => {
-        const [byStatus, review, pending, alerts] = await Promise.all([
+        const [byStatus, review, pending, alerts, possibleDuplicates] = await Promise.all([
           db.selectFrom('item').select(['status', sql<string>`count(*)`.as('n')]).groupBy('status').execute(),
           db.selectFrom('listing').select(sql<string>`count(*)`.as('n')).where('link_state', '=', 'review').executeTakeFirstOrThrow(),
           db
@@ -485,10 +515,12 @@ export const itemRoutes =
             .where('delist_requested_at', 'is not', null)
             .executeTakeFirstOrThrow(),
           db.selectFrom('alert').select(sql<string>`count(*)`.as('n')).where('resolved_at', 'is', null).executeTakeFirstOrThrow(),
+          duplicates.count(),
         ]);
         return {
           itemsByStatus: Object.fromEntries(byStatus.map((r) => [r.status, Number(r.n)])),
           listingsNeedingReview: Number(review.n),
+          possibleDuplicates,
           pendingDelists: Number(pending.n),
           openAlerts: Number(alerts.n),
         };

@@ -43,13 +43,14 @@ class AppShell extends ConsumerWidget {
           ..invalidate(itemsProvider)
           ..invalidate(itemProvider)
           ..invalidate(reviewProvider)
+          ..invalidate(duplicatesProvider)
           ..invalidate(alertsProvider);
       }
     });
 
     final stats = ref.watch(statsProvider).value;
     int badge(String path) => switch (path) {
-      '/review' => stats?.listingsNeedingReview ?? 0,
+      '/review' => (stats?.listingsNeedingReview ?? 0) + (stats?.possibleDuplicates ?? 0),
       '/alerts' => stats?.openAlerts ?? 0,
       _ => 0,
     };

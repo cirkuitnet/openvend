@@ -27,6 +27,13 @@ export const ebayDescriptor = {
   salesPollMinutes: 10,
   importPollMinutes: 360,
   auth: 'oauth',
+  text: {
+    titleMax: 80,
+    advice:
+      'Buyers search from all over the country and compare. Title: use most of the 80 characters for words people search for, ' +
+      'such as brand, model, item, size, color, material and style, without repeating any. Description: complete and factual, ' +
+      'with measurements, material and flaws as far as they are given. Short lines are easy to read on a phone.',
+  },
 } as const satisfies MarketplaceDescriptor;
 
 const PAGE_SIZE = 200;
