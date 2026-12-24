@@ -35,6 +35,8 @@ beforeEach(() => {
   fb.onMore = null;
   fb.onSold = null;
   fb.sellingPage = null;
+  fb.details = {};
+  fb.opened.length = 0;
   fb.asked.length = fb.clicked.length = fb.answers.length = 0;
 });
 
@@ -243,6 +245,79 @@ describe('an account with many listings', () => {
       };
       await expect(delist('5', { acting })).rejects.toThrow('called off');
       expect(fb.clicked).toEqual([]);
+    });
+  });
+
+  describe('reading details', () => {
+    const photo = (name: string) => ({ image: { uri: `https://photos.example/${name}.jpg` } });
+    const coat = {
+      redacted_description: { text: 'Warm. Not subject to unusual activity.' },
+      attribute_data: [
+        { attribute_name: 'Condition', value: 'used_good', label: 'Used - Good' },
+        { attribute_name: 'Brand', value: 'Pendleton' },
+      ],
+      marketplace_listing_category_name: 'Coats',
+      creation_time: 1_790_000_000,
+      listing_photos: [photo('a'), photo('b'), photo('a')],
+    };
+    const strange = { something: 'else' };
+    const reading = async (externalIds: string[], extra: Partial<PageContext> = {}) => {
+      const saved = { details: [] as string[], unread: [] as string[] };
+      const reportDetails: PageContext['reportDetails'] = async (details, unread) => {
+        saved.details.push(...details.map((d) => d.externalId));
+        saved.unread.push(...unread);
+        return true;
+      };
+      const done = run((ctx) => adapter.readDetails({ ...ctx, reportDetails, ...extra }, { accountId: account, externalIds }));
+      return { saved, result: await done.catch((err: unknown) => err) };
+    };
+
+    it('opens each once, and keeps what is its own', async () => {
+      fb.details = { 1: coat };
+      const { result } = await reading(['1'], { reportDetails: async () => false });
+      expect(result).toEqual({
+        details: [
+          {
+            externalId: '1',
+            description: 'Warm. Not subject to unusual activity.',
+            condition: 'Used - Good',
+            brand: 'Pendleton',
+            category: 'Coats',
+            photoUrls: ['https://photos.example/a.jpg', 'https://photos.example/b.jpg'],
+            listedAt: new Date(1_790_000_000_000).toISOString(),
+            canMarkSold: true,
+          },
+        ],
+        unread: [],
+      });
+      expect(fb.clicked).toEqual([]);
+    });
+
+    it('saves as it goes, and passes over what is gone or odd', async () => {
+      fb.details = { 1: strange, 2: coat, 4: '/marketplace/', 5: coat };
+      const { result, saved } = await reading(['1', '2', '3', '4', '5']);
+      expect(fb.opened).toEqual(['1', '2', '3', '4', '5']);
+      expect(saved).toEqual({ details: ['2', '5'], unread: ['1', '3', '4'] });
+      expect(result).toEqual({ details: [], unread: [] });
+    });
+
+    it("gives up soon when it can't read any", async () => {
+      fb.details = Object.fromEntries(titles(0, 9).map((id) => [id, strange]));
+      const { result, saved } = await reading(titles(0, 9));
+      expect(result).toMatchObject({ code: 'error', message: expect.stringContaining('looks different') });
+      expect(fb.opened).toEqual(['1', '2', '3']);
+      expect(saved.unread).toEqual([]);
+      // Deleted ones aren't the page's fault.
+      fb.details = {};
+      expect((await reading(['7', '8', '9', '10'])).result).toEqual({ details: [], unread: ['7', '8', '9', '10'] });
+    });
+
+    it('stops at a security check', async () => {
+      fb.details = { 1: coat, 2: '/checkpoint/1/', 3: coat };
+      const { result, saved } = await reading(['1', '2', '3']);
+      expect(result).toMatchObject({ code: 'checkpoint' });
+      expect(saved.details).toEqual(['1']);
+      expect(fb.opened).toEqual(['1', '2']);
     });
   });
 

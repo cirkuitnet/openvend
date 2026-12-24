@@ -20,6 +20,7 @@ import { LoginLimiter } from './http/login-limiter.js';
 import { serveWebApp } from './http/web.js';
 import { Importer } from './inventory/importer.js';
 import { MAX_PHOTO_BYTES, PhotoStore } from './inventory/photos.js';
+import { DetailsService } from './inventory/details.js';
 import { PostingService } from './inventory/posting.js';
 import { ConflictError, InventoryService, NotFoundError } from './inventory/service.js';
 import { JobQueue } from './jobs/queue.js';
@@ -53,6 +54,7 @@ export interface Services {
   inventory: InventoryService;
   importer: Importer;
   posting: PostingService;
+  details: DetailsService;
   jobs: JobService;
   photos: PhotoStore;
   ebay: EbayAdapter | null;
@@ -79,7 +81,8 @@ export function createServices(
   const inventory = new InventoryService(db, queue, registry);
   const importer = new Importer(inventory);
   const posting = new PostingService(db, queue, registry, inventory);
-  const jobs = new JobService(db, queue, registry, inventory, importer, posting);
+  const details = new DetailsService(db, queue, registry, inventory);
+  const jobs = new JobService(db, queue, registry, inventory, importer, posting, details);
   const photos = new PhotoStore(db, config.UPLOAD_DIR, fetchImpl);
   const signIns = new SignInHub(db, jobs);
   return {
@@ -91,6 +94,7 @@ export function createServices(
     inventory,
     importer,
     posting,
+    details,
     jobs,
     photos,
     ebay,
@@ -209,6 +213,6 @@ export async function buildApp(services: Services): Promise<{
     app.log,
     config.JOB_CONCURRENCY,
   );
-  const scheduler = new Scheduler(services.db, services.jobs, services.registry, services.posting, services.inventory, app.log);
+  const scheduler = new Scheduler(services.db, services.jobs, services.registry, services.posting, services.inventory, services.details, app.log);
   return { app, runner, scheduler };
 }

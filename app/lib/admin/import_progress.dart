@@ -7,6 +7,7 @@ import '../core/data.dart';
 import '../core/format.dart';
 import '../theme.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/info_tip.dart';
 
 String _count(int n) => NumberFormat.decimalPattern().format(n);
 
@@ -47,6 +48,16 @@ class ImportProgressView extends StatelessWidget {
               child: Text(total == null ? 'Add a total for a time estimate' : 'Change the total'),
             ),
           ],
+          if (p.detailsLeft > 0) ...[
+            TipTitle(
+              'Details copied: ${_count(p.detailsRead)} of ${_count(p.detailsRead + p.detailsLeft)} listings',
+              'The import only sees titles, prices and covers. OpenVend then opens each listing once, slowly, for its '
+                  'description, other photos and condition. It fills in what is empty and never changes what you wrote.',
+              style: context.text.titleSmall,
+            ),
+            _Bar(p.detailsRead / (p.detailsRead + p.detailsLeft), 'Details copied'),
+            Text(_details(p, paused), style: context.text.bodySmall),
+          ],
           if (p.photosLeft > 0)
             Text(
               [
@@ -72,6 +83,15 @@ class ImportProgressView extends StatelessWidget {
       pace,
       if (next != null) 'next ${_soon(next) ? 'any minute' : dateTime(next)}',
     ].join(', ').replaceFirstMapped(RegExp('^[a-z]'), (m) => m[0]!.toUpperCase());
+  }
+
+  String _details(AccountImportProgress p, bool paused) {
+    if (paused) return 'Stopped with the account. It goes on from here once the account is back.';
+    return [
+      if (p.detailsRunning) 'Reading now',
+      if (p.detailsDoneAt != null) '${p.detailsRunning ? 'done' : 'Done'} ${dayFromNow(p.detailsDoneAt!)}',
+      'up to ${_count(account.detailsPerDay ?? 0)} a day',
+    ].join(', ');
   }
 
   static bool _soon(DateTime d) => d.difference(DateTime.now()) < const Duration(minutes: 5);

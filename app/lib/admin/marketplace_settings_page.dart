@@ -75,6 +75,8 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
   late bool _markSold = _takeDown?.enabled ?? false;
   late int _takeDownsPerDay = _takeDown?.perDay ?? 20;
 
+  late int? _detailsPerDay = widget.account.detailsPerDay;
+
   bool _edited = false;
   bool _busy = false;
   String? _error;
@@ -148,6 +150,7 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                 salesPollMinutes: _sales,
                 importPollMinutes: _import,
                 listingsPerDay: _api ? null : _importPerDay,
+                detailsPerDay: _detailsPerDay,
                 takeDown: _takeDown == null ? null : _markSold,
                 delistsPerDay: _takeDown == null ? null : _takeDownsPerDay,
                 // Only when switched: someone may have set other hours through the API.
@@ -337,6 +340,14 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                       [250, 500, 1000],
                       (n) => 'Up to $n more listings a day',
                       (v) => _importPerDay = v,
+                    ),
+                  if (_detailsPerDay case final perDay?)
+                    _number(
+                      'Copy descriptions and photos',
+                      perDay,
+                      [0, 50, 100, 200],
+                      (n) => n == 0 ? 'Off' : 'From up to $n listings a day',
+                      (v) => _detailsPerDay = v,
                     ),
                   _toggle('Pause overnight', _quietHours, _quiet, (v) => _quiet = v),
                 ],

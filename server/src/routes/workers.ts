@@ -224,7 +224,7 @@ export const workerRoutes =
             operationId: 'workerJobProgress',
             tags: ['worker protocol'],
             description:
-              'Save part of a running import. 409 when the job was cancelled or its account paused: stop, and report nothing more.',
+              'Save part of a running import, or of a visit that reads details. 409 when the job was cancelled or its account paused: stop, and report nothing more.',
             params: IdParams,
             body: ProgressRequest,
             response: { 200: Ok },

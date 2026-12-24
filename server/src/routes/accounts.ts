@@ -10,6 +10,8 @@ import { NotFoundError } from '../inventory/service.js';
 import { type TakeDownSettings, canChooseTakeDown } from '../inventory/take-down.js';
 import { ASKED_FOR, afterQuiet, finishDate, nextBatchAt, pacingOf } from '../jobs/pacing.js';
 
+const HOUR_MS = 3600_000;
+
 const MarketplaceDto = z.object({
   id: z.string(),
   displayName: z.string(),
@@ -45,6 +47,8 @@ const AccountSettings = z.object({
   /** Browser marketplaces: mark a listing sold there when its item sells elsewhere. */
   takeDown: z.boolean().optional(),
   delistsPerDay: z.number().int().min(1).max(100).optional(),
+  /** Browser marketplaces: open this many listings a day to copy their description and photos. 0: none. */
+  detailsPerDay: z.number().int().min(0).max(300).optional(),
   /** Hours, server time, to spread new listings over. From = to: around the clock. */
   postHours: HoursDto.optional(),
 });
@@ -55,7 +59,9 @@ export const accountRoutes =
     const { db, registry, jobs } = s;
     app.addHook('preHandler', requireUser(db));
 
-    async function importProgress(a: Account): Promise<ImportProgress | null> {
+    type Details = Awaited<ReturnType<typeof s.details.progress>>;
+
+    async function importProgress(a: Account, details: Details): Promise<ImportProgress | null> {
       const pacing = pacingOf(registry.get(a.marketplace), a);
       if (!pacing || (!a.last_import_at && !a.import_started_at)) return null;
       const now = new Date();
@@ -69,7 +75,9 @@ export const accountRoutes =
         .executeTakeFirstOrThrow();
       const photosLeft = Number(left);
       const importing = !a.import_finished_at;
-      if (!importing && !photosLeft) return null;
+      // Opening listings starts after the first import.
+      const detailsLeft = !importing && details?.perDay ? details.left : 0;
+      if (!importing && !photosLeft && !detailsLeft) return null;
       const connected = a.status === 'connected';
       const progress: ImportProgress = {
         importing,
@@ -81,6 +89,10 @@ export const accountRoutes =
         photosLeft,
         photosDoneAt:
           photosLeft && connected ? new Date(now.getTime() + photosLeft * pacing.photoSeconds * 1000).toISOString() : null,
+        detailsLeft,
+        detailsRead: details?.read ?? 0,
+        detailsDoneAt: detailsLeft && connected ? new Date(now.getTime() + (detailsLeft / details!.perDay) * 24 * HOUR_MS).toISOString() : null,
+        detailsRunning: details?.running ?? false,
       };
       if (!importing || !connected) return progress;
       const job = await db
@@ -99,15 +111,16 @@ export const accountRoutes =
       return progress;
     }
     const accountDto = async (a: Account) => {
+      const details = await s.details.progress(a);
       const [progress, queue, canTakeDown] = await Promise.all([
-        importProgress(a),
+        importProgress(a, details),
         s.posting.queueOf(a),
         canChooseTakeDown(db, registry, a),
       ]);
       const takeDown = canTakeDown
         ? { enabled: (a.settings as TakeDownSettings).takeDown === true, perDay: pacingOf(registry.get(a.marketplace), a)?.delistsPerDay ?? 0 }
         : null;
-      return toAccountDto(a, progress, queue, takeDown);
+      return toAccountDto(a, progress, queue, takeDown, details?.perDay ?? null);
     };
 
     app.get(

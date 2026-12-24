@@ -1,4 +1,4 @@
-import type { ExternalListingInput, MarketplaceActions, MarketplaceJobType } from '@openvend/contract';
+import type { ExternalListingInput, ListingDetailsInput, MarketplaceActions, MarketplaceJobType } from '@openvend/contract';
 import type { BrowserContext, Page } from 'playwright';
 
 export interface PageContext {
@@ -10,6 +10,8 @@ export interface PageContext {
   acting?(): void;
   /** Save part of an import. Resolves to false if that didn't work: send those listings again. */
   report?(listings: ExternalListingInput[], scanned: number): Promise<boolean>;
+  /** The same for the details of a listing. */
+  reportDetails?(details: ListingDetailsInput[], unread: string[]): Promise<boolean>;
 }
 
 /** A marketplace this worker can use through a browser. */

@@ -179,6 +179,10 @@ export interface ListingTable {
   delist_requested_at: Timestamp | null;
   /** Came down, or may have, at OpenVend's doing or request. Null once seen live again. */
   taken_down_at: Timestamp | null;
+  /** Browser marketplaces: when the listing's own page was read, last tried, and how often. */
+  details_read_at: Timestamp | null;
+  details_tried_at: Timestamp | null;
+  details_tries: Generated<number>;
   listed_at: Timestamp | null;
   first_seen_at: CreatedAt;
   last_seen_at: UpdatedAt;

@@ -56,7 +56,7 @@ export const facebookDescriptor = {
   id: 'facebook',
   displayName: 'Facebook Marketplace',
   executor: 'worker',
-  jobTypes: ['import_listings', 'check_sales', 'delist'],
+  jobTypes: ['import_listings', 'check_sales', 'delist', 'read_details'],
   // Slow on purpose: a person checking a few times a day, not a bot.
   salesPollMinutes: 240,
   importPollMinutes: 1440,
@@ -64,6 +64,8 @@ export const facebookDescriptor = {
   pacing: {
     listingsPerDay: 500,
     salesCheckListings: 250,
+    detailsPerDay: 100,
+    detailsPerVisit: 10,
     photoSeconds: 15,
     delistsPerDay: 20,
     delistMinutes: 10,

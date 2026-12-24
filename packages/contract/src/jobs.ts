@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ExternalListing, ExternalSale, ListingStatus, MarketplaceId, Money } from './listing.js';
+import { ExternalListing, ExternalSale, ListingDetails, ListingStatus, MarketplaceId, Money } from './listing.js';
 
 /**
  * Marketplace job types. Every adapter, whether it runs inside the server (API adapters like
@@ -7,7 +7,7 @@ import { ExternalListing, ExternalSale, ListingStatus, MarketplaceId, Money } fr
  * verbs with the same payload and result shapes, so the server applies results the
  * same way regardless of who did the work.
  */
-export const MarketplaceJobType = z.enum(['import_listings', 'check_sales', 'delist', 'post_listing']);
+export const MarketplaceJobType = z.enum(['import_listings', 'check_sales', 'delist', 'post_listing', 'read_details']);
 export type MarketplaceJobType = z.infer<typeof MarketplaceJobType>;
 
 // ---- payloads -------------------------------------------------------------------------------
@@ -70,11 +70,19 @@ export const PostListingPayload = z.object({
 });
 export type PostListingPayload = z.infer<typeof PostListingPayload>;
 
+/** Open these listings one by one and read what the seller's list doesn't show. */
+export const ReadDetailsPayload = z.object({
+  accountId: z.uuid(),
+  externalIds: z.array(z.string()).min(1),
+});
+export type ReadDetailsPayload = z.infer<typeof ReadDetailsPayload>;
+
 export const JobPayloads = {
   import_listings: ImportListingsPayload,
   check_sales: CheckSalesPayload,
   delist: DelistPayload,
   post_listing: PostListingPayload,
+  read_details: ReadDetailsPayload,
 } as const;
 export type JobPayload<T extends MarketplaceJobType> = z.infer<(typeof JobPayloads)[T]>;
 
@@ -134,11 +142,21 @@ export const PostListingResult = z.object({
 });
 export type PostListingResult = z.infer<typeof PostListingResult>;
 
+export const ReadDetailsResult = z.object({
+  /** Leaves out what was already sent with `/progress`. */
+  details: z.array(ListingDetails),
+  /** Listings whose page was gone or couldn't be read. */
+  unread: z.array(z.string()).default([]),
+});
+export type ReadDetailsResult = z.infer<typeof ReadDetailsResult>;
+export type ReadDetailsResultInput = z.input<typeof ReadDetailsResult>;
+
 export const JobResults = {
   import_listings: ImportListingsResult,
   check_sales: CheckSalesResult,
   delist: DelistResult,
   post_listing: PostListingResult,
+  read_details: ReadDetailsResult,
 } as const;
 export type JobResult<T extends MarketplaceJobType> = z.infer<(typeof JobResults)[T]>;
 
@@ -231,13 +249,18 @@ export const CompleteRequest = z.object({ result: z.record(z.string(), z.unknown
 /** POST /api/worker/jobs/:id/fail */
 export const FailRequest = z.object({ error: JobError });
 /**
- * POST /api/worker/jobs/:id/progress. Saves part of a long import, so an interrupted visit loses
- * nothing and people can watch it move. Listings sent here can be left out of the result.
+ * POST /api/worker/jobs/:id/progress. Saves part of a long visit, so an interrupted one loses
+ * nothing and people can watch it move. What is sent here can be left out of the result.
  */
-export const ProgressRequest = z.object({
-  listings: z.array(ExternalListing).max(500),
-  scanned: z.number().int().nonnegative(),
-});
+export const ProgressRequest = z.union([
+  /** import_listings */
+  z.object({
+    listings: z.array(ExternalListing).max(500),
+    scanned: z.number().int().nonnegative(),
+  }),
+  /** read_details */
+  ReadDetailsResult,
+]);
 export type ProgressRequest = z.infer<typeof ProgressRequest>;
 /** POST /api/worker/jobs/:id/heartbeat */
 export const HeartbeatRequest = z.object({

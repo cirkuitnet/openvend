@@ -355,6 +355,59 @@ void main() {
       expect(settings, allOf(containsPair('takeDown', true), containsPair('delistsPerDay', 20)));
     });
 
+    testWidgets('shows how far copying the details is, and lets people set the pace', (t) async {
+      final account = accountJson({
+        'marketplace': 'facebook',
+        'label': "Robin's Facebook",
+        'detailsPerDay': 100,
+        'importProgress': {
+          'importing': false,
+          'running': false,
+          'scanned': 3000,
+          'listingsPerDay': 500,
+          'nextAt': null,
+          'finishAt': null,
+          'photosLeft': 0,
+          'photosDoneAt': null,
+          'detailsLeft': 2250,
+          'detailsRead': 750,
+          'detailsDoneAt': DateTime.now().add(const Duration(days: 1)).toUtc().toIso8601String(),
+          'detailsRunning': false,
+        },
+      });
+      server
+        ..on('GET /api/marketplaces', [
+          {
+            'id': 'facebook',
+            'displayName': 'Facebook Marketplace',
+            'executor': 'worker',
+            'auth': 'browser_session',
+            'jobTypes': ['import_listings', 'read_details'],
+            'salesPollMinutes': 240,
+            'importPollMinutes': 1440,
+          },
+        ])
+        ..on('GET /api/accounts', [account])
+        ..on('GET /api/workers', <Object?>[])
+        ..on('PATCH /api/accounts/$accountId', account);
+      await t.pumpApp(server, size: const Size(1200, 2000));
+      await t.tap(find.text('Marketplaces'));
+      await t.pumpAndSettle();
+      expect(find.text('Details copied: 750 of 3,000 listings'), findsOneWidget);
+      expect(t.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, 0.25);
+      expect(find.text('Done tomorrow, up to 100 a day'), findsOneWidget);
+      await t.tap(find.text('Settings').first);
+      await t.pumpAndSettle();
+      await t.tap(find.text('From up to 100 listings a day'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Off').last);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Save'));
+      await t.pumpAndSettle();
+      final settings = (server.sent('PATCH /api/accounts/$accountId')! as Map)['settings'];
+      expect(settings, containsPair('detailsPerDay', 0));
+    });
+
     testWidgets('each account has settings of its own', (t) async {
       server.on('PATCH /api/accounts/$accountId', accountJson());
       await t.pumpApp(server, size: const Size(1200, 2000));
@@ -820,6 +873,10 @@ void main() {
         'finishAt': estimate == null ? null : soon.add(const Duration(days: 1)).toIso8601String(),
         'photosLeft': 480,
         'photosDoneAt': soon.add(const Duration(hours: 2)).toIso8601String(),
+        'detailsLeft': 0,
+        'detailsRead': 0,
+        'detailsDoneAt': null,
+        'detailsRunning': false,
       },
     });
     server

@@ -33,14 +33,17 @@ export function isInterrupted(url: string): boolean {
   return STEP_URL.test(pathname) || LOGIN_URL.test(pathname);
 }
 
-/** Throws when Facebook wants a person: signed out, a security check, or a block. */
-export async function assertUsable(context: BrowserContext, page: Page, url: string): Promise<void> {
+/**
+ * Throws when Facebook wants a person: signed out, a security check, or a block. `own` is text the
+ * seller wrote, which may use the same words.
+ */
+export async function assertUsable(context: BrowserContext, page: Page, url: string, own = ''): Promise<void> {
   const path = new URL(page.url()).pathname;
   if (STEP_URL.test(path)) throw new AdapterError('checkpoint', 'Facebook is asking for a security check.');
   if (LOGIN_URL.test(path) || !(await sessionUser(context, url))) {
     throw new AdapterError('auth_required', 'Facebook signed this account out.');
   }
   const text = (await page.locator('body').innerText({ timeout: 10_000 })).toLowerCase();
-  const hit = BLOCKED_TEXT.find((t) => text.includes(t));
+  const hit = BLOCKED_TEXT.find((t) => text.includes(t) && !own.toLowerCase().includes(t));
   if (hit) throw new AdapterError('checkpoint', `Facebook showed a warning ("${hit}").`);
 }

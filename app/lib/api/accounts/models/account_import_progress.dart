@@ -10,6 +10,10 @@ class AccountImportProgress {
     required this.finishAt,
     required this.photosLeft,
     required this.photosDoneAt,
+    required this.detailsLeft,
+    required this.detailsRead,
+    required this.detailsDoneAt,
+    required this.detailsRunning,
     this.additionalProperties = const {},
   });
 
@@ -23,6 +27,9 @@ class AccountImportProgress {
     if (!json.containsKey("photosDoneAt")) {
       throw ArgumentError("Missing required property: photosDoneAt");
     }
+    if (!json.containsKey("detailsDoneAt")) {
+      throw ArgumentError("Missing required property: detailsDoneAt");
+    }
     return AccountImportProgress(
       importing: json["importing"] as bool,
       running: json["running"] as bool,
@@ -32,6 +39,10 @@ class AccountImportProgress {
       finishAt: json["finishAt"] == null ? null : DateTime.parse(json["finishAt"] as String).toUtc(),
       photosLeft: json["photosLeft"] as int,
       photosDoneAt: json["photosDoneAt"] == null ? null : DateTime.parse(json["photosDoneAt"] as String).toUtc(),
+      detailsLeft: json["detailsLeft"] as int,
+      detailsRead: json["detailsRead"] as int,
+      detailsDoneAt: json["detailsDoneAt"] == null ? null : DateTime.parse(json["detailsDoneAt"] as String).toUtc(),
+      detailsRunning: json["detailsRunning"] as bool,
       additionalProperties: {
         for (final entry in json.entries)
           if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -55,6 +66,14 @@ class AccountImportProgress {
 
   final DateTime? photosDoneAt;
 
+  final int detailsLeft;
+
+  final int detailsRead;
+
+  final DateTime? detailsDoneAt;
+
+  final bool detailsRunning;
+
   static const _knownKeys = <String>{
     "importing",
     "running",
@@ -64,6 +83,10 @@ class AccountImportProgress {
     "finishAt",
     "photosLeft",
     "photosDoneAt",
+    "detailsLeft",
+    "detailsRead",
+    "detailsDoneAt",
+    "detailsRunning",
   };
 
   final Map<String, Object?> additionalProperties;
@@ -79,5 +102,9 @@ class AccountImportProgress {
     "finishAt": this.finishAt?.toUtc().toIso8601String(),
     "photosLeft": this.photosLeft,
     "photosDoneAt": this.photosDoneAt?.toUtc().toIso8601String(),
+    "detailsLeft": this.detailsLeft,
+    "detailsRead": this.detailsRead,
+    "detailsDoneAt": this.detailsDoneAt?.toUtc().toIso8601String(),
+    "detailsRunning": this.detailsRunning,
   };
 }

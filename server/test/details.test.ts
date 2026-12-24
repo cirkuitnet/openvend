@@ -1,0 +1,214 @@
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
+import type { Services } from '../src/app.js';
+import { hashToken } from '../src/lib/crypto.js';
+import { detailsEveryMs } from '../src/jobs/pacing.js';
+import type { Scheduler } from '../src/jobs/scheduler.js';
+import { FetchMock, type TestDb, createTestDb, seedFacebookAccount, testApp, testServices } from './helpers.js';
+
+const HOUR = 3600_000;
+let t: TestDb;
+let s: Services;
+let app: FastifyInstance;
+let scheduler: Scheduler;
+let accountId: string;
+const user = { authorization: 'Bearer ovs_user' };
+const worker = { authorization: 'Bearer ovw_worker' };
+
+beforeAll(async () => {
+  t = await createTestDb();
+  s = await testServices(t.db, new FetchMock().fetch);
+  ({ app, scheduler } = await testApp(s));
+  const u = await t.db.insertInto('app_user').values({ email: 'robin@example.com', name: 'Robin', password_hash: 'x' }).returning('id').executeTakeFirstOrThrow();
+  await t.db.insertInto('session').values({ user_id: u.id, token_hash: hashToken('ovs_user'), expires_at: new Date(Date.now() + HOUR * 1000) }).execute();
+});
+afterAll(async () => {
+  await app.close();
+  await t.drop();
+});
+beforeEach(async () => {
+  for (const table of ['alert', 'import_run', 'job', 'listing', 'photo', 'item', 'marketplace_account', 'worker'] as const) await t.db.deleteFrom(table).execute();
+  await t.db.insertInto('worker').values({ name: 'w', kind: 'browser', token_hash: hashToken('ovw_worker') }).execute();
+  accountId = (await seedFacebookAccount(s)).id;
+  await set({ settings: JSON.stringify({ quietHours: null }) });
+});
+
+const set = (values: object) => t.db.updateTable('marketplace_account').set(values).where('id', '=', accountId).execute();
+const post = async (path: string, payload: object = {}, headers = worker) => {
+  const res = await app.inject({ method: 'POST', url: `/api${path}`, headers, payload });
+  return { status: res.statusCode, body: res.body ? res.json() : null };
+};
+const claim = (...jobTypes: string[]) => post('/worker/jobs/claim', { capabilities: [{ marketplace: 'facebook', jobTypes }] });
+const visit = async () => (await claim('read_details')).body;
+const shown = async () => (await app.inject({ url: '/api/accounts', headers: user })).json()[0];
+const photo = (name: string, signature = 1) => `https://photos.example/v/${name}.jpg?oh=${signature}`;
+const details = (externalId: string, more: object = {}) => ({ externalId, description: `All about ${externalId}`, condition: 'Used - Good', photoUrls: [photo(externalId, 2), photo(`${externalId}-back`, 2)], ...more });
+const listing = (externalId: string) => t.db.selectFrom('listing').selectAll().where('external_id', '=', externalId).executeTakeFirstOrThrow();
+const itemOf = async (externalId: string) => {
+  const { item_id } = await listing(externalId);
+  const item = await t.db.selectFrom('item').selectAll().where('id', '=', item_id!).executeTakeFirstOrThrow();
+  const photos = await t.db.selectFrom('photo').selectAll().where('item_id', '=', item_id!).orderBy('position').execute();
+  return { ...item, photos: photos.map((p) => p.source_url) };
+};
+/** Import listings the way the list shows them: title and cover. */
+const list = (ids: string[], finished = true) =>
+  t.db.transaction().execute((trx) =>
+    s.importer.apply(
+      trx,
+      accountId,
+      { listings: ids.map((id) => ({ externalId: id, status: 'active' as const, title: `Thing ${id}`, photoUrls: [photo(id)] })), complete: false, reachedEnd: finished },
+      { source: 'worker' },
+    ),
+  );
+const ids = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `L${from + i}`);
+/** Pretend that everything so far happened this long ago. */
+const pass = async (hours: number) => {
+  const ago = `${hours} hours`;
+  const { sql } = await import('kysely');
+  await sql`UPDATE job SET created_at = created_at - ${ago}::interval, updated_at = updated_at - ${ago}::interval`.execute(t.db);
+  await sql`UPDATE listing SET details_tried_at = details_tried_at - ${ago}::interval`.execute(t.db);
+};
+const finish = (job: { id: string }, result: object) => post(`/worker/jobs/${job.id}/complete`, { result });
+
+it('spreads visits over the day', () => {
+  const p = { detailsPerDay: 100, detailsPerVisit: 10 };
+  expect(detailsEveryMs({ ...p, quietHours: { from: 23, to: 7 } })).toBe(1.6 * HOUR);
+  expect(detailsEveryMs({ ...p, quietHours: null })).toBe(2.4 * HOUR);
+});
+
+it('does nothing with a worker that is too old for it', async () => {
+  await list(['A']);
+  await claim('import_listings', 'check_sales');
+  await scheduler.tick();
+  expect(await t.db.selectFrom('job').select('id').where('type', '=', 'read_details').execute()).toEqual([]);
+  expect(await shown()).toMatchObject({ detailsPerDay: null, importProgress: { detailsLeft: 0 } });
+});
+
+it('waits for the first import, then opens a few at a time up to the day’s limit, and shows how far it is', async () => {
+  await visit();
+  await set({ settings: JSON.stringify({ quietHours: null, detailsPerDay: 25 }) });
+  await list(ids(0, 40), false);
+  await scheduler.tick();
+  expect(await visit()).toBeNull();
+  await list([]);
+  const seen: string[] = [];
+  const round = async () => {
+    await scheduler.tick();
+    const job = await visit();
+    if (!job) return 0;
+    seen.push(...job.payload.externalIds);
+    await finish(job, { details: job.payload.externalIds.map((id: string) => details(id)) });
+    return job.payload.externalIds.length;
+  };
+  expect(await round()).toBe(10);
+  expect((await shown()).detailsPerDay).toBe(25);
+  const { importProgress } = await shown();
+  expect(importProgress).toMatchObject({ importing: false, detailsLeft: 30, detailsRead: 10, detailsRunning: false });
+  expect(Math.round((Date.parse(importProgress.detailsDoneAt) - Date.now()) / HOUR)).toBe(29);
+  // Not again right away.
+  expect(await round()).toBe(0);
+  await pass(8);
+  expect(await round()).toBe(10);
+  await pass(8);
+  // What a take-down opened today counts too.
+  await t.db.insertInto('job').values({ type: 'delist', executor: 'worker', marketplace: 'facebook', account_id: accountId, status: 'succeeded', attempts: 1, payload: '{}' }).execute();
+  expect(await round()).toBe(4);
+  await pass(25);
+  expect(await round()).toBe(10);
+  await pass(25);
+  expect(await round()).toBe(6);
+  await pass(25);
+  expect(await round()).toBe(0);
+  expect(new Set(seen).size).toBe(40);
+  expect(seen).toHaveLength(40);
+});
+
+it('opening listings never holds back a take-down', async () => {
+  await list(ids(0, 3));
+  await set({ settings: JSON.stringify({ quietHours: null, detailsPerDay: 3, takeDown: true, delistsPerDay: 1 }) });
+  await claim('read_details', 'delist');
+  await scheduler.tick();
+  const job = await visit();
+  await finish(job, { details: ids(0, 3).map((id) => details(id)) });
+  await claim('delist');
+  await s.inventory.recordManualSale((await listing('L0')).item_id!, {});
+  expect((await claim('delist')).status).toBe(200);
+});
+
+it('fills in what is empty and leaves alone what someone wrote', async () => {
+  await visit();
+  await list(['A', 'B', 'C', 'D']);
+  const b = (await listing('B')).item_id!;
+  await app.inject({ method: 'PATCH', url: `/api/items/${b}`, headers: user, payload: { title: 'My title', description: 'My words' } });
+  // Someone added a photo of their own to C.
+  await t.db.insertInto('photo').values({ item_id: (await listing('C')).item_id!, position: 1, storage_key: 'mine.jpg' }).execute();
+  await scheduler.tick();
+  const job = await visit();
+  await finish(job, { details: [details('A', { canMarkSold: true }), details('B'), details('C'), details('D', { photoUrls: [photo('other-size', 2), photo('D-back', 2)] })] });
+  expect(await itemOf('A')).toMatchObject({ title: 'Thing A', description: 'All about A', condition: 'Used - Good', photos: [photo('A', 2), photo('A-back', 2)] });
+  expect(await itemOf('B')).toMatchObject({ title: 'My title', description: 'My words', condition: 'Used - Good', photos: [photo('B', 2), photo('B-back', 2)] });
+  expect((await itemOf('C')).photos).toEqual([photo('C', 2), null]);
+  // The cover under another name isn't added twice.
+  expect((await itemOf('D')).photos).toEqual([photo('D'), photo('D-back', 2)]);
+  expect((await listing('A')).data).toMatchObject({ description: 'All about A', extra: { canMarkSold: true } });
+
+  // The next import knows less, and takes nothing away.
+  await list(['A']);
+  expect((await listing('A')).data).toMatchObject({ description: 'All about A', photoUrls: [photo('A', 2), photo('A-back', 2)] });
+});
+
+it('goes on where an interrupted visit stopped', async () => {
+  await visit();
+  await list(ids(0, 5));
+  await scheduler.tick();
+  const job = await visit();
+  const [first, second] = job.payload.externalIds;
+  expect((await post(`/worker/jobs/${job.id}/progress`, { details: [details(first)], unread: [second] })).status).toBe(200);
+  await post(`/worker/jobs/${job.id}/fail`, { error: { code: 'checkpoint', message: 'Facebook asked to slow down.' } });
+  expect((await shown()).status).toBe('paused');
+  expect(await visit()).toBeNull();
+  await app.inject({ method: 'PATCH', url: `/api/accounts/${accountId}`, headers: user, payload: { status: 'connected' } });
+  const again = await visit();
+  expect(again.id).toBe(job.id);
+  expect(again.payload.externalIds).toHaveLength(3);
+  expect(again.payload.externalIds).not.toContain(first);
+  expect(again.payload.externalIds).not.toContain(second);
+});
+
+it('tries a page it can’t read three times, a day apart, and says so', async () => {
+  await visit();
+  await list(['A']);
+  for (let i = 0; i < 3; i++) {
+    await scheduler.tick();
+    const job = await visit();
+    expect(job.payload.externalIds).toEqual(['A']);
+    await post(`/worker/jobs/${job.id}/fail`, { error: { code: 'error', message: 'The page looks different.' } });
+    await pass(3);
+    await scheduler.tick();
+    expect(await visit()).toBeNull();
+    await pass(21);
+  }
+  await scheduler.tick();
+  expect(await visit()).toBeNull();
+  expect(await t.db.selectFrom('alert').select('kind').execute()).toEqual([{ kind: 'job_failed' }]);
+});
+
+it('opens a listing under review only once it has an item', async () => {
+  await visit();
+  await list(['A']);
+  await t.db.updateTable('listing').set({ item_id: null, link_state: 'review' }).execute();
+  await scheduler.tick();
+  expect(await visit()).toBeNull();
+  await post(`/listings/${(await listing('A')).id}/create-item`, {}, user);
+  await scheduler.tick();
+  expect((await visit()).payload.externalIds).toEqual(['A']);
+});
+
+it('can be switched off', async () => {
+  await visit();
+  await list(['A']);
+  const res = await app.inject({ method: 'PATCH', url: `/api/accounts/${accountId}`, headers: user, payload: { settings: { detailsPerDay: 0 } } });
+  expect(res.json()).toMatchObject({ detailsPerDay: 0, importProgress: { detailsLeft: 0, photosLeft: 1 } });
+  await scheduler.tick();
+  expect(await visit()).toBeNull();
+});

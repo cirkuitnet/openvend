@@ -75,9 +75,9 @@ export class JobLoop {
     const heartbeat = setInterval(() => {
       this.post(`/${job.id}/heartbeat`, { extendSeconds: 300 }).catch(callOff);
     }, HEARTBEAT_MS);
-    const report: PageContext['report'] = async (listings, scanned) => {
+    const save = async (part: unknown) => {
       try {
-        await this.post(`/${job.id}/progress`, { listings, scanned });
+        await this.post(`/${job.id}/progress`, part);
         return true;
       } catch (err) {
         callOff(err);
@@ -85,6 +85,8 @@ export class JobLoop {
         return false;
       }
     };
+    const report: PageContext['report'] = (listings, scanned) => save({ listings, scanned });
+    const reportDetails: PageContext['reportDetails'] = (details, unread) => save({ details, unread });
     let acted = false;
     const acting = () => {
       visit.signal.throwIfAborted();
@@ -95,7 +97,7 @@ export class JobLoop {
       const result = await this.browsers.use(job.accountId, async (context) => {
         visit.signal.throwIfAborted();
         const page = context.pages()[0] ?? (await context.newPage());
-        return perform(adapter, job, { context, page, signal: visit.signal, report, acting });
+        return perform(adapter, job, { context, page, signal: visit.signal, report, reportDetails, acting });
       });
       await this.post(`/${job.id}/complete`, { result });
       log(`${job.type} on ${job.marketplace} done in ${Math.round((Date.now() - started) / 1000)}s`);
@@ -159,6 +161,9 @@ async function perform(adapter: BrowserAdapter, job: ClaimedJob, ctx: PageContex
       break;
     case 'post_listing':
       if (adapter.postListing) return adapter.postListing(ctx, JobPayloads.post_listing.parse(job.payload));
+      break;
+    case 'read_details':
+      if (adapter.readDetails) return adapter.readDetails(ctx, JobPayloads.read_details.parse(job.payload));
   }
   throw new AdapterError('unsupported', `This worker can't do ${job.type} on ${job.marketplace}`);
 }

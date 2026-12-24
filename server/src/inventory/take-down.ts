@@ -10,10 +10,10 @@ export interface TakeDownSettings {
   takeDown?: boolean;
 }
 
-type TakeDownAccount = Pick<Account, 'id' | 'marketplace' | 'worker_id' | 'settings'>;
+export type TakeDownAccount = Pick<Account, 'id' | 'marketplace' | 'worker_id' | 'settings'>;
 
 /** Is there a worker for this account that has said it can do such jobs? Older ones may not. */
-async function workerCan(db: Database, account: TakeDownAccount, jobType: MarketplaceJobType): Promise<boolean> {
+export async function workerCan(db: Database, account: TakeDownAccount, jobType: MarketplaceJobType): Promise<boolean> {
   const { rows } = await sql`
     SELECT 1 FROM worker
     WHERE revoked_at IS NULL

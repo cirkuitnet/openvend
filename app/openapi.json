@@ -918,6 +918,25 @@
                 "type": "string",
                 "format": "date-time",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+              },
+              "detailsLeft": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "detailsRead": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "detailsDoneAt": {
+                "nullable": true,
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+              },
+              "detailsRunning": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -928,7 +947,11 @@
               "nextAt",
               "finishAt",
               "photosLeft",
-              "photosDoneAt"
+              "photosDoneAt",
+              "detailsLeft",
+              "detailsRead",
+              "detailsDoneAt",
+              "detailsRunning"
             ]
           },
           "posting": {
@@ -952,6 +975,12 @@
               "perDay"
             ]
           },
+          "detailsPerDay": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -973,6 +1002,7 @@
           "importProgress",
           "posting",
           "takeDown",
+          "detailsPerDay",
           "createdAt"
         ]
       },
@@ -4028,6 +4058,11 @@
                         "minimum": 1,
                         "maximum": 100
                       },
+                      "detailsPerDay": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 300
+                      },
                       "postHours": {
                         "type": "object",
                         "properties": {
@@ -4631,7 +4666,8 @@
                               "import_listings",
                               "check_sales",
                               "delist",
-                              "post_listing"
+                              "post_listing",
+                              "read_details"
                             ]
                           }
                         }
@@ -4675,7 +4711,8 @@
                         "import_listings",
                         "check_sales",
                         "delist",
-                        "post_listing"
+                        "post_listing",
+                        "read_details"
                       ]
                     },
                     "marketplace": {
@@ -4799,126 +4836,198 @@
         "tags": [
           "worker protocol"
         ],
-        "description": "Save part of a running import. 409 when the job was cancelled or its account paused: stop, and report nothing more.",
+        "description": "Save part of a running import, or of a visit that reads details. 409 when the job was cancelled or its account paused: stop, and report nothing more.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "listings": {
-                    "maxItems": 500,
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "externalId": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 200
-                        },
-                        "url": {
-                          "type": "string",
-                          "format": "uri"
-                        },
-                        "status": {
-                          "type": "string",
-                          "enum": [
-                            "active",
-                            "sold",
-                            "ended",
-                            "draft",
-                            "unknown"
-                          ]
-                        },
-                        "title": {
-                          "type": "string",
-                          "maxLength": 500
-                        },
-                        "description": {
-                          "type": "string",
-                          "maxLength": 100000
-                        },
-                        "price": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "listings": {
+                        "maxItems": 500,
+                        "type": "array",
+                        "items": {
                           "type": "object",
                           "properties": {
-                            "amountCents": {
+                            "externalId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "url": {
+                              "type": "string",
+                              "format": "uri"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "active",
+                                "sold",
+                                "ended",
+                                "draft",
+                                "unknown"
+                              ]
+                            },
+                            "title": {
+                              "type": "string",
+                              "maxLength": 500
+                            },
+                            "description": {
+                              "type": "string",
+                              "maxLength": 100000
+                            },
+                            "price": {
+                              "type": "object",
+                              "properties": {
+                                "amountCents": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "currency": {
+                                  "type": "string",
+                                  "minLength": 3,
+                                  "maxLength": 3
+                                }
+                              },
+                              "required": [
+                                "amountCents",
+                                "currency"
+                              ]
+                            },
+                            "quantity": {
                               "type": "integer",
                               "minimum": 0,
                               "maximum": 9007199254740991
                             },
-                            "currency": {
+                            "sku": {
                               "type": "string",
-                              "minLength": 3,
-                              "maxLength": 3
+                              "maxLength": 100
+                            },
+                            "condition": {
+                              "type": "string",
+                              "maxLength": 200
+                            },
+                            "brand": {
+                              "type": "string",
+                              "maxLength": 200
+                            },
+                            "size": {
+                              "type": "string",
+                              "maxLength": 100
+                            },
+                            "category": {
+                              "type": "string",
+                              "maxLength": 500
+                            },
+                            "photoUrls": {
+                              "default": [],
+                              "maxItems": 50,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "format": "uri"
+                              }
+                            },
+                            "listedAt": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                            },
+                            "extra": {
+                              "type": "object",
+                              "additionalProperties": {}
                             }
                           },
                           "required": [
-                            "amountCents",
-                            "currency"
+                            "externalId",
+                            "status",
+                            "title"
                           ]
-                        },
-                        "quantity": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 9007199254740991
-                        },
-                        "sku": {
-                          "type": "string",
-                          "maxLength": 100
-                        },
-                        "condition": {
-                          "type": "string",
-                          "maxLength": 200
-                        },
-                        "brand": {
-                          "type": "string",
-                          "maxLength": 200
-                        },
-                        "size": {
-                          "type": "string",
-                          "maxLength": 100
-                        },
-                        "category": {
-                          "type": "string",
-                          "maxLength": 500
-                        },
-                        "photoUrls": {
-                          "default": [],
-                          "maxItems": 50,
-                          "type": "array",
-                          "items": {
-                            "type": "string",
-                            "format": "uri"
-                          }
-                        },
-                        "listedAt": {
-                          "type": "string",
-                          "format": "date-time",
-                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
-                        },
-                        "extra": {
-                          "type": "object",
-                          "additionalProperties": {}
                         }
                       },
-                      "required": [
-                        "externalId",
-                        "status",
-                        "title"
-                      ]
-                    }
+                      "scanned": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "listings",
+                      "scanned"
+                    ]
                   },
-                  "scanned": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
+                  {
+                    "type": "object",
+                    "properties": {
+                      "details": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "externalId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "description": {
+                              "type": "string",
+                              "maxLength": 100000
+                            },
+                            "condition": {
+                              "type": "string",
+                              "maxLength": 200
+                            },
+                            "brand": {
+                              "type": "string",
+                              "maxLength": 200
+                            },
+                            "size": {
+                              "type": "string",
+                              "maxLength": 100
+                            },
+                            "category": {
+                              "type": "string",
+                              "maxLength": 500
+                            },
+                            "photoUrls": {
+                              "default": [],
+                              "maxItems": 50,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "format": "uri"
+                              }
+                            },
+                            "listedAt": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                            },
+                            "canMarkSold": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "externalId"
+                          ]
+                        }
+                      },
+                      "unread": {
+                        "default": [],
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "details"
+                    ]
                   }
-                },
-                "required": [
-                  "listings",
-                  "scanned"
                 ]
               }
             }

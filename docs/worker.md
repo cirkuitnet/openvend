@@ -24,12 +24,31 @@ On a phone you can switch to another app for a login code. The sign-in stays ope
 | | |
 |---|---|
 | Import listings, detect sales | Yes. Opens "Your listings", scrolls, reads. Clicks nothing. |
+| Copy descriptions, photos and condition | Yes, slowly. Opens each listing once (below). Clicks nothing. |
 | Mark a listing sold when its item sells elsewhere | Off until you switch it on (below). Until then, an alert asks you to do it. |
 | Delete listings, mark them pending | No. |
 
 Marketplaces may restrict accounts that use automation, and Facebook's terms don't allow it. The
 limits below keep the load small and stop when Facebook objects. They don't make it allowed. That
 risk is yours to weigh.
+
+## Copying the details
+
+"Your listings" shows only titles, prices and covers. Once the first import has reached the end of
+that list, OpenVend opens each unsold listing once and copies its description, all its photos, its
+condition, and its category, brand and size where Facebook has them.
+
+- It fills in what is empty on the item. What someone wrote stays. Photos are added only while
+  the item has none, or just the cover from the import.
+- It opens 10 listings per visit, spread over the day, up to 100 a day. 3,000 listings take a month.
+  The account shows how far it is and when it should be done. Later on, new listings go first.
+- Change the pace or switch it off under **Marketplaces → Settings → Copy descriptions and photos**.
+  That choice appears once the account's worker is new enough.
+- A listing under review waits until you have decided what it belongs to.
+- A page that can't be read is tried three times, a day apart. If none can, an alert tells you.
+- What you change on Facebook after that isn't copied again.
+
+This has only been tested against a stand-in for Facebook.
 
 ## Marking items sold
 
@@ -55,6 +74,7 @@ for Facebook, and clicking may draw more attention to an account than reading do
 | First import | 500 more listings a day, until the end of the list. Each visit is saved as it goes. |
 | Sales check | Every 4 hours, the first 250 listings of the list |
 | Import after that | Once a day, the whole list. This also finds sales further down. |
+| Copying details | Up to 100 listings a day, 10 per visit, 15 to 45 seconds between them. Listings marked sold that day count too. |
 | Marking sold | At most 20 in 24 hours, 10 minutes apart |
 | Photos | One every 15 seconds, one at a time |
 | Quiet hours | 11 PM to 7 AM (time zone: `TZ` in `.env`). What you ask for yourself still runs. |

@@ -11,6 +11,8 @@ export const ASKED_FOR = 5;
 export interface PacingSettings {
   listingsPerDay?: number;
   delistsPerDay?: number;
+  /** 0: don't open listings. */
+  detailsPerDay?: number;
   /** Null: work around the clock. */
   quietHours?: Pacing['quietHours'] | null;
 }
@@ -24,6 +26,7 @@ export function pacingOf(d: MarketplaceDescriptor | undefined, account: Pick<Acc
     ...d.pacing,
     listingsPerDay: s.listingsPerDay ?? d.pacing.listingsPerDay,
     delistsPerDay: s.delistsPerDay ?? d.pacing.delistsPerDay,
+    detailsPerDay: s.detailsPerDay ?? d.pacing.detailsPerDay,
     quietHours: s.quietHours === undefined ? d.pacing.quietHours : s.quietHours,
   };
 }
@@ -42,6 +45,12 @@ export function afterQuiet(quiet: Pacing['quietHours'] | null, at: Date): Date {
   end.setHours(quiet!.to, 0, 0, 0);
   if (end <= at) end.setDate(end.getDate() + 1);
   return end;
+}
+
+/** Time from one visit that reads details to the next, to spread them over the hours that aren't quiet. */
+export function detailsEveryMs(p: Pick<Pacing, 'detailsPerDay' | 'detailsPerVisit'> & { quietHours: Pacing['quietHours'] | null }): number {
+  const quiet = p.quietHours ? (p.quietHours.to - p.quietHours.from + 24) % 24 : 0;
+  return ((24 - quiet) * 3600_000) / Math.ceil(p.detailsPerDay / p.detailsPerVisit);
 }
 
 /** While the first import is under way: when the next batch may start. Null: no need to wait. */

@@ -56,6 +56,26 @@ export type ExternalListing = z.infer<typeof ExternalListing>;
 export type ExternalListingInput = z.input<typeof ExternalListing>;
 
 /**
+ * What a listing's own page says beyond the summary in the seller's list. Browser adapters read
+ * it once per listing. No status: only the list decides what is up or sold.
+ */
+export const ListingDetails = ExternalListing.pick({
+  externalId: true,
+  description: true,
+  condition: true,
+  brand: true,
+  size: true,
+  category: true,
+  photoUrls: true,
+  listedAt: true,
+}).extend({
+  /** Whether the page itself offers to mark the listing sold. */
+  canMarkSold: z.boolean().optional(),
+});
+export type ListingDetails = z.infer<typeof ListingDetails>;
+export type ListingDetailsInput = z.input<typeof ListingDetails>;
+
+/**
  * One sale (order line) of one listing. Identified by (orderId, lineId) per account so that
  * re-reporting the same sale is idempotent. No buyer fields, by design.
  */

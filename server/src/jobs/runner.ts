@@ -126,6 +126,9 @@ export class ServerJobRunner {
       case 'post_listing':
         if (!adapter.postListing) break;
         return adapter.postListing(ctx, JobPayloads.post_listing.parse(payload));
+      case 'read_details':
+        if (!adapter.readDetails) break;
+        return adapter.readDetails(ctx, JobPayloads.read_details.parse(payload));
     }
     throw new AdapterError('unsupported', `${job.marketplace} does not support ${job.type}`);
   }

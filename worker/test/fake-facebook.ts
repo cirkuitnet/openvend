@@ -20,6 +20,10 @@ export interface FakeFacebook {
   answers: string[];
   /** Where "Your listings" sends you instead. */
   sellingPage: string | null;
+  /** Listing pages by id: the data in them, or a path to go to instead. */
+  details: Record<string, Record<string, unknown> | string>;
+  /** Ids of the listing pages that were opened. */
+  opened: string[];
   /** Further pages asked for, by offset. */
   asked: number[];
   close(): Promise<void>;
@@ -32,7 +36,7 @@ const html = (body: string) =>
 
 /** Stands in for Facebook: password, then a code, then "Your listings" with its data in JSON. */
 export async function fakeFacebook(port = 0): Promise<FakeFacebook> {
-  const fb: Omit<FakeFacebook, 'origin' | 'close'> = { posted: [], listings: [], emptyText: true, user: '1000123', pageSize: 20, onMore: null, onSold: null, clicked: [], answers: [], sellingPage: null, asked: [] };
+  const fb: Omit<FakeFacebook, 'origin' | 'close'> = { posted: [], listings: [], emptyText: true, user: '1000123', pageSize: 20, onMore: null, onSold: null, clicked: [], answers: [], sellingPage: null, details: {}, opened: [], asked: [] };
   const server: Server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://x');
     const signedIn = /xs=/.test(req.headers.cookie ?? '');
@@ -66,12 +70,29 @@ export async function fakeFacebook(port = 0): Promise<FakeFacebook> {
       fb.answers.push(url.searchParams.get('answer')!);
       return res.end('{}');
     }
+    if (url.pathname === '/api/graphql/' && url.searchParams.has('data')) return res.end(url.searchParams.get('data')!);
     if (url.pathname === '/api/graphql/') {
       const from = Number(url.searchParams.get('from'));
       fb.asked.push(from);
       const instead = fb.onMore?.(from);
       if (typeof instead === 'number') return res.writeHead(instead).end();
       return res.end(instead ?? JSON.stringify({ data: { nodes: fb.listings.slice(from, from + fb.pageSize) } }));
+    }
+    const item = /^\/marketplace\/item\/(\d+)\/$/.exec(url.pathname)?.[1];
+    if (item) {
+      fb.opened.push(item);
+      const d = fb.details[item];
+      if (typeof d === 'string') return go(d);
+      if (!d) return page("<h1>This listing isn't available anymore</h1>");
+      // The photos come later than the rest, and other people's listings with them.
+      const { listing_photos, ...rest } = d;
+      const other = { id: '999', redacted_description: { text: 'Someone else’s' }, listing_photos: [{ image: { uri: 'https://photos.example/other.jpg' } }] };
+      const late = JSON.stringify({ data: { target: { id: item, listing_photos }, related: [other] } });
+      return page(
+        `<h1>Listing</h1><p>${(rest.redacted_description as { text?: string } | undefined)?.text ?? ''}</p><button>Mark as sold</button>
+         <script type="application/json">${JSON.stringify({ data: { target: { id: item, ...rest }, related: [other] } })}</script>
+         <script>fetch('/api/graphql/?data=' + encodeURIComponent(${JSON.stringify(late)}), { method: 'POST' })</script><div style="height:1500px"></div>`,
+      );
     }
     if (url.pathname === '/marketplace/you/selling' && fb.sellingPage) return go(fb.sellingPage);
     if (url.pathname === '/marketplace/you/selling' || url.pathname === fb.sellingPage) {

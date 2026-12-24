@@ -21,6 +21,7 @@ class Account {
     required this.importProgress,
     required this.posting,
     required this.takeDown,
+    required this.detailsPerDay,
     required this.createdAt,
     this.additionalProperties = const {},
   });
@@ -50,6 +51,9 @@ class Account {
     if (!json.containsKey("takeDown")) {
       throw ArgumentError("Missing required property: takeDown");
     }
+    if (!json.containsKey("detailsPerDay")) {
+      throw ArgumentError("Missing required property: detailsPerDay");
+    }
     return Account(
       id: json["id"] as String,
       marketplace: json["marketplace"] as String,
@@ -69,6 +73,7 @@ class Account {
           : AccountImportProgress.fromJson(json["importProgress"] as Map<String, Object?>),
       posting: Posting.fromJson(json["posting"] as Map<String, Object?>),
       takeDown: json["takeDown"] == null ? null : AccountTakeDown.fromJson(json["takeDown"] as Map<String, Object?>),
+      detailsPerDay: json["detailsPerDay"] as int?,
       createdAt: DateTime.parse(json["createdAt"] as String).toUtc(),
       additionalProperties: {
         for (final entry in json.entries)
@@ -105,6 +110,8 @@ class Account {
 
   final AccountTakeDown? takeDown;
 
+  final int? detailsPerDay;
+
   final DateTime createdAt;
 
   static const _knownKeys = <String>{
@@ -122,6 +129,7 @@ class Account {
     "importProgress",
     "posting",
     "takeDown",
+    "detailsPerDay",
     "createdAt",
   };
 
@@ -144,6 +152,7 @@ class Account {
     "importProgress": this.importProgress?.toJson(),
     "posting": this.posting.toJson(),
     "takeDown": this.takeDown?.toJson(),
+    "detailsPerDay": this.detailsPerDay,
     "createdAt": this.createdAt.toUtc().toIso8601String(),
   };
 }

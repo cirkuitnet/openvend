@@ -77,6 +77,7 @@ lease. Marketplace job types, identical for every adapter:
 | `check_sales` | `accountId`, `since`, `activeExternalIds`, `maxListings?` | `sales: ExternalSale[]`, `statusUpdates[]`, `checkedUntil` |
 | `delist` | `accountId`, `listingId`, `externalId`, `url`, `reason`, `extra` | `outcome: ended / already_ended / sold` |
 | `post_listing` | `accountId`, `itemId`, `title`, `description`, `price`, `quantity`, `photoIds`, item details | `externalId`, `url?`, `extra?` |
+| `read_details` | `accountId`, `externalIds` | `details: ListingDetails[]`, `unread` |
 
 Payload fields that must be fresh (known listing ids, the sales window) are filled in when
 the job is claimed. Schemas: `packages/contract/src/jobs.ts`.
@@ -87,7 +88,7 @@ Failures carry a code. `transient` and `rate_limited` retry with exponential bac
 that account until a human logs in again and resumes it. Leases expire after 5 minutes
 (workers) or 10 (server) unless extended, so a crashed worker doesn't strand jobs.
 
-The scheduler queues `check_sales` and `import_listings` per connected account at each
+The scheduler queues `check_sales`, `import_listings` and `read_details` per connected account at each
 marketplace's pace (eBay: sales 10 min, import 6 h; Facebook: 4 h and 24 h), overridable
 per account. Everything is deduplicated, so several server instances are safe.
 
@@ -98,7 +99,12 @@ A descriptor with `pacing` (Facebook) gets limits. `server/src/jobs/pacing.ts` h
 - Until `import_finished_at` is set, an import may read `import_scanned + listingsPerDay` listings
   from the top, and there is one a day whoever asks. A retry keeps its limit. The first visit that
   reaches the end sets `import_finished_at`; later imports have no limit.
-- `/progress` applies part of an import at once, so an interrupted visit loses nothing.
+- `/progress` applies part of a visit at once, so an interrupted one loses nothing.
+- After the first import, `read_details` opens linked, active listings one by one
+  (`server/src/inventory/details.ts`): `detailsPerVisit` at a time, `detailsPerDay` in 24 hours.
+  Take-downs and posts use up the same allowance, but are never held back by it. `details_read_at` on
+  the listing makes it once; the ids are picked when the visit starts. It isn't queued for a worker
+  that hasn't said it can do it.
 - In quiet hours, only jobs with priority 5 or more are handed out: a person asked for them.
 - Photo jobs carry their marketplace and account. The runner starts one only when the last was
   `photoSeconds` ago, or an hour ago if the photo host answered 429.
@@ -128,7 +134,7 @@ to certain accounts.
 POST /api/worker/jobs/claim      { capabilities: [{ marketplace, jobTypes }], waitSeconds }
                                  → 200 ClaimedJob | 204
 POST /api/worker/jobs/:id/heartbeat  { extendSeconds }
-POST /api/worker/jobs/:id/progress   { listings, scanned }   (imports: saves a part)
+POST /api/worker/jobs/:id/progress   { listings, scanned } or { details, unread }   (saves a part)
 POST /api/worker/jobs/:id/complete   { result }     (validated against the job type's schema)
 POST /api/worker/jobs/:id/fail       { error: { code, message, retryable?, retryAfterSeconds? } }
 ```

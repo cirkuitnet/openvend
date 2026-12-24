@@ -8,6 +8,8 @@ import type {
   MarketplaceJobType,
   PostListingPayload,
   PostListingResult,
+  ReadDetailsPayload,
+  ReadDetailsResultInput,
 } from './jobs.js';
 
 /**
@@ -23,6 +25,12 @@ export interface Pacing {
   listingsPerDay: number;
   /** A sales check reads this many listings from the top. The regular import reads them all. */
   salesCheckListings: number;
+  /**
+   * Open at most this many listings a day to read their details, this many per visit. Listings
+   * taken down or put up the same day count too.
+   */
+  detailsPerDay: number;
+  detailsPerVisit: number;
   /** Wait this long between photo downloads. */
   photoSeconds: number;
   /** Take down at most this many listings in 24 hours, this many minutes apart. */
@@ -59,4 +67,5 @@ export interface MarketplaceActions<Ctx> {
   checkSales?(ctx: Ctx, payload: CheckSalesPayload): Promise<CheckSalesResultInput>;
   delist?(ctx: Ctx, payload: DelistPayload): Promise<DelistResult>;
   postListing?(ctx: Ctx, payload: PostListingPayload): Promise<PostListingResult>;
+  readDetails?(ctx: Ctx, payload: ReadDetailsPayload): Promise<ReadDetailsResultInput>;
 }

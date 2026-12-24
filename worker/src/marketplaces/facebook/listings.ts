@@ -1,54 +1,11 @@
 import type { ExternalListingInput, ListingStatus, Money } from '@openvend/contract';
-import type { Page } from 'playwright';
+import { type Json, PageData, imageOf, isObject } from './page-data.js';
 
-/** Facebook's error code for "Rate limit exceeded", inside a response that says 200. */
-const RATE_LIMITED = 1675004;
-
-type Json = Record<string, unknown>;
-
-const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
-
-/**
- * Collects the seller's listings from the JSON Facebook ships to its own page. The markup is
- * obfuscated and changes often; the data behind it has been steadier. The first listings are
- * in <script type="application/json"> blocks, the rest arrive over /api/graphql on scrolling.
- */
-export class ListingCollector {
+/** Collects the seller's listings, as summed up on "Your listings". */
+export class ListingCollector extends PageData {
   private readonly found = new Map<string, ExternalListingInput>();
   /** Listings that changed since they were last taken, and when. */
   private readonly changed = new Map<string, number>();
-  /** Set when Facebook refuses to go on. */
-  objection: string | null = null;
-
-  listen(page: Page): void {
-    page.on('response', (res) => {
-      if (!res.url().includes('/api/graphql')) return;
-      if (res.status() === 429) this.objection = 'too many requests';
-      void res.text().then(
-        (t) => this.addGraphql(t),
-        () => {},
-      );
-    });
-  }
-
-  async addPage(page: Page): Promise<void> {
-    const blocks = await page.$$eval('script[type="application/json"]', (ss) => ss.map((s) => s.textContent ?? ''));
-    for (const b of blocks) this.addJson(b);
-  }
-
-  /** Several JSON documents, one per line, sometimes behind an anti-hijacking prefix. */
-  addGraphql(text: string): void {
-    for (const line of text.replace(/^for \(;;\);/, '').split('\n')) this.addJson(line);
-  }
-
-  addJson(text: string): void {
-    if (!text.trim()) return;
-    try {
-      this.walk(JSON.parse(text));
-    } catch {
-      // Not every block is JSON we can read.
-    }
-  }
 
   get size(): number {
     return this.found.size;
@@ -82,18 +39,7 @@ export class ListingCollector {
     return [...this.found.values()];
   }
 
-  private walk(node: unknown): void {
-    if (Array.isArray(node)) {
-      for (const n of node) this.walk(n);
-      return;
-    }
-    if (!isObject(node)) return;
-    if (node.code === RATE_LIMITED || node.error === RATE_LIMITED) this.objection = 'too many requests';
-    this.add(node);
-    for (const v of Object.values(node)) this.walk(v);
-  }
-
-  private add(o: Json): void {
+  protected add(o: Json): void {
     if (typeof o.id !== 'string' || !/^\d+$/.test(o.id)) return;
     if (!('marketplace_listing_title' in o || 'is_sold' in o || 'listing_price' in o)) return;
     const prev = this.found.get(o.id);
@@ -102,7 +48,7 @@ export class ListingCollector {
     if (!title) return;
     const status = statusOf(o);
     const price = priceOf(o) ?? prev?.price;
-    const photo = photoOf(o);
+    const photo = imageOf(o.primary_listing_photo);
     const next: ExternalListingInput = {
       externalId: o.id,
       url: `https://www.facebook.com/marketplace/item/${o.id}/`,
@@ -141,10 +87,4 @@ export function parseDollars(text: string): Money | undefined {
   if (/^free$/i.test(text.trim())) return { amountCents: 0, currency: 'USD' };
   const m = /^\$([\d,]+(?:\.\d{1,2})?)$/.exec(text.trim());
   return m ? { amountCents: Math.round(Number(m[1]!.replaceAll(',', '')) * 100), currency: 'USD' } : undefined;
-}
-
-function photoOf(o: Json): string | undefined {
-  const photo = isObject(o.primary_listing_photo) ? o.primary_listing_photo : undefined;
-  const image = photo && isObject(photo.image) ? photo.image : undefined;
-  return typeof image?.uri === 'string' && URL.canParse(image.uri) ? image.uri : undefined;
 }

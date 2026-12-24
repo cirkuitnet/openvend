@@ -207,6 +207,12 @@ export const ImportProgressDto = z.object({
   /** Photos still to download, and when the last should be done. */
   photosLeft: z.number().int(),
   photosDoneAt: nullableDate,
+  /** Listings still to open for their description and photos, those done, and when the last should be. */
+  detailsLeft: z.number().int(),
+  detailsRead: z.number().int(),
+  detailsDoneAt: nullableDate,
+  /** Listings are being opened right now. */
+  detailsRunning: z.boolean(),
 });
 export type ImportProgress = z.infer<typeof ImportProgressDto>;
 
@@ -261,6 +267,8 @@ export const AccountDto = z.object({
   posting: PostingDto,
   /** Marking listings sold when their item sells elsewhere. Null where that isn't a choice, or the worker can't. */
   takeDown: TakeDownDto.nullable(),
+  /** Listings opened a day, at most, to copy their description and photos. 0: off. Null where that can't be done. */
+  detailsPerDay: z.number().int().nullable(),
   createdAt: date,
 }).meta({ id: 'Account' });
 const toPostingDto = (a: Account, queue: PostingQueue): z.infer<typeof PostingDto> => {
@@ -280,6 +288,7 @@ export const toAccountDto = (
   importProgress: ImportProgress | null = null,
   queue: PostingQueue = { waiting: 0, nextAt: null, doneAt: null },
   takeDown: z.infer<typeof TakeDownDto> | null = null,
+  detailsPerDay: number | null = null,
 ): z.infer<typeof AccountDto> => ({
   id: a.id,
   marketplace: a.marketplace,
@@ -295,6 +304,7 @@ export const toAccountDto = (
   importProgress,
   posting: toPostingDto(a, queue),
   takeDown,
+  detailsPerDay,
   createdAt: a.created_at.toISOString(),
 });
 

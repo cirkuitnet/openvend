@@ -7,9 +7,14 @@ import {
   type DelistResult,
   type ImportListingsPayload,
   type ImportListingsResultInput,
+  type ListingDetailsInput,
+  type ReadDetailsPayload,
+  type ReadDetailsResultInput,
 } from '@openvend/contract';
 import type { BrowserAdapter, PageContext } from '../adapter.js';
+import { DetailsCollector } from './details.js';
 import { ListingCollector } from './listings.js';
+import type { PageData } from './page-data.js';
 import { assertUsable, isInterrupted, sessionUser } from './session.js';
 
 /** Thousands of listings take a while at reading pace, but a visit has to end some time. */
@@ -22,12 +27,12 @@ const MAX_PART = 500;
 const YOUR_LISTINGS = '/marketplace/you/selling';
 
 /**
- * Facebook Marketplace. It opens "Your listings", scrolls, and reads. The one thing it clicks is
+ * Facebook Marketplace. It opens "Your listings" or a listing, scrolls, and reads. The one thing it clicks is
  * "Mark as sold", and the questions that follow. It never signs in (a person does, see sign-in.ts).
  */
 export class FacebookAdapter implements BrowserAdapter {
   readonly id = 'facebook';
-  readonly jobTypes = ['import_listings', 'check_sales', 'delist'] as const;
+  readonly jobTypes = ['import_listings', 'check_sales', 'delist', 'read_details'] as const;
 
   constructor(
     private readonly origin = 'https://www.facebook.com',
@@ -147,22 +152,80 @@ export class FacebookAdapter implements BrowserAdapter {
     }
   }
 
+  /** Open listings one after the other, at the pace of someone looking through them. */
+  async readDetails(ctx: PageContext, { externalIds }: ReadDetailsPayload): Promise<ReadDetailsResultInput> {
+    const { page, signal } = ctx;
+    const result = { details: [] as ListingDetailsInput[], unread: [] as string[] };
+    let read = 0;
+    let strange = 0;
+    await this.open(page, '/');
+    await this.pause(3, 7, signal);
+    await this.check(ctx);
+    for (const [i, externalId] of externalIds.entries()) {
+      if (i) await this.pause(15, 45, signal);
+      const details = await this.readOne(ctx, externalId);
+      if (typeof details === 'object') {
+        read++;
+        result.details.push(details);
+      } else {
+        if (details === 'strange') strange++;
+        result.unread.push(externalId);
+      }
+      // Nothing but pages we can't make sense of: Facebook changed them, so don't open more.
+      if (!read && strange >= 3) break;
+      // Saved one by one, so that none is opened twice. The unread wait until it's clear whose fault it is.
+      if (read && (await ctx.reportDetails?.(result.details, result.unread))) Object.assign(result, { details: [], unread: [] });
+    }
+    if (!read && strange) {
+      throw new AdapterError('error', "Couldn't read the details of your listings: Facebook's page looks different than expected.");
+    }
+    return result;
+  }
+
+  private async readOne(ctx: PageContext, externalId: string): Promise<ListingDetailsInput | 'gone' | 'strange'> {
+    const { page, signal } = ctx;
+    const collector = new DetailsCollector(externalId);
+    const stop = collector.listen(page);
+    try {
+      await this.open(page, `/marketplace/item/${externalId}/`);
+      await this.pause(4, 8, signal);
+      await collector.addPage(page);
+      // Down to the description and back, while the rest arrives.
+      for (let i = 0; i < 3; i++) {
+        await page.mouse.wheel(0, 200 + Math.random() * 300);
+        await this.pause(1.5, 4, signal);
+      }
+      const { details } = collector;
+      await this.check(ctx, collector, details?.description);
+      if (!new URL(page.url()).pathname.includes(`/${externalId}`)) return 'gone';
+      if (!details) return (await page.getByText(/isn't available/i).count()) ? 'gone' : 'strange';
+      const canMarkSold = (await page.getByRole('button', { name: /^Mark as sold/ }).count()) > 0;
+      return { ...details, canMarkSold };
+    } finally {
+      stop();
+    }
+  }
+
+  /** Throws when the visit has to stop. `own`: text of the seller's that isn't Facebook speaking. */
+  private async check({ context, page, signal }: PageContext, data?: PageData, own?: string): Promise<void> {
+    signal?.throwIfAborted();
+    if (data?.objection) throw new AdapterError('checkpoint', `Facebook asked to slow down (${data.objection}).`);
+    await assertUsable(context, page, this.origin, own);
+  }
+
   /**
    * Scroll down "Your listings" until there is enough, or no more. The page can only be read from
    * the top, so going further means passing the listings that were read before.
    */
   private async read(
-    { context, page, signal }: PageContext,
+    ctx: PageContext,
     collector: ListingCollector,
     until: { enough(): boolean; everySoOften?(): Promise<void> },
     { fromHome = true } = {},
   ): Promise<'end' | 'stopped' | 'no listings'> {
+    const { page, signal } = ctx;
     collector.listen(page);
-    const check = async () => {
-      signal?.throwIfAborted();
-      if (collector.objection) throw new AdapterError('checkpoint', `Facebook asked to slow down (${collector.objection}).`);
-      await assertUsable(context, page, this.origin);
-    };
+    const check = () => this.check(ctx, collector);
 
     // The home page first, then Marketplace, like a person would.
     if (fromHome) {

@@ -6,6 +6,7 @@ import {
   type JobError,
   type MarketplaceJobType,
   PostListingResult,
+  ReadDetailsResult,
   type ProgressRequest,
   MarketplaceJobType as JobTypeSchema,
 } from '@openvend/contract';
@@ -13,6 +14,7 @@ import { z } from 'zod';
 import { type Database, json } from '../db/index.js';
 import type { ImportStats, Job } from '../db/schema.js';
 import { raiseAlert } from '../inventory/alerts.js';
+import { type DetailsService, NOTHING_TO_READ } from '../inventory/details.js';
 import type { Importer } from '../inventory/importer.js';
 import type { PostingService } from '../inventory/posting.js';
 import type { InventoryService } from '../inventory/service.js';
@@ -47,6 +49,7 @@ export class JobService {
     private readonly inventory: InventoryService,
     private readonly importer: Importer,
     private readonly posting: PostingService,
+    private readonly details: DetailsService,
   ) {}
 
   /**
@@ -99,6 +102,8 @@ export class JobService {
       const post = job.item_id ? await this.posting.payload(account, job.item_id) : null;
       if (!post) throw new AdapterError('not_found', NOT_WANTED);
       payload = post;
+    } else if (job.type === 'read_details') {
+      payload = await this.details.payload(account);
     } else if (job.type === 'delist' && pacing) {
       const listing = await this.db.selectFrom('listing').select('status').where('id', '=', job.listing_id).executeTakeFirst();
       if (!listing || listing.status === 'ended' || listing.status === 'sold') throw new AdapterError('not_found', ALREADY_DOWN);
@@ -110,19 +115,23 @@ export class JobService {
     return payload;
   }
 
-  /** Save part of an import that is still running. Returns false if the caller lost its lease. */
+  /** Save part of a visit that is still running. Returns false if the caller lost its lease. */
   async progress(job: Job, owner: string, part: ProgressRequest): Promise<boolean> {
     return this.db.transaction().execute(async (trx) => {
       const held = await trx
         .selectFrom('job')
         .selectAll()
         .where('id', '=', job.id)
-        .where('type', '=', 'import_listings')
+        .where('type', '=', 'details' in part ? 'read_details' : 'import_listings')
         .where('status', '=', 'running')
         .where('lease_owner', '=', owner)
         .forUpdate()
         .executeTakeFirst();
       if (!held?.account_id) return false;
+      if ('details' in part) {
+        await this.details.apply(trx, held.account_id, part);
+        return true;
+      }
       const stats = await this.importer.apply(
         trx,
         held.account_id,
@@ -220,6 +229,12 @@ export class JobService {
         await this.posting.posted(trx, sent, result);
         return result;
       }
+      case 'read_details': {
+        const result = parse(ReadDetailsResult, raw);
+        await this.details.apply(trx, accountId, result);
+        // The rest is with the listings.
+        return {};
+      }
     }
   }
 
@@ -260,7 +275,8 @@ export class JobService {
       });
       return;
     }
-    if (!final) return;
+    if (!final || error.message === NOTHING_TO_READ) return;
+    if (job.type === 'read_details') await this.details.failed(trx, job);
     if (job.type === 'delist') {
       if (error.message === ALREADY_DOWN) return;
       await raiseAlert(trx, {

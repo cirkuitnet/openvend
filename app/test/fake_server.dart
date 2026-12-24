@@ -104,6 +104,7 @@ Map<String, Object?> accountJson([Map<String, Object?> changes = const {}]) => {
   'importProgress': null,
   'posting': postingJson(),
   'takeDown': null,
+  'detailsPerDay': null,
   'createdAt': _now,
   ...changes,
 };

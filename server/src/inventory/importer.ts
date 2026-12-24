@@ -142,7 +142,7 @@ export class Importer {
         data: json({
           ...prev.data,
           ...stripUndefined(ext),
-          ...(ext.photoUrls.length ? {} : { photoUrls: prev.data.photoUrls ?? [] }),
+          photoUrls: photosOf(prev, ext),
         }),
         last_seen_at: new Date(),
         // Up again, so a "sold" from here on is a sale.
@@ -241,6 +241,12 @@ export class Importer {
       sameImport: true,
     });
   }
+}
+
+/** The list shows only the cover: once the listing's page was read, keep the photos from there. */
+function photosOf(prev: Listing, ext: ExternalListing): string[] {
+  const known = (prev.data.photoUrls as string[] | undefined) ?? [];
+  return !ext.photoUrls.length || (prev.details_read_at && ext.photoUrls.length < known.length) ? known : ext.photoUrls;
 }
 
 function stripUndefined<T extends object>(o: T): Partial<T> {

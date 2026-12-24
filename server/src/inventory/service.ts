@@ -646,7 +646,7 @@ export class InventoryService {
       if (!item) throw new NotFoundError('item');
       const listing = await trx
         .updateTable('listing')
-        .set({ item_id: itemId, link_state: 'linked', match_candidates: json([]), updated_at: new Date() })
+        .set({ item_id: itemId, link_state: 'linked', match_candidates: json([]), ...READ_DETAILS_AGAIN, updated_at: new Date() })
         .where('id', '=', listingId)
         .returningAll()
         .executeTakeFirst();
@@ -667,7 +667,7 @@ export class InventoryService {
       const item = await this.createItem(trx, listing.data as unknown as ExternalListing, listing.status, listing);
       const linked = await trx
         .updateTable('listing')
-        .set({ item_id: item.id, link_state: 'linked', match_candidates: json([]), updated_at: new Date() })
+        .set({ item_id: item.id, link_state: 'linked', match_candidates: json([]), ...READ_DETAILS_AGAIN, updated_at: new Date() })
         .where('id', '=', listingId)
         .returningAll()
         .executeTakeFirstOrThrow();
@@ -733,28 +733,57 @@ export class InventoryService {
   }
 
   /** Photo records (downloaded later by `fetch_photo` jobs) for a marketplace's photo URLs. */
-  private async addPhotosFromUrls(trx: Database, itemId: string, urls: readonly string[], from: ListingSource): Promise<void> {
-    // Paced marketplaces: spaced out by the runner, and none while the account is paused.
-    const paced = this.registry.get(from.marketplace)?.pacing;
-    for (const [position, url] of urls.entries()) {
+  private async addPhotosFromUrls(trx: Database, itemId: string, urls: readonly string[], from: ListingSource, first = 0): Promise<void> {
+    for (const [i, url] of urls.entries()) {
       const photo = await trx
         .insertInto('photo')
-        .values({ item_id: itemId, position, source_url: url })
+        .values({ item_id: itemId, position: first + i, source_url: url })
         .returning('id')
         .executeTakeFirstOrThrow();
-      await this.queue.enqueue(
-        {
-          type: 'fetch_photo',
-          executor: 'server',
-          payload: { photoId: photo.id },
-          ...(paced ? { marketplace: from.marketplace, accountId: from.account_id } : {}),
-          itemId,
-          priority: -5,
-          dedupeKey: `photo:${photo.id}`,
-        },
-        trx,
-      );
+      await this.fetchPhoto(trx, itemId, photo.id, from);
     }
+  }
+
+  private async fetchPhoto(trx: Database, itemId: string, photoId: string, from: ListingSource): Promise<void> {
+    // Paced marketplaces: spaced out by the runner, and none while the account is paused.
+    const paced = this.registry.get(from.marketplace)?.pacing;
+    await this.queue.enqueue(
+      {
+        type: 'fetch_photo',
+        executor: 'server',
+        payload: { photoId },
+        ...(paced ? { marketplace: from.marketplace, accountId: from.account_id } : {}),
+        itemId,
+        priority: -5,
+        dedupeKey: `photo:${photoId}`,
+      },
+      trx,
+    );
+  }
+
+  /**
+   * An import from a list brings only the cover (`known`). Now that the listing's own page showed
+   * all its photos, add the others, unless a person has changed the item's photos since.
+   */
+  async completePhotos(trx: Database, itemId: string, known: readonly string[], urls: readonly string[], from: ListingSource): Promise<void> {
+    const fresh = new Map(urls.map((u) => [photoName(u), u]));
+    const photos = await trx.selectFrom('photo').selectAll().where('item_id', '=', itemId).orderBy('position').execute();
+    for (const p of photos) {
+      // Its address may have expired before its turn to download came.
+      const url = p.source_url && !p.storage_key ? fresh.get(photoName(p.source_url)) : undefined;
+      if (!url) continue;
+      await trx.updateTable('photo').set({ source_url: url }).where('id', '=', p.id).execute();
+      await this.fetchPhoto(trx, itemId, p.id, from);
+    }
+    const [cover] = photos;
+    if (photos.length !== 1 || !cover?.source_url) return;
+    const name = photoName(cover.source_url);
+    if (!fresh.delete(name)) {
+      if (!known.some((u) => photoName(u) === name)) return;
+      // The list shows its own copy of the cover, which comes first on the page.
+      fresh.delete(photoName(urls[0] ?? ''));
+    }
+    await this.addPhotosFromUrls(trx, itemId, [...fresh.values()], from, cover.position + 1);
   }
 
   /**
@@ -802,6 +831,14 @@ export class InventoryService {
       trx,
     );
   }
+}
+
+/** For a listing that gets another item: the photo addresses from its first reading have expired. */
+const READ_DETAILS_AGAIN = { details_read_at: null, details_tries: 0 };
+
+/** What stays the same in a photo's address when the size or the signature in it changes. */
+function photoName(url: string): string {
+  return URL.canParse(url) ? new URL(url).pathname.split('/').at(-1)! : url;
 }
 
 export class NotFoundError extends Error {
