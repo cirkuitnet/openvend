@@ -15,7 +15,7 @@ docker compose up -d
 This pulls `ghcr.io/cirkuitnet/openvend` and `openvend-worker` (x86-64), which CI publishes from
 `main`. The worker is a browser for marketplaces like Facebook: see [docs/worker.md](../docs/worker.md). To update:
 `docker compose pull && docker compose up -d`. To pin a version, set `OPENVEND_VERSION=sha-<commit>`
-in `.env`.
+in `.env`. Pushes that only change docs or the website don't publish images, so pick a commit that did.
 
 To build it from source instead, use `docker compose up -d --build`. That compiles the web app too,
 so it takes several minutes and about 3 GB of free memory.
