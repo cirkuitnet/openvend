@@ -85,16 +85,6 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
     final accounts = ref.watch(accountsProvider).value;
     if (accounts == null || accounts.isEmpty) return const SizedBox.shrink();
     _choices._load(accounts);
-    final marketplaces = ref.watch(marketplacesProvider).value;
-    final unable = marketplaces == null
-        ? const <String>{}
-        : {
-            for (final c in _choices._all)
-              if (c.enabled &&
-                  !c.listed &&
-                  !canPost(marketplaces.where((m) => m.id == c.account.marketplace).firstOrNull))
-                marketplaceName(c.account.marketplace),
-          };
     final canSeparate = _choices._all.any((c) => c.enabled && !c.listed);
     return Card(
       child: Column(
@@ -131,14 +121,6 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
                         })
                       : setState(() => _choices._separate = true),
                 ),
-              ),
-            ),
-          if (unable.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-              child: Text(
-                "OpenVend can't list on ${unable.join(' or ')} by itself yet. It keeps your choices for when it can.",
-                style: context.text.bodySmall,
               ),
             ),
           const SizedBox(height: 12),

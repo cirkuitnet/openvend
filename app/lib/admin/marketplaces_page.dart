@@ -147,9 +147,8 @@ class _AccountCard extends ConsumerWidget {
     });
   }
 
-  String _waiting(Posting p, String name) {
+  String _waiting(Posting p) {
     final items = '${plural(p.waiting, 'item')} waiting to be listed here';
-    if (!canPost(marketplace)) return "$items. OpenVend can't list on $name yet.";
     return ['$items, up to ${p.postsPerDay} a day', if (p.doneAt != null) 'Done ${dayFromNow(p.doneAt!)}'].join('. ');
   }
 
@@ -232,7 +231,7 @@ class _AccountCard extends ConsumerWidget {
             if (account.posting.waiting > 0)
               Padding(
                 padding: const EdgeInsets.only(top: 12, right: 8),
-                child: Text(_waiting(account.posting, name), style: context.text.bodyMedium),
+                child: Text(_waiting(account.posting), style: context.text.bodyMedium),
               ),
             const SizedBox(height: 14),
             Wrap(

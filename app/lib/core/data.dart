@@ -28,9 +28,6 @@ final marketplacesProvider = FutureProvider<List<Marketplace>>(
   (ref) => ref.watch(apiProvider).accounts.listMarketplaces(),
 );
 
-/// Whether OpenVend can put new listings up there itself.
-bool canPost(Marketplace? m) => m?.jobTypes.contains('post_listing') ?? false;
-
 final accountsProvider = FutureProvider<List<Account>>((ref) => ref.watch(apiProvider).accounts.listAccounts());
 
 final importsProvider = FutureProvider.autoDispose.family<List<ImportRun>, String>(

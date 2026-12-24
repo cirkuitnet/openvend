@@ -247,14 +247,6 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (!canPost(widget.marketplace))
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 20),
-                  child: Text(
-                    "OpenVend can't list items on $_name by itself yet. "
-                    'It keeps what you set here and follows it once it can.',
-                  ),
-                ),
               Field(_label, 'Name', required: true),
               section('Prices', [
                 ListenableBuilder(

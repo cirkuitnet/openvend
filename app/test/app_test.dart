@@ -265,7 +265,6 @@ void main() {
       expect(find.widgetWithText(TextFormField, 'Price on Facebook'), findsNothing);
       await t.tap(find.text('Facebook'));
       await t.pumpAndSettle();
-      expect(find.textContaining("OpenVend can't list on Facebook by itself yet"), findsOneWidget);
       await enter(t, 'Price on Facebook', '18');
       await t.pump();
       expect(find.text('Its own price'), findsOneWidget);
@@ -318,7 +317,7 @@ void main() {
       await t.tap(find.text('Wool blanket'));
       await t.pumpAndSettle();
       expect(find.text('Pick a category'), findsOneWidget);
-      expect(find.text("OpenVend can't list on Facebook yet."), findsOneWidget);
+      expect(find.text('Waiting to be listed'), findsOneWidget);
       await t.tap(find.text('Try again'));
       await t.pumpAndSettle();
       expect(server.sent('PATCH /api/items/$itemId'), {

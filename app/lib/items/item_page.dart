@@ -456,9 +456,7 @@ class _PlannedRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final marketplaces = ref.watch(marketplacesProvider).value;
     final name = marketplaceName(choice.marketplace);
-    final able = marketplaces == null || canPost(marketplaces.where((m) => m.id == choice.marketplace).firstOrNull);
     final failed = choice.state == ItemMarketplaceState.failed;
     final (label, detail) = switch (choice.state) {
       ItemMarketplaceState.needsPrice => ('Needs a price', null),
@@ -466,7 +464,6 @@ class _PlannedRow extends ConsumerWidget {
       ItemMarketplaceState.notForSale => ('Not for sale yet', null),
       ItemMarketplaceState.inReview => ('Waiting for you', 'A listing there may be this item. Check it under Review.'),
       ItemMarketplaceState.failed => ("Couldn't be listed", choice.error),
-      _ when !able => ('Not listed', "OpenVend can't list on $name yet."),
       _ => ('Waiting to be listed', null),
     };
     return ListTile(
