@@ -195,6 +195,6 @@ export async function buildApp(services: Services): Promise<{
     app.log,
     config.JOB_CONCURRENCY,
   );
-  const scheduler = new Scheduler(services.db, services.jobs, services.registry, services.posting, app.log);
+  const scheduler = new Scheduler(services.db, services.jobs, services.registry, services.posting, services.inventory, app.log);
   return { app, runner, scheduler };
 }

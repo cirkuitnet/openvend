@@ -49,17 +49,24 @@ export class MarketplaceRegistry {
 }
 
 /**
- * Facebook Marketplace runs in the browser worker (worker/src/marketplaces/facebook). The worker
- * can't take listings down yet; leaving `delist` out makes OpenVend ask a person to do it.
+ * Facebook Marketplace runs in the browser worker (worker/src/marketplaces/facebook). Taking
+ * listings down is off until someone switches it on for an account (inventory/take-down.ts).
  */
 export const facebookDescriptor = {
   id: 'facebook',
   displayName: 'Facebook Marketplace',
   executor: 'worker',
-  jobTypes: ['import_listings', 'check_sales'],
+  jobTypes: ['import_listings', 'check_sales', 'delist'],
   // Slow on purpose: a person checking a few times a day, not a bot.
   salesPollMinutes: 240,
   importPollMinutes: 1440,
   auth: 'browser_session',
-  pacing: { listingsPerDay: 500, salesCheckListings: 250, photoSeconds: 15, quietHours: { from: 23, to: 7 } },
+  pacing: {
+    listingsPerDay: 500,
+    salesCheckListings: 250,
+    photoSeconds: 15,
+    delistsPerDay: 20,
+    delistMinutes: 10,
+    quietHours: { from: 23, to: 7 },
+  },
 } as const satisfies MarketplaceDescriptor;

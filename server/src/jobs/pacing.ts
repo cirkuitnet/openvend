@@ -10,6 +10,7 @@ export const ASKED_FOR = 5;
 
 export interface PacingSettings {
   listingsPerDay?: number;
+  delistsPerDay?: number;
   /** Null: work around the clock. */
   quietHours?: Pacing['quietHours'] | null;
 }
@@ -22,6 +23,7 @@ export function pacingOf(d: MarketplaceDescriptor | undefined, account: Pick<Acc
   return {
     ...d.pacing,
     listingsPerDay: s.listingsPerDay ?? d.pacing.listingsPerDay,
+    delistsPerDay: s.delistsPerDay ?? d.pacing.delistsPerDay,
     quietHours: s.quietHours === undefined ? d.pacing.quietHours : s.quietHours,
   };
 }

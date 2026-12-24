@@ -4,6 +4,7 @@ export 'accounts/accounts_client.dart';
 export 'accounts/models/account.dart';
 export 'accounts/models/account_import_progress.dart';
 export 'accounts/models/account_status.dart';
+export 'accounts/models/account_take_down.dart';
 export 'accounts/models/create_account_request.dart';
 export 'accounts/models/executor.dart';
 export 'accounts/models/import_run.dart';

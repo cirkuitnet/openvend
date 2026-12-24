@@ -33,7 +33,9 @@ beforeEach(() => {
   fb.emptyText = true;
   fb.user = '1000123';
   fb.onMore = null;
-  fb.asked.length = 0;
+  fb.onSold = null;
+  fb.sellingPage = null;
+  fb.asked.length = fb.clicked.length = fb.answers.length = 0;
 });
 
 const until = async (ok: () => boolean) => {
@@ -193,6 +195,60 @@ describe('an account with many listings', () => {
     expect(saved.size).toBeGreaterThanOrEqual(100);
     // It doesn't ask again.
     expect(fb.asked.filter((from) => from >= 200).length).toBeLessThanOrEqual(2);
+  });
+
+  describe('taking a listing down', () => {
+    const delist = (externalId: string, extra: Partial<PageContext> = {}, maxListings = 250) =>
+      run((ctx) => adapter.delist({ ...ctx, ...extra }, { accountId: account, listingId: randomUUID(), externalId, reason: 'sold_elsewhere', maxListings }));
+
+    it('marks that one sold, says it sold elsewhere, and checks', async () => {
+      let acted = 0;
+      expect(await delist('57', { acting: () => void acted++ })).toMatchObject({ outcome: 'ended' });
+      expect(fb.clicked).toEqual(['57']);
+      expect(fb.answers).toEqual(['elsewhere']);
+      expect(acted).toBe(1);
+      expect(fb.listings.filter((l) => l.is_sold).map((l) => l.id)).toEqual(['57', '390']);
+    });
+
+    it('leaves one that sold already alone', async () => {
+      fb.listings[4]!.is_sold = true;
+      expect(await delist('5')).toMatchObject({ outcome: 'sold' });
+      expect(fb.clicked).toEqual([]);
+    });
+
+    it("clicks nothing when it can't be sure which one, or can't find it", async () => {
+      fb.listings[7]!.marketplace_listing_title = 'Thing  5';
+      await expect(delist('5')).rejects.toMatchObject({ code: 'error', message: expect.stringContaining('more than one') });
+      await expect(delist('300', {}, 100)).rejects.toMatchObject({ code: 'not_found' });
+      expect(Math.max(...fb.asked)).toBeLessThan(140);
+      expect(fb.clicked).toEqual([]);
+    });
+
+    it("doesn't take the click for proof", async () => {
+      fb.onSold = () => {};
+      await expect(delist('5')).rejects.toMatchObject({ code: 'transient' });
+      expect(fb.clicked).toEqual(['5']);
+    });
+
+    it('stops at a warning after the click', async () => {
+      fb.onSold = () => void (fb.sellingPage = '/checkpoint/1/');
+      await expect(delist('5')).rejects.toMatchObject({ code: 'checkpoint' });
+    });
+
+    it('clicks nothing once called off', async () => {
+      const stop = new AbortController();
+      const acting = () => {
+        stop.abort(new Error('called off'));
+        stop.signal.throwIfAborted();
+      };
+      await expect(delist('5', { acting })).rejects.toThrow('called off');
+      expect(fb.clicked).toEqual([]);
+    });
+  });
+
+  it("doesn't take another page for the list", async () => {
+    fb.sellingPage = '/marketplace/seller';
+    await expect(importing({})).rejects.toMatchObject({ code: 'error', message: expect.stringContaining('a different page') });
   });
 
   it('makes way when told to', async () => {

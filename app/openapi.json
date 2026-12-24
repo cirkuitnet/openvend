@@ -908,6 +908,24 @@
           "posting": {
             "$ref": "#/components/schemas/Posting"
           },
+          "takeDown": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "perDay": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "enabled",
+              "perDay"
+            ]
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -928,6 +946,7 @@
           "listingEstimate",
           "importProgress",
           "posting",
+          "takeDown",
           "createdAt"
         ]
       },
@@ -3648,6 +3667,14 @@
                         "minimum": 1,
                         "maximum": 250
                       },
+                      "takeDown": {
+                        "type": "boolean"
+                      },
+                      "delistsPerDay": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100
+                      },
                       "postHours": {
                         "type": "object",
                         "properties": {
@@ -4663,6 +4690,9 @@
                         "minimum": 0,
                         "exclusiveMinimum": true,
                         "maximum": 86400
+                      },
+                      "acted": {
+                        "type": "boolean"
                       }
                     },
                     "required": [

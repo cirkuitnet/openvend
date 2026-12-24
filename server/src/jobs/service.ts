@@ -18,7 +18,7 @@ import type { PostingService } from '../inventory/posting.js';
 import type { InventoryService } from '../inventory/service.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { nextBatchAt, pacingOf } from './pacing.js';
-import type { JobQueue } from './queue.js';
+import { ALREADY_DOWN, type JobQueue, mayHaveActed } from './queue.js';
 
 /** Re-read window for sale checks, so a sale reported slightly late isn't skipped. */
 const SALES_OVERLAP_MS = 15 * 60_000;
@@ -99,6 +99,10 @@ export class JobService {
       const post = job.item_id ? await this.posting.payload(account, job.item_id) : null;
       if (!post) throw new AdapterError('not_found', NOT_WANTED);
       payload = post;
+    } else if (job.type === 'delist' && pacing) {
+      const listing = await this.db.selectFrom('listing').select('status').where('id', '=', job.listing_id).executeTakeFirst();
+      if (!listing || listing.status === 'ended' || listing.status === 'sold') throw new AdapterError('not_found', ALREADY_DOWN);
+      payload = { ...payload, maxListings: pacing.salesCheckListings };
     } else {
       return payload;
     }
@@ -206,7 +210,7 @@ export class JobService {
       }
       case 'delist': {
         const result = parse(DelistResult, raw);
-        if (job.listing_id) await this.inventory.applyDelistResult(trx, job.listing_id, result, job.id);
+        if (job.listing_id) await this.inventory.applyDelistResult(trx, job.listing_id, result, job);
         return result;
       }
       case 'post_listing': {
@@ -258,9 +262,10 @@ export class JobService {
     }
     if (!final) return;
     if (job.type === 'delist') {
+      if (error.message === ALREADY_DOWN) return;
       await raiseAlert(trx, {
         kind: 'delist_failed',
-        message: `Couldn't delist a listing on ${job.marketplace}: ${error.message}. It is still up; remove it by hand.`,
+        message: `Couldn't delist a listing on ${job.marketplace}: ${error.message.replace(/\.$/, '')}. ${mayHaveActed(job) ? 'It may still be up: check, and' : 'It is still up;'} remove it by hand.`,
         accountId: job.account_id,
         itemId: job.item_id,
         listingId: job.listing_id,

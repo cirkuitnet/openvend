@@ -24,11 +24,29 @@ On a phone you can switch to another app for a login code. The sign-in stays ope
 | | |
 |---|---|
 | Import listings, detect sales | Yes. Opens "Your listings", scrolls, reads. Clicks nothing. |
-| Take a listing down | Not yet. When an item sells elsewhere, OpenVend raises an alert asking you to do it. |
+| Mark a listing sold when its item sells elsewhere | Off until you switch it on (below). Until then, an alert asks you to do it. |
+| Delete listings, mark them pending | No. |
 
 Marketplaces may restrict accounts that use automation, and Facebook's terms don't allow it. The
 limits below keep the load small and stop when Facebook objects. They don't make it allowed. That
 risk is yours to weigh.
+
+## Marking items sold
+
+When an item sells on another marketplace, OpenVend can click **Mark as sold** on Facebook for you.
+That hides the listing from buyers. You can undo it on Facebook with **Mark as available**.
+
+Switch it on per account: **Marketplaces → Settings → When an item sells elsewhere**. The switch
+appears once the account's worker is new enough. So far this has only been tested against a stand-in
+for Facebook, and clicking may draw more attention to an account than reading does.
+
+- The worker finds the listing by its id, clicks, and opens the list again to check.
+- It leaves the click to you, with an alert, when two unsold listings have the same title, when the
+  listing isn't among the first 250, or when it can't confirm that it worked.
+- Archiving an item, or choosing **Take down** for one that didn't sell, still raises an alert: the
+  listing would wrongly say "sold".
+- If you mark it sold on Facebook yourself after an alert, OpenVend doesn't count that as another sale.
+- If the sale falls through, OpenVend tells you where to put the item back up. It doesn't do that itself.
 
 ## Going easy on Facebook
 
@@ -37,6 +55,7 @@ risk is yours to weigh.
 | First import | 500 more listings a day, until the end of the list. Each visit is saved as it goes. |
 | Sales check | Every 4 hours, the first 250 listings of the list |
 | Import after that | Once a day, the whole list. This also finds sales further down. |
+| Marking sold | At most 20 in 24 hours, 10 minutes apart |
 | Photos | One every 15 seconds, one at a time |
 | Quiet hours | 11 PM to 7 AM (time zone: `TZ` in `.env`). What you ask for yourself still runs. |
 

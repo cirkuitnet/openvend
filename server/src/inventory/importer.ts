@@ -145,6 +145,8 @@ export class Importer {
           ...(ext.photoUrls.length ? {} : { photoUrls: prev.data.photoUrls ?? [] }),
         }),
         last_seen_at: new Date(),
+        // Up again, so a "sold" from here on is a sale.
+        ...(ext.status === 'active' ? { taken_down_at: null } : {}),
         updated_at: new Date(),
         ...(ext.quantity !== undefined && ext.status === prev.status ? { quantity: ext.quantity } : {}),
         ...(ext.listedAt ? { listed_at: ext.listedAt } : {}),
@@ -153,9 +155,9 @@ export class Importer {
       .execute();
     stats.updated++;
     if (ext.status !== prev.status) {
-      if (ext.status === 'sold') stats.sold++;
+      const news = await this.inventory.applyStatusUpdate(trx, prev, ext.status, source);
+      if (ext.status === 'sold' && news) stats.sold++;
       if (ext.status === 'ended') stats.ended++;
-      await this.inventory.applyStatusUpdate(trx, prev, ext.status, source);
     }
   }
 

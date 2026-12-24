@@ -235,6 +235,13 @@ export interface PostingQueue {
   doneAt: Date | null;
 }
 
+// No id, as for ImportProgressDto.
+const TakeDownDto = z.object({
+  enabled: z.boolean(),
+  /** At most this many in 24 hours. */
+  perDay: z.number().int(),
+});
+
 export const AccountDto = z.object({
   id: z.uuid(),
   marketplace: z.string(),
@@ -252,6 +259,8 @@ export const AccountDto = z.object({
   /** The first import on a marketplace that is read slowly. Null when there is none, or it is done. */
   importProgress: ImportProgressDto.nullable(),
   posting: PostingDto,
+  /** Marking listings sold when their item sells elsewhere. Null where that isn't a choice, or the worker can't. */
+  takeDown: TakeDownDto.nullable(),
   createdAt: date,
 }).meta({ id: 'Account' });
 const toPostingDto = (a: Account, queue: PostingQueue): z.infer<typeof PostingDto> => {
@@ -270,6 +279,7 @@ export const toAccountDto = (
   a: Account,
   importProgress: ImportProgress | null = null,
   queue: PostingQueue = { waiting: 0, nextAt: null, doneAt: null },
+  takeDown: z.infer<typeof TakeDownDto> | null = null,
 ): z.infer<typeof AccountDto> => ({
   id: a.id,
   marketplace: a.marketplace,
@@ -284,6 +294,7 @@ export const toAccountDto = (
   listingEstimate: a.listing_estimate,
   importProgress,
   posting: toPostingDto(a, queue),
+  takeDown,
   createdAt: a.created_at.toISOString(),
 });
 

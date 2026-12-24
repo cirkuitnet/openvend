@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type { Database } from '../db/index.js';
+import type { InventoryService } from '../inventory/service.js';
 import type { PostingService } from '../inventory/posting.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { nextBatchAt } from './pacing.js';
@@ -21,6 +22,7 @@ export class Scheduler {
     private readonly jobs: JobService,
     private readonly registry: MarketplaceRegistry,
     private readonly posting: PostingService,
+    private readonly inventory: InventoryService,
     private readonly log: FastifyBaseLogger,
     private readonly intervalMs = 60_000,
   ) {}
@@ -63,6 +65,7 @@ export class Scheduler {
           if ((await this.jobs.enqueueForAccount(a.id, 'check_sales'))?.created) enqueued++;
         }
       }
+      if (d.executor === 'worker') await this.inventory.handBackTakeDowns(a);
       if (await this.posting.postNext(a, d, now)) enqueued++;
       if (d.jobTypes.includes('import_listings')) {
         // A first import in daily batches keeps going, however rarely regular imports run.

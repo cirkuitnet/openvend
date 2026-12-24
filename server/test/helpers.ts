@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import pg from 'pg';
 import { type Services, buildApp, createServices } from '../src/app.js';
 import { type Config, loadConfig } from '../src/config.js';
-import { facebookDescriptor } from '../src/marketplaces/registry.js';
 import { type Database, createDb, migrateToLatest } from '../src/db/index.js';
 
 /**
@@ -60,10 +59,7 @@ export async function testConfig(overrides: Record<string, string> = {}): Promis
 }
 
 export async function testServices(db: Database, fetchImpl: typeof fetch, overrides: Record<string, string> = {}): Promise<Services> {
-  const services = createServices(await testConfig(overrides), db, fetchImpl);
-  // The real worker can't delist yet; the delist flow is tested as if it could.
-  services.registry.registerWorkerMarketplace({ ...facebookDescriptor, jobTypes: ['import_listings', 'check_sales', 'delist'] });
-  return services;
+  return createServices(await testConfig(overrides), db, fetchImpl);
 }
 
 export async function testApp(services: Services) {
@@ -212,6 +208,16 @@ export async function seedEbayAccount(s: Services, opts: { accessExpired?: boole
     })
     .returningAll()
     .executeTakeFirstOrThrow();
+}
+
+/** A worker that can do this on Facebook. */
+export async function seedWorker(s: Services, jobTypes = ['import_listings', 'check_sales', 'delist']): Promise<string> {
+  const { id } = await s.db
+    .insertInto('worker')
+    .values({ name: 'Browser', kind: 'browser', token_hash: randomBytes(8).toString('hex'), capabilities: JSON.stringify([{ marketplace: 'facebook', jobTypes }]) })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return id;
 }
 
 export async function seedFacebookAccount(s: Services) {

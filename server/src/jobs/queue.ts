@@ -35,6 +35,16 @@ export interface ClaimFilter {
   quietAccountIds?: readonly string[];
   /** Marketplaces whose last photo download was too recent for another. */
   photosWaitFor?: readonly string[];
+  /** Accounts that took enough listings down for now. */
+  delistsWaitFor?: readonly string[];
+}
+
+/** Why a take-down was dropped before a visit: the listing had sold or ended by itself. */
+export const ALREADY_DOWN = 'No longer up';
+
+/** Did an earlier try of this job fail after it may have changed something on the marketplace? */
+export function mayHaveActed(job: Pick<Job, 'error'>): boolean {
+  return (job.error as { acted?: boolean } | null)?.acted === true;
 }
 
 /** Backoff for retryable failures: 30s, 2m, 8m, 32m, ... capped at 6h. */
@@ -124,6 +134,7 @@ export class JobQueue {
           ${filter.workerId ? sql`AND (a.worker_id IS NULL OR a.worker_id = ${filter.workerId})` : sql``}
           ${filter.quietAccountIds?.length ? sql`AND (j.priority >= ${ASKED_FOR} OR j.account_id <> ALL(${[...filter.quietAccountIds]}::uuid[]))` : sql``}
           ${filter.photosWaitFor?.length ? sql`AND NOT (j.type = 'fetch_photo' AND j.marketplace IS NOT NULL AND j.marketplace = ANY(${[...filter.photosWaitFor]}::text[]))` : sql``}
+          ${filter.delistsWaitFor?.length ? sql`AND NOT (j.type = 'delist' AND j.account_id = ANY(${[...filter.delistsWaitFor]}::uuid[]))` : sql``}
           ${
             filter.executor === 'worker'
               ? sql`AND NOT EXISTS (
@@ -210,7 +221,7 @@ export class JobQueue {
       .updateTable('job')
       .set({
         status: final ? 'failed' : 'queued',
-        error: json(error),
+        error: json(mayHaveActed(current) ? { ...error, acted: true } : error),
         lease_owner: null,
         lease_expires_at: null,
         run_after: final ? current.run_after : new Date(Date.now() + delay * 1000),
@@ -229,7 +240,7 @@ export class JobQueue {
       UPDATE job SET
         status = CASE WHEN attempts >= max_attempts THEN 'failed'::job_status ELSE 'queued'::job_status END,
         finished_at = CASE WHEN attempts >= max_attempts THEN now() ELSE NULL END,
-        error = ${json({ code: 'transient', message: 'Lease expired before the job finished' })}::jsonb,
+        error = ${json({ code: 'transient', message: 'Lease expired before the job finished', acted: true })}::jsonb,
         lease_owner = NULL,
         lease_expires_at = NULL,
         updated_at = now()
@@ -260,6 +271,17 @@ export class JobQueue {
       LIMIT 1
     `.execute(this.db);
     return recent.rows.length > 0;
+  }
+
+  /** Has this account taken enough listings down for the last 24 hours, or one just now? Tries count. */
+  async delistsTooSoon(accountId: string, perDay: number, everyMinutes: number): Promise<boolean> {
+    const { rows } = await sql<{ today: string; recent: string }>`
+      SELECT count(*) AS today, count(*) FILTER (WHERE updated_at > now() - make_interval(mins => ${everyMinutes})) AS recent
+      FROM job
+      WHERE type = 'delist' AND account_id = ${accountId} AND attempts > 0 AND updated_at > now() - interval '24 hours'
+        AND error->>'message' IS DISTINCT FROM ${ALREADY_DOWN}
+    `.execute(this.db);
+    return Number(rows[0]!.today) >= perDay || Number(rows[0]!.recent) > 0;
   }
 
   async cancel(jobId: string): Promise<Job | null> {

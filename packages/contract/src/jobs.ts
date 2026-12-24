@@ -46,6 +46,8 @@ export const DelistPayload = z.object({
   reason: DelistReason,
   /** Adapter extras stored at import time (ExternalListing.extra). */
   extra: z.record(z.string(), z.unknown()).optional(),
+  /** Look for the listing among this many from the top of the list. Absent: in all of them. */
+  maxListings: z.number().int().positive().optional(),
 });
 export type DelistPayload = z.infer<typeof DelistPayload>;
 
@@ -163,6 +165,11 @@ export const JobError = z.object({
   retryable: z.boolean().optional(),
   /** Seconds to wait before a retry (rate limits). */
   retryAfterSeconds: z.number().int().positive().max(86_400).optional(),
+  /**
+   * The worker had begun changing the listing when this failed, so the change may have gone
+   * through. A retry that finds the listing sold then takes it for its own work, not a sale.
+   */
+  acted: z.boolean().optional(),
 });
 export type JobError = z.infer<typeof JobError>;
 

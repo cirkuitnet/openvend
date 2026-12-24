@@ -43,7 +43,8 @@ it('drops a job the server took back, and hands one back when a sign-in needs th
   });
   const calledOff = '00000000-0000-4000-8000-000000000001';
   const interrupted = '00000000-0000-4000-8000-000000000002';
-  const queue = [job(calledOff), job(interrupted)];
+  const clicked = '00000000-0000-4000-8000-000000000003';
+  const queue = [job(calledOff), job(clicked), job(interrupted)];
   const posts: [string, unknown][] = [];
   const server = createServer(async (req, res) => {
     let body = '';
@@ -68,8 +69,12 @@ it('drops a job the server took back, and hands one back when a sign-in needs th
     jobTypes: ['import_listings'],
     signInUrl: '',
     signedInUser: async () => null,
-    async importListings({ signal, report }) {
-      if (++visits === 2) setTimeout(() => loop.makeWay(), 50);
+    async importListings({ signal, report, acting }) {
+      if (++visits === 2) {
+        acting!();
+        throw new Error('Lost the page');
+      }
+      if (visits === 3) setTimeout(() => loop.makeWay(), 50);
       await report!([], visits);
       if (!signal!.aborted) await new Promise((r) => signal!.addEventListener('abort', r));
       throw new Error('Target closed');
@@ -77,7 +82,7 @@ it('drops a job the server took back, and hands one back when a sign-in needs th
   };
   const loop: JobLoop = new JobLoop(config, browsers, new Map([['stub', adapter]]), () => false);
   const running = loop.start();
-  while (!posts.some(([path]) => path.endsWith('/fail'))) await new Promise((r) => setTimeout(r, 50));
+  while (!posts.some(([path]) => path === `${interrupted}/fail`)) await new Promise((r) => setTimeout(r, 50));
   loop.stop();
   await running;
   server.closeAllConnections();
@@ -85,7 +90,9 @@ it('drops a job the server took back, and hands one back when a sign-in needs th
 
   expect(posts).toEqual([
     [`${calledOff}/progress`, { listings: [], scanned: 1 }],
-    [`${interrupted}/progress`, { listings: [], scanned: 2 }],
-    [`${interrupted}/fail`, { error: expect.objectContaining({ code: 'transient', retryAfterSeconds: 600 }) }],
+    // It may have changed something before it failed; the next one didn't.
+    [`${clicked}/fail`, { error: { code: 'error', message: 'Lost the page', acted: true } }],
+    [`${interrupted}/progress`, { listings: [], scanned: 3 }],
+    [`${interrupted}/fail`, { error: { code: 'transient', message: 'Interrupted by a sign-in.', retryable: true, retryAfterSeconds: 600 } }],
   ]);
 });

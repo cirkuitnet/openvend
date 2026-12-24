@@ -71,6 +71,9 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
   late bool _quiet =
       !widget.account.settings.containsKey('quietHours') || widget.account.settings['quietHours'] != null;
   late final bool _wasQuiet = _quiet;
+  late final _takeDown = widget.account.takeDown;
+  late bool _markSold = _takeDown?.enabled ?? false;
+  late int _takeDownsPerDay = _takeDown?.perDay ?? 20;
 
   bool _edited = false;
   bool _busy = false;
@@ -145,6 +148,8 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                 salesPollMinutes: _sales,
                 importPollMinutes: _import,
                 listingsPerDay: _api ? null : _importPerDay,
+                takeDown: _takeDown == null ? null : _markSold,
+                delistsPerDay: _takeDown == null ? null : _takeDownsPerDay,
                 // Only when switched: someone may have set other hours through the API.
                 quietHours: _api || _quiet == _wasQuiet
                     ? null
@@ -297,6 +302,24 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                   ],
                 ),
               ]),
+              if (_takeDown != null)
+                section('When an item sells elsewhere', [
+                  _toggle(
+                    'Mark it sold on $_name',
+                    'OpenVend clicks "Mark as sold" for you, in its own browser. $_name may restrict accounts that '
+                        'use automation. While this is off, an alert asks you to do it.',
+                    _markSold,
+                    (v) => _markSold = v,
+                  ),
+                  if (_markSold)
+                    _number(
+                      'At most',
+                      _takeDownsPerDay,
+                      [5, 10, 20, 40],
+                      (n) => '$n a day',
+                      (v) => _takeDownsPerDay = v,
+                    ),
+                ]),
               section('Checking $_name', [
                 _number(
                   'Check for sales',

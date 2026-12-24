@@ -328,6 +328,32 @@ void main() {
       });
     });
 
+    testWidgets('marking things sold elsewhere is offered where the worker can, and starts off', (t) async {
+      server
+        ..on('GET /api/accounts', [
+          accountJson({
+            'marketplace': 'facebook',
+            'takeDown': {'enabled': false, 'perDay': 20},
+          }),
+        ])
+        ..on('PATCH /api/accounts/$accountId', accountJson());
+      await t.pumpApp(server, size: const Size(1200, 2000));
+      await t.tap(find.text('Marketplaces'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Settings').first);
+      await t.pumpAndSettle();
+      final toggle = find.widgetWithText(SwitchListTile, 'Mark it sold on Facebook');
+      expect(t.widget<SwitchListTile>(toggle).value, isFalse);
+      expect(find.text('20 a day'), findsNothing);
+      await t.tap(find.descendant(of: toggle, matching: find.byType(Switch)));
+      await t.pumpAndSettle();
+      expect(find.text('20 a day'), findsOneWidget);
+      await t.tap(find.text('Save'));
+      await t.pumpAndSettle();
+      final settings = (server.sent('PATCH /api/accounts/$accountId')! as Map)['settings'];
+      expect(settings, allOf(containsPair('takeDown', true), containsPair('delistsPerDay', 20)));
+    });
+
     testWidgets('each account has settings of its own', (t) async {
       server.on('PATCH /api/accounts/$accountId', accountJson());
       await t.pumpApp(server, size: const Size(1200, 2000));

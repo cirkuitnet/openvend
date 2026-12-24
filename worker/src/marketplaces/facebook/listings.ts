@@ -58,6 +58,10 @@ export class ListingCollector {
     return this.found.has(externalId);
   }
 
+  get(externalId: string): ExternalListingInput | undefined {
+    return this.found.get(externalId);
+  }
+
   /**
    * Listings found or changed since the last call. Leaves out those from the last `settleMs`:
    * a listing arrives in pieces, and the rest may be on its way.

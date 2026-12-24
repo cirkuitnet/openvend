@@ -13,6 +13,13 @@ export interface FakeFacebook {
   pageSize: number;
   /** Called for each further page. A string replaces the answer; a number is a status. */
   onMore: ((offset: number) => string | number | undefined) | null;
+  /** What the "Mark as sold" button does, given the listing's id. By default it does that. */
+  onSold: ((id: string) => void) | null;
+  /** Ids whose button was clicked, and the answers given to the question that follows. */
+  clicked: string[];
+  answers: string[];
+  /** Where "Your listings" sends you instead. */
+  sellingPage: string | null;
   /** Further pages asked for, by offset. */
   asked: number[];
   close(): Promise<void>;
@@ -25,7 +32,7 @@ const html = (body: string) =>
 
 /** Stands in for Facebook: password, then a code, then "Your listings" with its data in JSON. */
 export async function fakeFacebook(port = 0): Promise<FakeFacebook> {
-  const fb: Omit<FakeFacebook, 'origin' | 'close'> = { posted: [], listings: [], emptyText: true, user: '1000123', pageSize: 20, onMore: null, asked: [] };
+  const fb: Omit<FakeFacebook, 'origin' | 'close'> = { posted: [], listings: [], emptyText: true, user: '1000123', pageSize: 20, onMore: null, onSold: null, clicked: [], answers: [], sellingPage: null, asked: [] };
   const server: Server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://x');
     const signedIn = /xs=/.test(req.headers.cookie ?? '');
@@ -48,6 +55,17 @@ export async function fakeFacebook(port = 0): Promise<FakeFacebook> {
          <input name="pass" type="password" placeholder="Password"><button>Log in</button></form>`,
       );
     }
+    if (url.pathname === '/api/graphql/' && url.searchParams.has('sold')) {
+      const id = url.searchParams.get('sold')!;
+      fb.clicked.push(id);
+      if (fb.onSold) fb.onSold(id);
+      else fb.listings.find((l) => l.id === id)!.is_sold = true;
+      return res.end('{}');
+    }
+    if (url.pathname === '/api/graphql/' && url.searchParams.has('answer')) {
+      fb.answers.push(url.searchParams.get('answer')!);
+      return res.end('{}');
+    }
     if (url.pathname === '/api/graphql/') {
       const from = Number(url.searchParams.get('from'));
       fb.asked.push(from);
@@ -55,20 +73,47 @@ export async function fakeFacebook(port = 0): Promise<FakeFacebook> {
       if (typeof instead === 'number') return res.writeHead(instead).end();
       return res.end(instead ?? JSON.stringify({ data: { nodes: fb.listings.slice(from, from + fb.pageSize) } }));
     }
-    if (url.pathname === '/marketplace/you/selling') {
+    if (url.pathname === '/marketplace/you/selling' && fb.sellingPage) return go(fb.sellingPage);
+    if (url.pathname === '/marketplace/you/selling' || url.pathname === fb.sellingPage) {
       return page(
         `<h1>Your listings</h1><script type="application/json">${JSON.stringify({ data: { nodes: fb.listings.slice(0, fb.pageSize) } })}</script>
          <main></main><script>
            const main = document.querySelector('main');
-           const show = (n) => { for (let i = 0; i < n; i++) main.insertAdjacentHTML('beforeend', '<div style="height:120px">A listing</div>'); };
+           const post = (q) => fetch('/api/graphql/?' + new URLSearchParams(q), { method: 'POST' });
+           const ask = () => {
+             const d = document.createElement('div');
+             d.setAttribute('role', 'dialog');
+             d.style = 'position:fixed;top:100px;left:100px;background:#fff;padding:40px';
+             d.innerHTML = '<p>Did you sell this item?</p><label><input type="radio" name="a" value="here">Yes, sold on Facebook</label>' +
+               '<label><input type="radio" name="a" value="elsewhere">Yes, sold elsewhere</label><button type="button">Next</button>';
+             document.body.append(d);
+             d.querySelector('button').onclick = () => {
+               post({ answer: d.querySelector('input:checked').value });
+               d.innerHTML = '<button type="button">Done</button>';
+               d.querySelector('button').onclick = () => d.remove();
+             };
+           };
+           const card = (l) => {
+             const div = document.createElement('div');
+             div.style.height = '120px';
+             div.append(l.marketplace_listing_title);
+             if (!l.is_sold) {
+               const b = document.createElement('button');
+               b.textContent = 'Mark as sold';
+               b.setAttribute('aria-label', 'Mark as sold ' + l.marketplace_listing_title);
+               b.onclick = async () => { await post({ sold: l.id }); ask(); };
+               div.append(b);
+             }
+             main.append(div);
+           };
            let shown = Math.min(${fb.pageSize}, ${fb.listings.length}), busy = false;
-           show(shown);
+           JSON.parse(document.querySelector('script[type="application/json"]').textContent).data.nodes.forEach(card);
            addEventListener('scroll', async () => {
              if (busy || shown >= ${fb.listings.length} || scrollY + innerHeight < document.body.scrollHeight - 1200) return;
              busy = true;
              const r = await fetch('/api/graphql/?from=' + shown, { method: 'POST' });
              const nodes = r.ok ? (await r.json()).data?.nodes ?? [] : [];
-             show(nodes.length);
+             nodes.forEach(card);
              shown += nodes.length;
              busy = false;
            });

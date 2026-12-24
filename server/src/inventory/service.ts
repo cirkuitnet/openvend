@@ -7,10 +7,11 @@ import type {
   ListingStatus,
 } from '@openvend/contract';
 import { type Database, json } from '../db/index.js';
-import type { Item, ItemUpdate, Listing, SaleSource } from '../db/schema.js';
-import type { JobQueue } from '../jobs/queue.js';
+import type { Account, Item, ItemUpdate, Job, Listing, SaleSource } from '../db/schema.js';
+import { type JobQueue, mayHaveActed } from '../jobs/queue.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { listingReviewed, raiseAlert, resolveAlerts } from './alerts.js';
+import { takesDown } from './take-down.js';
 import { htmlToText } from '../lib/text.js';
 
 export interface ManualSaleInput {
@@ -327,7 +328,7 @@ export class InventoryService {
         .where('type', '=', 'delist')
         .where('item_id', '=', item.id)
         .where('status', '=', 'queued')
-        .returning('listing_id')
+        .returning(['listing_id', 'error'])
         .execute();
       done.delistsCalledOff = pending.length;
       const called = pending.map((j) => j.listing_id).filter((id): id is string => !!id);
@@ -337,6 +338,11 @@ export class InventoryService {
           .set({ delist_requested_at: null, updated_at: new Date() })
           .where('id', 'in', called)
           .execute();
+      }
+      // One that failed halfway may have come down all the same.
+      const maybeDown = pending.filter(mayHaveActed).map((j) => j.listing_id).filter((id): id is string => !!id);
+      if (maybeDown.length) {
+        await trx.updateTable('listing').set({ taken_down_at: new Date() }).where('id', 'in', maybeDown).execute();
       }
       // Listings to put back up: the ones delisted since the sale, and the ones OpenVend asked
       // you to take down by hand (those reminders no longer apply).
@@ -351,10 +357,11 @@ export class InventoryService {
       await resolveAlerts(trx, { kinds: ['manual_delist'], itemId: item.id });
       const byHandIds = [...new Set(byHand.map((a) => a.listing_id!))];
       if (byHandIds.length) {
-        // No longer waiting to come down (this also brings back its take-down action).
+        // No longer waiting to come down (this also brings back its take-down action). Whether it
+        // did is unknown until the listing is read again.
         await trx
           .updateTable('listing')
-          .set({ delist_requested_at: null, updated_at: new Date() })
+          .set({ delist_requested_at: null, taken_down_at: new Date(), updated_at: new Date() })
           .where('id', 'in', byHandIds)
           .where('delist_requested_at', 'is not', null)
           .execute();
@@ -425,8 +432,9 @@ export class InventoryService {
         .set({ delist_requested_at: new Date(), updated_at: new Date() })
         .where('id', '=', l.id)
         .execute();
-      const descriptor = this.registry.get(l.marketplace);
-      if (descriptor && this.registry.supports(l.marketplace, 'delist')) {
+      const account = await trx.selectFrom('marketplace_account').selectAll().where('id', '=', l.account_id).executeTakeFirstOrThrow();
+      const descriptor = await takesDown(trx, this.registry, account, opts.reason);
+      if (descriptor) {
         const payload: DelistPayload = {
           accountId: l.account_id,
           listingId: l.id,
@@ -444,28 +452,63 @@ export class InventoryService {
             itemId: item.id,
             listingId: l.id,
             payload,
-            priority: 10,
+            // Through an API right away. In a browser it waits out the quiet hours, but goes first after.
+            ...(descriptor.pacing ? { priority: 1, maxAttempts: 3 } : { priority: 10 }),
             dedupeKey: `delist:${l.id}`,
           },
           trx,
         );
         jobs++;
       } else {
-        await raiseAlert(trx, {
-          kind: 'manual_delist',
-          message: `Remove "${item.title}" from ${descriptor?.displayName ?? l.marketplace} by hand${l.url ? `: ${l.url}` : '.'}`,
-          accountId: l.account_id,
-          itemId: item.id,
-          listingId: l.id,
-        });
+        await this.askToTakeDown(trx, l, item);
       }
     }
     return jobs;
   }
 
-  async applyDelistResult(trx: Database, listingId: string, result: DelistResult, jobId: string): Promise<void> {
+  private askToTakeDown(trx: Database, l: Pick<Listing, 'id' | 'account_id' | 'marketplace' | 'url'>, item: Pick<Item, 'id' | 'title'>) {
+    return raiseAlert(trx, {
+      kind: 'manual_delist',
+      message: `Remove "${item.title}" from ${this.registry.get(l.marketplace)?.displayName ?? l.marketplace} by hand${l.url ? `: ${l.url}` : '.'}`,
+      accountId: l.account_id,
+      itemId: item.id,
+      listingId: l.id,
+    });
+  }
+
+  /**
+   * Taking listings down was switched off for this account, or its worker can't any more: hand
+   * the ones still waiting over to a person.
+   */
+  async handBackTakeDowns(account: Account): Promise<void> {
+    if (await takesDown(this.db, this.registry, account, 'sold_elsewhere')) return;
+    await this.db.transaction().execute(async (trx) => {
+      const waiting = await trx
+        .updateTable('job')
+        .set({ status: 'cancelled', finished_at: new Date(), updated_at: new Date() })
+        .where('type', '=', 'delist')
+        .where('account_id', '=', account.id)
+        .where('status', '=', 'queued')
+        .returning('listing_id')
+        .execute();
+      for (const { listing_id } of waiting) {
+        if (!listing_id) continue;
+        const l = await trx
+          .selectFrom('listing')
+          .innerJoin('item', 'item.id', 'listing.item_id')
+          .select(['listing.id', 'listing.account_id', 'listing.marketplace', 'listing.url', 'item.id as itemId', 'item.title as itemTitle'])
+          .where('listing.id', '=', listing_id)
+          .where('listing.delist_requested_at', 'is not', null)
+          .executeTakeFirst();
+        if (l) await this.askToTakeDown(trx, l, { id: l.itemId, title: l.itemTitle });
+      }
+    });
+  }
+
+  async applyDelistResult(trx: Database, listingId: string, result: DelistResult, job: Pick<Job, 'id' | 'error'>): Promise<void> {
     const now = new Date();
-    if (result.outcome === 'sold') {
+    // Sold because an earlier try got that far before it failed: that is what was wanted.
+    if (result.outcome === 'sold' && !mayHaveActed(job)) {
       const l = await trx
         .updateTable('listing')
         .set({ status: 'sold', sold_at: now, delist_requested_at: null, updated_at: now })
@@ -479,30 +522,38 @@ export class InventoryService {
           accountId: l.account_id,
           itemId: l.item_id,
           listingId,
-          jobId,
+          jobId: job.id,
         });
       }
       return;
     }
     await trx
       .updateTable('listing')
-      .set({ status: 'ended', ended_at: now, delist_requested_at: null, updated_at: now })
+      .set({ status: 'ended', ended_at: now, taken_down_at: now, delist_requested_at: null, updated_at: now })
       .where('id', '=', listingId)
       .execute();
   }
 
   /**
    * A listing changed status without an order record (browser adapters see "sold" on the
-   * listing itself). A sale becomes a synthetic, idempotent order.
+   * listing itself). A sale becomes a synthetic, idempotent order. Returns false when it wasn't
+   * news: the listing says "sold" because it was taken down for a sale elsewhere.
    */
   async applyStatusUpdate(
     trx: Database,
     listing: Listing,
     status: ListingStatus,
     source: SaleSource,
-  ): Promise<void> {
-    if (listing.status === status) return;
+  ): Promise<boolean> {
+    if (listing.status === status) return false;
     if (status === 'sold') {
+      // Marketplaces with orders report sales as such; there, "sold" always means it.
+      const job = source === 'worker' ? await this.waitingTakeDown(trx, listing.id) : undefined;
+      const ours = job ? mayHaveActed(job) : !!(listing.delist_requested_at ?? listing.taken_down_at);
+      if (source === 'worker' && ours) {
+        await this.cameDown(trx, listing);
+        return false;
+      }
       await this.recordSale(
         trx,
         listing.account_id,
@@ -516,7 +567,19 @@ export class InventoryService {
         },
         source,
       );
-      return;
+      if (job) {
+        // Nobody had touched it yet, so someone bought it here as well.
+        await raiseAlert(trx, {
+          kind: 'double_sale',
+          message: `"${listing.title}" sold here too before OpenVend could take it down. Two buyers may be waiting on one item.`,
+          accountId: listing.account_id,
+          itemId: listing.item_id,
+          listingId: listing.id,
+          jobId: job.id,
+        });
+        await this.callOffTakeDown(trx, listing.id);
+      }
+      return true;
     }
     const now = new Date();
     await trx
@@ -528,6 +591,52 @@ export class InventoryService {
       })
       .where('id', '=', listing.id)
       .execute();
+    return true;
+  }
+
+  private waitingTakeDown(trx: Database, listingId: string) {
+    return trx
+      .selectFrom('job')
+      .select(['id', 'error'])
+      .where('type', '=', 'delist')
+      .where('listing_id', '=', listingId)
+      .where('status', 'in', ['queued', 'running'])
+      .executeTakeFirst();
+  }
+
+  private async callOffTakeDown(trx: Database, listingId: string): Promise<void> {
+    await trx
+      .updateTable('job')
+      .set({ status: 'cancelled', finished_at: new Date(), updated_at: new Date() })
+      .where('type', '=', 'delist')
+      .where('listing_id', '=', listingId)
+      .where('status', '=', 'queued')
+      .execute();
+  }
+
+  /** A listing that was to come down now says "sold": someone, or OpenVend, marked it so. No new sale. */
+  private async cameDown(trx: Database, listing: Listing): Promise<void> {
+    // Read again after we knew. "Sold" is how it looks for good.
+    if (listing.status === 'ended') return;
+    const now = new Date();
+    await trx
+      .updateTable('listing')
+      .set({ status: 'ended', ended_at: now, taken_down_at: now, delist_requested_at: null, updated_at: now })
+      .where('id', '=', listing.id)
+      .execute();
+    await this.callOffTakeDown(trx, listing.id);
+    await resolveAlerts(trx, { kinds: ['manual_delist', 'delist_failed'], listingId: listing.id });
+    if (!listing.item_id) return;
+    const item = await trx.selectFrom('item').select(['id', 'title', 'status', 'quantity']).where('id', '=', listing.item_id).executeTakeFirst();
+    if (item?.status !== 'active' || item.quantity < 1) return;
+    // The item is for sale, so this could also be a buyer. Only a person knows.
+    const name = this.registry.get(listing.marketplace)?.displayName ?? listing.marketplace;
+    await raiseAlert(trx, {
+      kind: 'unmatched_sale',
+      message: `"${item.title}" is marked sold on ${name}. OpenVend had asked for it to come down there, so it didn't count this as a sale. If it did sell there, mark the item sold.`,
+      accountId: listing.account_id,
+      itemId: item.id,
+    });
   }
 
   /** Link a reviewed listing to an existing item. A listing that already sold counts as a sale. */

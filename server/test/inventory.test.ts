@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Services } from '../src/app.js';
 import type { Account } from '../src/db/schema.js';
 import { ServerJobRunner } from '../src/jobs/runner.js';
-import { facebookDescriptor } from '../src/marketplaces/registry.js';
+import { Scheduler } from '../src/jobs/scheduler.js';
 import {
   FetchMock,
   type TestDb,
@@ -11,6 +11,7 @@ import {
   mockEbayToken,
   seedEbayAccount,
   seedFacebookAccount,
+  seedWorker,
   testServices,
   tradingItem,
   tradingOk,
@@ -31,7 +32,7 @@ beforeAll(async () => {
 });
 afterAll(() => t.drop());
 beforeEach(async () => {
-  for (const table of ['alert', 'import_run', 'job', 'sale_event', 'listing', 'photo', 'item', 'marketplace_account'] as const) {
+  for (const table of ['alert', 'import_run', 'job', 'sale_event', 'listing', 'photo', 'item', 'marketplace_account', 'worker'] as const) {
     await t.db.deleteFrom(table).execute();
   }
   f = mockEbayToken(new FetchMock());
@@ -216,6 +217,13 @@ describe('import', () => {
 });
 
 describe('sales and delisting', () => {
+  const settings = (value: Record<string, unknown>) =>
+    t.db.updateTable('marketplace_account').set({ settings: JSON.stringify(value) }).where('id', '=', fb.id).execute();
+  beforeEach(async () => {
+    await seedWorker(s);
+    await settings({ takeDown: true });
+  });
+
   /** One item listed on both eBay and Facebook. */
   async function crossListed() {
     const item = await t.db.insertInto('item').values({ title: 'Wool coat', price_cents: 5000 }).returningAll().executeTakeFirstOrThrow();
@@ -249,7 +257,7 @@ describe('sales and delisting', () => {
     expect(sale).toMatchObject({ item_id: item.id, source: 'api', external_order_id: 'o1', price_cents: 5000 });
 
     const delist = await t.db.selectFrom('job').selectAll().where('type', '=', 'delist').executeTakeFirstOrThrow();
-    expect(delist).toMatchObject({ executor: 'worker', marketplace: 'facebook', listing_id: fbl.id, priority: 10 });
+    expect(delist).toMatchObject({ executor: 'worker', marketplace: 'facebook', listing_id: fbl.id, priority: 1 });
     expect(delist.payload).toMatchObject({ externalId: 'fb9', reason: 'sold_elsewhere', url: 'https://www.facebook.com/marketplace/item/fb9/' });
 
     // The worker delists it.
@@ -337,8 +345,7 @@ describe('sales and delisting', () => {
   });
 
   it('after a hand delist, clears the take-down mark and says to relist only if it came down', async () => {
-    // Facebook as it ships today: no automated delist, so a person is asked to do it.
-    s.registry.registerWorkerMarketplace(facebookDescriptor);
+    await settings({});
     const { item, fbl } = await crossListed();
     await record(order);
     expect(await listingRow(fbl.id)).toMatchObject({ status: 'active' });
@@ -376,6 +383,128 @@ describe('sales and delisting', () => {
     await s.jobs.enqueueForAccount(ebay.id, 'check_sales');
     await drainServerJobs(['check_sales']);
     expect(await t.db.selectFrom('sale_event').selectAll().executeTakeFirstOrThrow()).toMatchObject({ awaiting_payment: false, cancelled: false });
+  });
+
+  describe('a listing marked sold because its item sold elsewhere', () => {
+    const facebookSays = (status: string) =>
+      workerCompletes('import_listings', fb.id, { listings: [{ externalId: 'fb9', status, title: 'Wool coat' }], complete: false });
+    const claimDelist = () => s.queue.claim({ executor: 'worker', owner: 'w', capabilities: [{ marketplace: 'facebook', jobTypes: ['delist'] }] });
+    const alerts = async () =>
+      (await t.db.selectFrom('alert').select('kind').where('resolved_at', 'is', null).orderBy('kind').execute()).map((a) => a.kind);
+    const sales = async () => (await t.db.selectFrom('sale_event').select('marketplace').orderBy('created_at').execute()).map((x) => x.marketplace);
+
+    it("isn't a second sale when a person did it", async () => {
+      await settings({});
+      const { item, fbl } = await crossListed();
+      await record(order);
+      expect(await alerts()).toEqual(['manual_delist']);
+      await facebookSays('sold');
+      expect(await sales()).toEqual(['ebay']);
+      expect(await listingRow(fbl.id)).toMatchObject({ status: 'ended', delist_requested_at: null });
+      expect(await alerts()).toEqual([]);
+
+      // Nor after the order fell through and the item is for sale again.
+      await record({ ...order, cancelled: true });
+      await facebookSays('sold');
+      expect(await itemRow(item.id)).toMatchObject({ status: 'active', quantity: 1 });
+      expect(await sales()).toEqual(['ebay']);
+
+      // Put back up there, it can sell for real.
+      await facebookSays('active');
+      expect(await listingRow(fbl.id)).toMatchObject({ status: 'active', taken_down_at: null });
+      await facebookSays('sold');
+      expect(await sales()).toEqual(['ebay', 'facebook']);
+      expect(await itemRow(item.id)).toMatchObject({ status: 'sold', quantity: 0 });
+    });
+
+    it("asks when it can't know: first seen sold after the order fell through", async () => {
+      await settings({});
+      const { item, fbl } = await crossListed();
+      await record(order);
+      await record({ ...order, cancelled: true });
+      await facebookSays('sold');
+      expect(await itemRow(item.id)).toMatchObject({ status: 'active', quantity: 1 });
+      expect(await listingRow(fbl.id)).toMatchObject({ status: 'ended' });
+      expect(await alerts()).toEqual(['sale_cancelled', 'unmatched_sale']);
+    });
+
+    it("isn't a second sale when the worker did it", async () => {
+      const { item } = await crossListed();
+      await record(order);
+      await s.jobs.complete((await claimDelist())!, 'w', { outcome: 'ended' }, 'worker');
+      await facebookSays('sold');
+      await record({ ...order, cancelled: true });
+      await facebookSays('sold');
+      expect(await sales()).toEqual(['ebay']);
+      expect(await itemRow(item.id)).toMatchObject({ status: 'active', quantity: 1 });
+    });
+
+    it('counts as done when the worker clicked and then failed', async () => {
+      const { fbl } = await crossListed();
+      await record(order);
+      const first = await claimDelist();
+      await s.jobs.fail(first!, 'w', { code: 'transient', message: 'Lost the page', acted: true });
+      // A later failure before any click doesn't erase that.
+      await t.db.updateTable('job').set({ run_after: new Date(0) }).where('id', '=', first!.id).execute();
+      await s.jobs.fail((await claimDelist())!, 'w', { code: 'transient', message: 'Offline' });
+      await t.db.updateTable('job').set({ run_after: new Date(0) }).where('id', '=', first!.id).execute();
+      await s.jobs.complete((await claimDelist())!, 'w', { outcome: 'sold' }, 'worker');
+      expect(await listingRow(fbl.id)).toMatchObject({ status: 'ended' });
+      expect(await alerts()).toEqual([]);
+    });
+
+    it('is a double sale when nobody had touched it yet', async () => {
+      const { fbl } = await crossListed();
+      await record(order);
+      await facebookSays('sold');
+      expect(await sales()).toEqual(['ebay', 'facebook']);
+      expect(await listingRow(fbl.id)).toMatchObject({ status: 'sold' });
+      expect(await alerts()).toEqual(['double_sale']);
+      expect(await claimDelist()).toBeNull();
+    });
+  });
+
+  describe('taking down through a browser', () => {
+    const delists = async () => (await t.db.selectFrom('job').select('status').where('type', '=', 'delist').where('marketplace', '=', 'facebook').execute()).map((j) => j.status);
+    const alerts = async () => (await t.db.selectFrom('alert').select('kind').execute()).map((a) => a.kind);
+
+    it.each([
+      ['nobody switched it on', async () => settings({})],
+      ['the worker is an older one', async () => {
+        await t.db.deleteFrom('worker').execute();
+        await seedWorker(s, ['import_listings', 'check_sales']);
+      }],
+      ['another worker holds the login', async () => {
+        const old = await seedWorker(s, ['import_listings', 'check_sales']);
+        await t.db.updateTable('marketplace_account').set({ worker_id: old }).where('id', '=', fb.id).execute();
+      }],
+    ])('is left to a person when %s', async (_, arrange) => {
+      await arrange();
+      await crossListed();
+      await record(order);
+      expect(await delists()).toEqual([]);
+      expect(await alerts()).toEqual(['manual_delist']);
+    });
+
+    it("is left to a person when the item didn't sell: it would be marked sold", async () => {
+      const { item } = await crossListed();
+      await s.inventory.requestDelists(t.db, item, { reason: 'manual' });
+      expect(await delists()).toEqual([]);
+      expect(await alerts()).toEqual(['manual_delist']);
+    });
+
+    it('goes to a person once switched off', async () => {
+      await crossListed();
+      await record(order);
+      expect(await delists()).toEqual(['queued']);
+      const sched = new Scheduler(t.db, s.jobs, s.registry, s.posting, s.inventory, silentLog);
+      await sched.tick();
+      expect(await delists()).toEqual(['queued']);
+      await settings({ takeDown: false });
+      await sched.tick();
+      expect(await delists()).toEqual(['cancelled']);
+      expect(await alerts()).toEqual(['manual_delist']);
+    });
   });
 
   it('a hand-recorded sale can be called off from the app', async () => {
@@ -490,8 +619,7 @@ describe('sales and delisting', () => {
 
 describe('scheduler', () => {
   it('queues sale checks and imports per connected account at the marketplace pace, once', async () => {
-    const { Scheduler } = await import('../src/jobs/scheduler.js');
-    const sched = new Scheduler(t.db, s.jobs, s.registry, s.posting, silentLog);
+    const sched = new Scheduler(t.db, s.jobs, s.registry, s.posting, s.inventory, silentLog);
     const first = await sched.tick();
     expect(first.enqueued).toBe(4); // eBay + Facebook, sales + import each
     const second = await sched.tick();

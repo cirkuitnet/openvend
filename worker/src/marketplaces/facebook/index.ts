@@ -3,6 +3,8 @@ import {
   AdapterError,
   type CheckSalesPayload,
   type CheckSalesResultInput,
+  type DelistPayload,
+  type DelistResult,
   type ImportListingsPayload,
   type ImportListingsResultInput,
 } from '@openvend/contract';
@@ -17,13 +19,15 @@ const SETTLE_MS = 5000;
 /** Listings per save, as many as the server takes at once. */
 const MAX_PART = 500;
 
+const YOUR_LISTINGS = '/marketplace/you/selling';
+
 /**
- * Facebook Marketplace. Read-only: it opens "Your listings", scrolls, and reads. It never
- * signs in (a person does, see sign-in.ts) and never clicks anything.
+ * Facebook Marketplace. It opens "Your listings", scrolls, and reads. The one thing it clicks is
+ * "Mark as sold", and the questions that follow. It never signs in (a person does, see sign-in.ts).
  */
 export class FacebookAdapter implements BrowserAdapter {
   readonly id = 'facebook';
-  readonly jobTypes = ['import_listings', 'check_sales'] as const;
+  readonly jobTypes = ['import_listings', 'check_sales', 'delist'] as const;
 
   constructor(
     private readonly origin = 'https://www.facebook.com',
@@ -88,6 +92,62 @@ export class FacebookAdapter implements BrowserAdapter {
   }
 
   /**
+   * Mark the listing sold, which hides it from buyers and can be undone. Buttons only name the
+   * title, so with two listings of the same title a person has to do it.
+   */
+  async delist(ctx: PageContext, { externalId, maxListings }: DelistPayload): Promise<DelistResult> {
+    const { page, signal } = ctx;
+    const until = (c: ListingCollector) => ({ enough: () => c.has(externalId) || c.size >= (maxListings ?? Infinity) });
+    const before = new ListingCollector();
+    const end = await this.read(ctx, before, until(before));
+    if (end === 'no listings') return { outcome: 'already_ended', message: 'There are no listings on Facebook' };
+    const listing = before.get(externalId);
+    if (!listing) throw new AdapterError('not_found', `It isn't among the ${before.size} listings OpenVend looked through`);
+    if (listing.status === 'sold') return { outcome: 'sold', message: 'It was already marked sold on Facebook' };
+
+    const sameTitle = before.listings.filter((l) => squash(l.title) === squash(listing.title) && l.status !== 'sold');
+    const button = page.getByRole('button', { name: `Mark as sold ${squash(listing.title)}`, exact: true });
+    if (sameTitle.length > 1 || (await button.count()) > 1) {
+      throw new AdapterError('error', 'You have more than one Facebook listing with this title');
+    }
+    if (!(await button.count())) throw new AdapterError('error', `Facebook doesn't offer "Mark as sold" for it`);
+    await button.scrollIntoViewIfNeeded({ timeout: 10_000 });
+    await this.pause(1.5, 3.5, signal);
+    ctx.acting?.();
+    await button.click({ timeout: 10_000 });
+    await this.pause(2, 4);
+    await this.answerQuestions(page);
+    // Facebook's own reply to the click. The page shown again is better proof, but may leave out sold ones.
+    const saidSold = before.get(externalId)?.status === 'sold';
+
+    await this.pause(2, 4);
+    const after = new ListingCollector();
+    await this.read(ctx, after, until(after), { fromHome: false });
+    const now = after.get(externalId)?.status;
+    if (now === 'sold' || (now === undefined && saidSold)) return { outcome: 'ended', message: 'Marked as sold' };
+    throw new AdapterError('transient', "Clicked \"Mark as sold\", but Facebook doesn't show it as sold");
+  }
+
+  /** "Did you sell this item?" The listing is sold by now, so not getting through this is fine. */
+  private async answerQuestions(page: PageContext['page']): Promise<void> {
+    const dialog = page.getByRole('dialog').last();
+    const quick = { timeout: 5000 };
+    try {
+      const elsewhere = dialog.getByRole('radio', { name: 'Yes, sold elsewhere' });
+      if (await elsewhere.isVisible()) {
+        await elsewhere.check(quick);
+        await this.pause(1, 2.5);
+        await dialog.getByRole('button', { name: 'Next' }).click(quick);
+        await this.pause(2, 4);
+      }
+      const close = dialog.getByRole('button', { name: /^(Done|Close|Skip|Not now)$/ }).first();
+      if (await close.isVisible()) await close.click(quick);
+    } catch {
+      // Whether it worked is checked next.
+    }
+  }
+
+  /**
    * Scroll down "Your listings" until there is enough, or no more. The page can only be read from
    * the top, so going further means passing the listings that were read before.
    */
@@ -95,6 +155,7 @@ export class FacebookAdapter implements BrowserAdapter {
     { context, page, signal }: PageContext,
     collector: ListingCollector,
     until: { enough(): boolean; everySoOften?(): Promise<void> },
+    { fromHome = true } = {},
   ): Promise<'end' | 'stopped' | 'no listings'> {
     collector.listen(page);
     const check = async () => {
@@ -104,12 +165,18 @@ export class FacebookAdapter implements BrowserAdapter {
     };
 
     // The home page first, then Marketplace, like a person would.
-    await this.open(page, '/');
-    await this.pause(3, 7, signal);
-    await check();
-    await this.open(page, '/marketplace/you/selling');
+    if (fromHome) {
+      await this.open(page, '/');
+      await this.pause(3, 7, signal);
+      await check();
+    }
+    await this.open(page, YOUR_LISTINGS);
     await this.pause(4, 8, signal);
     await check();
+    // Another page may carry some listings too, and would pass for all of them.
+    if (new URL(page.url()).pathname.replace(/\/$/, '') !== YOUR_LISTINGS) {
+      throw new AdapterError('error', "Couldn't read your listings: Facebook opened a different page.");
+    }
     await collector.addPage(page);
 
     // At the end, the page stops growing. Look a few times: the next listings may be slow to load.
@@ -156,6 +223,9 @@ export class FacebookAdapter implements BrowserAdapter {
     await sleep(seconds * 1000 * this.pace, undefined, { signal }).catch(() => signal?.throwIfAborted());
   }
 }
+
+/** Spaces as the browser reads them out in a button's name. */
+const squash = (title: string) => title.replace(/\s+/g, ' ').trim();
 
 const atBottom = (page: PageContext['page']) =>
   page.evaluate(() => window.scrollY + window.innerHeight >= document.body.scrollHeight - 2);

@@ -2,6 +2,7 @@
 
 import 'account_import_progress.dart';
 import 'account_status.dart';
+import 'account_take_down.dart';
 import 'posting.dart';
 
 class Account {
@@ -19,6 +20,7 @@ class Account {
     required this.listingEstimate,
     required this.importProgress,
     required this.posting,
+    required this.takeDown,
     required this.createdAt,
     this.additionalProperties = const {},
   });
@@ -45,6 +47,9 @@ class Account {
     if (!json.containsKey("importProgress")) {
       throw ArgumentError("Missing required property: importProgress");
     }
+    if (!json.containsKey("takeDown")) {
+      throw ArgumentError("Missing required property: takeDown");
+    }
     return Account(
       id: json["id"] as String,
       marketplace: json["marketplace"] as String,
@@ -63,6 +68,7 @@ class Account {
           ? null
           : AccountImportProgress.fromJson(json["importProgress"] as Map<String, Object?>),
       posting: Posting.fromJson(json["posting"] as Map<String, Object?>),
+      takeDown: json["takeDown"] == null ? null : AccountTakeDown.fromJson(json["takeDown"] as Map<String, Object?>),
       createdAt: DateTime.parse(json["createdAt"] as String).toUtc(),
       additionalProperties: {
         for (final entry in json.entries)
@@ -97,6 +103,8 @@ class Account {
 
   final Posting posting;
 
+  final AccountTakeDown? takeDown;
+
   final DateTime createdAt;
 
   static const _knownKeys = <String>{
@@ -113,6 +121,7 @@ class Account {
     "listingEstimate",
     "importProgress",
     "posting",
+    "takeDown",
     "createdAt",
   };
 
@@ -134,6 +143,7 @@ class Account {
     "listingEstimate": this.listingEstimate,
     "importProgress": this.importProgress?.toJson(),
     "posting": this.posting.toJson(),
+    "takeDown": this.takeDown?.toJson(),
     "createdAt": this.createdAt.toUtc().toIso8601String(),
   };
 }

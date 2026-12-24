@@ -151,6 +151,8 @@ export interface ListingTable {
   sku: string | null;
   data: JsonDefault<Record<string, unknown>>;
   delist_requested_at: Timestamp | null;
+  /** Came down, or may have, at OpenVend's doing or request. Null once seen live again. */
+  taken_down_at: Timestamp | null;
   listed_at: Timestamp | null;
   first_seen_at: CreatedAt;
   last_seen_at: UpdatedAt;

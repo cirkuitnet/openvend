@@ -6,6 +6,8 @@ export interface PageContext {
   page: Page;
   /** Aborted with an error to throw when the visit must stop: someone wants the browser, or the job was called off. */
   signal?: AbortSignal;
+  /** Call right before changing anything there: a visit that fails after this may have worked. */
+  acting?(): void;
   /** Save part of an import. Resolves to false if that didn't work: send those listings again. */
   report?(listings: ExternalListingInput[], scanned: number): Promise<boolean>;
 }

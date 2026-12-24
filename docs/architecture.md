@@ -44,7 +44,7 @@
 | `tag`, `item_tag` | The household's own labels for items (a shelf, a season). Unique without regard to case, created when first put on an item, never sent to a marketplace. |
 | `photo` | Item photos on the uploads volume. Imported photos start with `source_url` and are downloaded by a `fetch_photo` job. |
 | `marketplace_account` | A seller account on one marketplace. OAuth tokens sealed in `credentials`; browser-session marketplaces store nothing here. Status `connected/needs_auth/paused`. `worker_id`: the worker whose browser holds the login; only it gets the account's jobs. |
-| `listing` | An item's listing on one account: external id, URL, status, price, last normalized snapshot (`data`). `link_state`: `linked` (has `item_id`), `review` (imported, waiting for a human, with `match_candidates`), `ignored`. `delist_requested_at` marks listings OpenVend wants gone. |
+| `listing` | An item's listing on one account: external id, URL, status, price, last normalized snapshot (`data`). `link_state`: `linked` (has `item_id`), `review` (imported, waiting for a human, with `match_candidates`), `ignored`. `delist_requested_at` marks listings OpenVend wants gone; `taken_down_at` ones that came down for it, or may have, so that "sold" there isn't read as a sale. |
 | `item_marketplace` | A person's choice for one item on one account: listed there or not, its own price if it has one, and why posting it failed. No row: the account's settings decide. |
 | `sale_event` | One sale: order and line id (unique per account, so reports are idempotent), quantity, price, date, source `api/worker/manual`, `awaiting_payment`, and `applied_quantity` (what it took off the item, put back exactly if the sale is cancelled). No buyer data. |
 | `job` | Queue (below). |
@@ -59,8 +59,8 @@
    or *Mark sold* in the app.
 2. The sale is recorded (idempotently) and the item's quantity goes down.
 3. At zero the item is sold, and every other live listing of that item gets a `delist`
-   job, routed to the server (eBay) or to workers (Facebook, ...). Marketplaces without an
-   adapter get a `manual_delist` alert instead.
+   job, routed to the server (eBay) or to workers (Facebook, ...). Where nothing can do it,
+   or nobody switched it on (browser marketplaces), a `manual_delist` alert asks a person.
 4. Delist results end the listing, or, if it turns out to have sold there too, raise
    `double_sale`.
 

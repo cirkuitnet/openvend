@@ -25,6 +25,9 @@ export interface Pacing {
   salesCheckListings: number;
   /** Wait this long between photo downloads. */
   photoSeconds: number;
+  /** Take down at most this many listings in 24 hours, this many minutes apart. */
+  delistsPerDay: number;
+  delistMinutes: number;
   /** Hours of the day, server time, without visits. Work a person asks for still runs. */
   quietHours: { from: number; to: number };
 }

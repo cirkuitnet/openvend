@@ -85,12 +85,17 @@ export class JobLoop {
         return false;
       }
     };
+    let acted = false;
+    const acting = () => {
+      visit.signal.throwIfAborted();
+      acted = true;
+    };
     try {
       const adapter = this.adapters.get(job.marketplace)!;
       const result = await this.browsers.use(job.accountId, async (context) => {
         visit.signal.throwIfAborted();
         const page = context.pages()[0] ?? (await context.newPage());
-        return perform(adapter, job, { context, page, signal: visit.signal, report });
+        return perform(adapter, job, { context, page, signal: visit.signal, report, acting });
       });
       await this.post(`/${job.id}/complete`, { result });
       log(`${job.type} on ${job.marketplace} done in ${Math.round((Date.now() - started) / 1000)}s`);
@@ -98,7 +103,7 @@ export class JobLoop {
       // Whatever broke when the visit was cut short, the reason is what cut it.
       const err: unknown = visit.signal.aborted ? visit.signal.reason : thrown;
       if (err instanceof CalledOff) return log(`${job.type} on ${job.marketplace} was called off`);
-      const error = toJobError(err);
+      const error: JobError = { ...toJobError(err), ...(acted ? { acted } : {}) };
       log(`${job.type} on ${job.marketplace} failed: ${error.code}: ${error.message}`);
       await this.post(`/${job.id}/fail`, { error });
     } finally {

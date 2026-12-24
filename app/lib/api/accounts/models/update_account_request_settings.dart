@@ -14,6 +14,8 @@ class UpdateAccountRequestSettings {
     this.newItems,
     this.listFromOthers,
     this.postsPerDay,
+    this.takeDown,
+    this.delistsPerDay,
     this.postHours,
     this.additionalProperties = const {},
   });
@@ -33,6 +35,8 @@ class UpdateAccountRequestSettings {
     newItems: json.containsKey("newItems") ? NewItems.fromJson(json["newItems"]) : null,
     listFromOthers: json.containsKey("listFromOthers") ? json["listFromOthers"] as bool : null,
     postsPerDay: json.containsKey("postsPerDay") ? json["postsPerDay"] as int : null,
+    takeDown: json.containsKey("takeDown") ? json["takeDown"] as bool : null,
+    delistsPerDay: json.containsKey("delistsPerDay") ? json["delistsPerDay"] as int : null,
     postHours: json.containsKey("postHours")
         ? UpdateAccountRequestSettingsPostHours.fromJson(json["postHours"] as Map<String, Object?>)
         : null,
@@ -58,6 +62,10 @@ class UpdateAccountRequestSettings {
 
   final int? postsPerDay;
 
+  final bool? takeDown;
+
+  final int? delistsPerDay;
+
   final UpdateAccountRequestSettingsPostHours? postHours;
 
   static const _knownKeys = <String>{
@@ -69,6 +77,8 @@ class UpdateAccountRequestSettings {
     "newItems",
     "listFromOthers",
     "postsPerDay",
+    "takeDown",
+    "delistsPerDay",
     "postHours",
   };
 
@@ -85,6 +95,8 @@ class UpdateAccountRequestSettings {
     if (this.newItems != null) "newItems": this.newItems?.toJson(),
     if (this.listFromOthers != null) "listFromOthers": this.listFromOthers,
     if (this.postsPerDay != null) "postsPerDay": this.postsPerDay,
+    if (this.takeDown != null) "takeDown": this.takeDown,
+    if (this.delistsPerDay != null) "delistsPerDay": this.delistsPerDay,
     if (this.postHours != null) "postHours": this.postHours?.toJson(),
   };
 }

@@ -7,6 +7,7 @@ import { HttpError, requireUser } from '../http/auth.js';
 import { AccountDto, ExecutorDto, HoursDto, IdParams, type ImportProgress, JobDto, NewItemsDto, Ok, toAccountDto, toJobDto } from '../http/dto.js';
 import { resolveAlerts } from '../inventory/alerts.js';
 import { NotFoundError } from '../inventory/service.js';
+import { type TakeDownSettings, canChooseTakeDown } from '../inventory/take-down.js';
 import { ASKED_FOR, afterQuiet, finishDate, nextBatchAt, pacingOf } from '../jobs/pacing.js';
 
 const MarketplaceDto = z.object({
@@ -41,6 +42,9 @@ const AccountSettings = z.object({
   /** Also list items that are live on another account. */
   listFromOthers: z.boolean().optional(),
   postsPerDay: z.number().int().min(1).max(250).optional(),
+  /** Browser marketplaces: mark a listing sold there when its item sells elsewhere. */
+  takeDown: z.boolean().optional(),
+  delistsPerDay: z.number().int().min(1).max(100).optional(),
   /** Hours, server time, to spread new listings over. From = to: around the clock. */
   postHours: HoursDto.optional(),
 });
@@ -95,8 +99,15 @@ export const accountRoutes =
       return progress;
     }
     const accountDto = async (a: Account) => {
-      const [progress, queue] = await Promise.all([importProgress(a), s.posting.queueOf(a)]);
-      return toAccountDto(a, progress, queue);
+      const [progress, queue, canTakeDown] = await Promise.all([
+        importProgress(a),
+        s.posting.queueOf(a),
+        canChooseTakeDown(db, registry, a),
+      ]);
+      const takeDown = canTakeDown
+        ? { enabled: (a.settings as TakeDownSettings).takeDown === true, perDay: pacingOf(registry.get(a.marketplace), a)?.delistsPerDay ?? 0 }
+        : null;
+      return toAccountDto(a, progress, queue, takeDown);
     };
 
     app.get(
@@ -193,6 +204,7 @@ export const accountRoutes =
           // A visit that is under way stops within a minute, and picks up again on resume.
           await s.queue.releaseAccount(a.id);
         }
+        if (req.body.settings?.takeDown === false) await s.inventory.handBackTakeDowns(a);
         return accountDto(a);
       },
     );

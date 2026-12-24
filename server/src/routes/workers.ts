@@ -119,6 +119,16 @@ export const workerRoutes =
         return accounts.filter((a) => isQuiet(pacingOf(registry.get(a.marketplace), a)?.quietHours ?? null, now)).map((a) => a.id);
       }
 
+      async function accountsDoneTakingDown(): Promise<string[]> {
+        const accounts = await db.selectFrom('marketplace_account').select(['id', 'marketplace', 'settings']).execute();
+        const done = [];
+        for (const a of accounts) {
+          const pacing = pacingOf(registry.get(a.marketplace), a);
+          if (pacing && (await queue.delistsTooSoon(a.id, pacing.delistsPerDay, pacing.delistMinutes))) done.push(a.id);
+        }
+        return done;
+      }
+
       // Waiting workers would hold up a shutdown, so send them away; they ask again once the server is back.
       let closing = false;
       app.addHook('preClose', async () => {
@@ -158,6 +168,7 @@ export const workerRoutes =
               accountIds: worker.account_ids,
               workerId: worker.id,
               quietAccountIds: await quietAccounts(),
+              delistsWaitFor: await accountsDoneTakingDown(),
             });
             if (job) {
               let payload: ClaimedJob['payload'];

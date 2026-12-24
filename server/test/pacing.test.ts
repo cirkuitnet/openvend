@@ -74,6 +74,81 @@ describe('quiet hours', () => {
   });
 });
 
+describe('taking listings down', () => {
+  const caps = (...jobTypes: string[]) => post('/worker/jobs/claim', { capabilities: [{ marketplace: 'facebook', jobTypes }] });
+  /** Sell `n` items that are up on Facebook. */
+  async function sell(n: number) {
+    for (let i = 0; i < n; i++) {
+      const item = await t.db.insertInto('item').values({ title: `Shirt ${i}` }).returning('id').executeTakeFirstOrThrow();
+      await t.db.insertInto('listing').values({ account_id: accountId, marketplace: 'facebook', item_id: item.id, link_state: 'linked', external_id: `S${i}`, status: 'active', title: `Shirt ${i}`, quantity: 1 }).execute();
+      await s.inventory.recordManualSale(item.id, {});
+    }
+  }
+  const later = (minutes: number) => t.db.updateTable('job').set({ updated_at: new Date(Date.now() - minutes * 60_000) }).where('attempts', '>', 0).execute();
+  const down = async () => {
+    const r = await caps('delist');
+    if (r.status === 200) await post(`/worker/jobs/${r.body.id}/complete`, { result: { outcome: 'ended' } });
+    return r.status;
+  };
+
+  it('is offered only once the worker can do it, and is off until switched on', async () => {
+    await caps('check_sales');
+    expect((await shown()).takeDown).toBeNull();
+    await caps('check_sales', 'delist');
+    expect((await shown()).takeDown).toEqual({ enabled: false, perDay: 20 });
+    await sell(1);
+    expect(await t.db.selectFrom('job').select('id').where('type', '=', 'delist').execute()).toEqual([]);
+    const patch = (settings: object) => app.inject({ method: 'PATCH', url: `/api/accounts/${accountId}`, headers: user, payload: { settings } });
+    expect((await patch({ takeDown: true, delistsPerDay: 5 })).json().takeDown).toEqual({ enabled: true, perDay: 5 });
+    expect((await patch({ delistsPerDay: 0 })).statusCode).toBe(400);
+
+    // Switching it off hands what still waits to a person.
+    for (const table of ['listing', 'item'] as const) await t.db.deleteFrom(table).execute();
+    await t.db.deleteFrom('alert').execute();
+    await sell(1);
+    expect(await t.db.selectFrom('alert').select('kind').execute()).toEqual([]);
+    await patch({ takeDown: false });
+    expect(await t.db.selectFrom('alert').select('kind').execute()).toEqual([{ kind: 'manual_delist' }]);
+    expect((await caps('delist')).status).toBe(204);
+  });
+
+  it('goes one at a time, some minutes apart, and stops at the day’s limit', async () => {
+    await caps('delist');
+    await set({ settings: JSON.stringify({ quietHours: null, takeDown: true, delistsPerDay: 2 }) });
+    await sell(3);
+    expect(await down()).toBe(200);
+    expect(await down()).toBe(204);
+    await later(11);
+    expect(await down()).toBe(200);
+    await later(11);
+    expect(await down()).toBe(204);
+    await later(25 * 60);
+    expect(await down()).toBe(200);
+  });
+
+  it('waits out the quiet hours', async () => {
+    await caps('delist');
+    const h = new Date().getHours();
+    await set({ settings: JSON.stringify({ quietHours: { from: h, to: (h + 2) % 24 }, takeDown: true }) });
+    await sell(1);
+    expect(await down()).toBe(204);
+    await set({ settings: JSON.stringify({ quietHours: null, takeDown: true }) });
+    expect(await down()).toBe(200);
+  });
+
+  it('drops one that came down before its turn, and says where to look when one failed', async () => {
+    await caps('delist');
+    await set({ settings: JSON.stringify({ quietHours: null, takeDown: true }) });
+    await sell(2);
+    await t.db.updateTable('listing').set({ status: 'ended' }).where('external_id', '=', 'S0').execute();
+    const job = (await caps('delist')).body;
+    expect(job.payload).toMatchObject({ externalId: 'S1', maxListings: 250 });
+    await post(`/worker/jobs/${job.id}/fail`, { error: { code: 'error', message: 'Lost the page.', acted: true } });
+    const alerts = await t.db.selectFrom('alert').select(['kind', 'message']).execute();
+    expect(alerts).toEqual([{ kind: 'delist_failed', message: expect.stringContaining('Lost the page. It may still be up') }]);
+  });
+});
+
 describe('the first import', () => {
   it('goes a batch further each day, shows when it will be done, and then reads everything', async () => {
     await scheduler.tick();
