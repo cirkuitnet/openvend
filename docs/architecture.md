@@ -41,6 +41,7 @@
 | Table | What |
 |---|---|
 | `item` | One physical item (or identical stack via `quantity`): title, description, price, cost, SKU, condition, brand, size, category, status `draft/active/sold/archived`. |
+| `tag`, `item_tag` | The household's own labels for items (a shelf, a season). Unique without regard to case, created when first put on an item, never sent to a marketplace. |
 | `photo` | Item photos on the uploads volume. Imported photos start with `source_url` and are downloaded by a `fetch_photo` job. |
 | `marketplace_account` | A seller account on one marketplace. OAuth tokens sealed in `credentials`; browser-session marketplaces store nothing here. Status `connected/needs_auth/paused`. `worker_id`: the worker whose browser holds the login; only it gets the account's jobs. |
 | `listing` | An item's listing on one account: external id, URL, status, price, last normalized snapshot (`data`). `link_state`: `linked` (has `item_id`), `review` (imported, waiting for a human, with `match_candidates`), `ignored`. `delist_requested_at` marks listings OpenVend wants gone. |

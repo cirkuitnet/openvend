@@ -5,6 +5,7 @@ import '../core/api.dart';
 import '../core/data.dart';
 import '../core/format.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/money_field.dart';
 
 /// "It sold": where, for how much, how many.
 class SoldDialog extends ConsumerStatefulWidget {
@@ -69,12 +70,7 @@ class _SoldDialogState extends ConsumerState<SoldDialog> {
             ],
             onChanged: (v) => setState(() => _listingId = v),
           ),
-        Field(
-          _price,
-          'Sale price',
-          keyboard: const TextInputType.numberWithOptions(decimal: true),
-          validator: (v) => parseCents(v) == null ? 'Enter an amount, like 24.50' : null,
-        ),
+        MoneyField(_price, 'Sale price', currency: item.currency),
         if (item.quantity > 1)
           Field(
             _quantity,

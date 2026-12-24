@@ -90,6 +90,112 @@ void main() {
     expect(find.text('Mark sold'), findsOneWidget);
   });
 
+  testWidgets('prices show their currency and are written out', (t) async {
+    await t.pumpApp(server);
+    await t.tap(find.text('Add item'));
+    await t.pumpAndSettle();
+    expect(find.text('USD'), findsNWidgets(2));
+    await enter(t, 'Price', r'$1250.5');
+    await t.pump();
+    expect(find.text('1250.5'), findsOneWidget);
+    await t.showKeyboard(find.widgetWithText(TextFormField, 'Title'));
+    await t.pumpAndSettle();
+    expect(find.text('1,250.50'), findsOneWidget);
+  });
+
+  group('tags', () {
+    const tagId = '00000000-0000-4000-8000-0000000000d1';
+    final field = find.widgetWithText(TextField, 'Tags');
+    setUp(
+      () => server
+        ..on('GET /api/tags', [
+          {'id': tagId, 'name': 'Shelf 3', 'itemCount': 2},
+        ])
+        ..on('GET /api/items/$itemId', {
+          ...itemJson({
+            'tags': ['Shelf 3'],
+          }),
+          'photos': <Object?>[],
+          'listings': <Object?>[],
+          'sales': <Object?>[],
+        }),
+    );
+
+    testWidgets('are picked, typed, or still being typed when you save', (t) async {
+      await t.pumpApp(server);
+      await t.tap(find.text('Add item'));
+      await t.pumpAndSettle();
+      await enter(t, 'Title', 'Boots');
+      await t.ensureVisible(field);
+
+      await t.enterText(field, 'shelf');
+      await t.pumpAndSettle();
+      expect(find.text('Add "shelf"'), findsOneWidget);
+      await t.tap(find.text('Shelf 3'));
+      await t.pumpAndSettle();
+      expect(find.widgetWithText(InputChip, 'Shelf 3'), findsOneWidget);
+
+      for (var i = 0; i < 2; i++) {
+        await t.enterText(field, 'she');
+        await t.pumpAndSettle();
+        await t.testTextInput.receiveAction(TextInputAction.done);
+        await t.pumpAndSettle();
+        expect(find.widgetWithText(InputChip, 'she'), findsOneWidget);
+        if (i == 0) await t.tap(find.byTooltip('Remove she'));
+        await t.pumpAndSettle();
+      }
+      await t.enterText(field, 'wool, SHELF 3,');
+      await t.enterText(field, 'fall');
+
+      server.on('POST /api/items', itemJson());
+      await t.ensureVisible(find.widgetWithText(FilledButton, 'Add item'));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(FilledButton, 'Add item'));
+      await t.pumpAndSettle();
+      expect(server.sent('POST /api/items'), containsPair('tags', ['Shelf 3', 'she', 'wool', 'fall']));
+      expect(server.sent('POST /api/items'), containsPair('currency', 'USD'));
+    });
+
+    testWidgets('on an item lead to everything with the same tag', (t) async {
+      await t.pumpApp(server);
+      await t.enterText(find.byType(TextField), 'wool');
+      await t.pumpAndSettle(const Duration(milliseconds: 300));
+      await t.tap(find.text('Wool blanket'));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(ActionChip, 'Shelf 3'));
+      await t.pumpAndSettle();
+      expect(server.calls.lastWhere((c) => c.path == '/api/items').queryParameters, {
+        'tag': 'Shelf 3',
+        'offset': 0,
+        'limit': 60,
+      });
+      expect(find.text('wool'), findsNothing);
+      await t.tap(find.byTooltip('Show all tags'));
+      await t.pumpAndSettle();
+      expect(server.calls.lastWhere((c) => c.path == '/api/items').queryParameters, isNot(contains('tag')));
+    });
+
+    testWidgets('can be renamed, and the list keeps showing the renamed one', (t) async {
+      await t.pumpApp(server);
+      await t.tap(find.widgetWithText(InputChip, 'Tags'));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(MenuItemButton, 'Shelf 3'));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(InputChip, 'Shelf 3'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Edit tags'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Rename Shelf 3'));
+      await t.pumpAndSettle();
+      await enter(t, 'Name', 'Garage');
+      server.on('PATCH /api/tags/$tagId', {'ok': true});
+      await t.tap(find.widgetWithText(FilledButton, 'Rename'));
+      await t.pumpAndSettle();
+      expect(server.sent('PATCH /api/tags/$tagId'), {'name': 'Garage'});
+      expect(server.calls.lastWhere((c) => c.path == '/api/items').queryParameters, containsPair('tag', 'Garage'));
+    });
+  });
+
   testWidgets('marking an item sold says how many listings come down', (t) async {
     server
       ..on('GET /api/items/$itemId', {

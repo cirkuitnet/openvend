@@ -165,6 +165,43 @@ describe('items', () => {
     expect(list.items[0].coverPhotoUrl).toBe(photo.url);
   });
 
+  it('tags items, filters by tag, and renames or deletes a tag everywhere', async () => {
+    const call = async (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: object) => {
+      const r = await app.inject({ method, url, headers: auth(), ...(payload ? { payload } : {}) });
+      return { status: r.statusCode, body: r.json() };
+    };
+    const hat = (await call('POST', '/api/items', { title: 'Hat', tags: ['Shelf 3', 'wool', ' WOOL '] })).body;
+    expect(hat.tags).toEqual(['Shelf 3', expect.stringMatching(/^wool$/i)]);
+    // Another case is the same tag, and the first spelling stays.
+    expect((await call('PATCH', `/api/items/${itemId}`, { tags: ['shelf 3', 'Älv'] })).body.tags).toEqual(['Shelf 3', 'Älv']);
+    // An app that doesn't know about tags leaves them alone.
+    expect((await call('PATCH', `/api/items/${itemId}`, { notes: 'x' })).body.tags).toEqual(['Shelf 3', 'Älv']);
+    expect((await call('GET', `/api/items/${itemId}`)).body.tags).toEqual(['Shelf 3', 'Älv']);
+
+    const titles = async (query: string) =>
+      (await call('GET', `/api/items?${query}`)).body.items.map((i: { title: string }) => i.title).sort();
+    expect(await titles('tag=SHELF%203')).toEqual(['Hat', 'Pendleton wool blanket']);
+    expect(await titles('tag=shelf')).toEqual([]);
+    expect(await titles('tag=shelf%203&q=hat')).toEqual(['Hat']);
+    expect(await titles('q=shelf')).toEqual(['Hat', 'Pendleton wool blanket']);
+
+    const tags = (await call('GET', '/api/tags')).body as { id: string; name: string; itemCount: number }[];
+    expect(tags.find((t) => t.name === 'Shelf 3')?.itemCount).toBe(2);
+    const shelf = tags.find((t) => t.name === 'Shelf 3')!;
+    const taken = await call('PATCH', `/api/tags/${shelf.id}`, { name: 'Wool' });
+    expect(taken.status).toBe(409);
+    expect(taken.body.message).toMatch(/already a tag called "wool"/i);
+    expect((await call('PATCH', `/api/tags/${shelf.id}`, { name: 'shelf 3' })).status).toBe(200);
+    expect((await call('GET', `/api/items/${hat.id}`)).body.tags).toContain('shelf 3');
+
+    expect((await call('DELETE', `/api/tags/${shelf.id}`)).status).toBe(200);
+    expect((await call('DELETE', `/api/tags/${shelf.id}`)).status).toBe(404);
+    expect((await call('GET', `/api/items/${itemId}`)).body.tags).toEqual(['Älv']);
+    expect((await call('PATCH', `/api/items/${itemId}`, { tags: [] })).body.tags).toEqual([]);
+    expect((await call('PATCH', `/api/items/${itemId}`, { tags: ['  '] })).status).toBe(400);
+    expect((await call('DELETE', `/api/items/${hat.id}`)).status).toBe(200);
+  });
+
   it('marks sold by hand', async () => {
     const r = await app.inject({ method: 'POST', url: `/api/items/${itemId}/sold`, headers: auth(), payload: { priceCents: 6000 } });
     expect(r.json()).toEqual({ itemSoldOut: true, delistJobs: 0 });

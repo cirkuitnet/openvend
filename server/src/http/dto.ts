@@ -37,6 +37,9 @@ export const toPhotoDto = (p: Photo): z.infer<typeof PhotoDto> => ({
 
 export const ItemStatusDto = z.enum(['draft', 'active', 'sold', 'archived']).meta({ id: 'ItemStatus' });
 
+/** Compared without regard to case. */
+export const TagName = z.string().trim().min(1).max(50);
+
 export const ItemDto = z.object({
   id: z.uuid(),
   sku: z.string().nullable(),
@@ -51,12 +54,14 @@ export const ItemDto = z.object({
   size: z.string().nullable(),
   category: z.string().nullable(),
   notes: z.string(),
+  /** The household's own labels, in alphabetical order. Never sent to a marketplace. */
+  tags: z.array(z.string()),
   status: ItemStatusDto,
   soldAt: nullableDate,
   createdAt: date,
   updatedAt: date,
 }).meta({ id: 'Item' });
-export const toItemDto = (i: Item): z.infer<typeof ItemDto> => ({
+export const toItemDto = (i: Item, tags: string[]): z.infer<typeof ItemDto> => ({
   id: i.id,
   sku: i.sku,
   title: i.title,
@@ -70,6 +75,7 @@ export const toItemDto = (i: Item): z.infer<typeof ItemDto> => ({
   size: i.size,
   category: i.category,
   notes: i.notes,
+  tags,
   status: i.status,
   soldAt: iso(i.sold_at),
   createdAt: i.created_at.toISOString(),

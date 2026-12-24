@@ -13,6 +13,7 @@ import 'exports.dart'
         JobsClient,
         ListingsClient,
         PhotosClient,
+        TagsClient,
         WorkersClient;
 
 export 'exports.dart';
@@ -38,5 +39,6 @@ final class OpenVendApi {
   late final clients.JobsClient jobs = clients.JobsClient(_client);
   late final clients.ListingsClient listings = clients.ListingsClient(_client);
   late final clients.PhotosClient photos = clients.PhotosClient(_client);
+  late final clients.TagsClient tags = clients.TagsClient(_client);
   late final clients.WorkersClient workers = clients.WorkersClient(_client);
 }

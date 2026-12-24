@@ -331,7 +331,7 @@ class _ItemPickerState extends ConsumerState<ItemPicker> {
 
   @override
   Widget build(BuildContext context) {
-    final query = (status: null, text: _text);
+    final query = (status: null, text: _text, tag: null);
     return AlertDialog(
       title: const Text('Choose the item'),
       content: SizedBox(
@@ -344,7 +344,7 @@ class _ItemPickerState extends ConsumerState<ItemPicker> {
               controller: _controller,
               autofocus: true,
               decoration: const InputDecoration(
-                labelText: 'Search title, SKU or brand',
+                labelText: 'Search title, SKU, brand or tag',
                 prefixIcon: Icon(Icons.search),
               ),
               onChanged: (v) {

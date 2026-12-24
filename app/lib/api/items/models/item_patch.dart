@@ -16,6 +16,7 @@ class ItemPatch {
     this.size,
     this.category,
     this.notes,
+    this.tags,
     this.status,
     this.additionalProperties = const {},
   });
@@ -33,6 +34,7 @@ class ItemPatch {
     size: json.containsKey("size") ? (value: json["size"] as String?) : null,
     category: json.containsKey("category") ? (value: json["category"] as String?) : null,
     notes: json.containsKey("notes") ? json["notes"] as String : null,
+    tags: json.containsKey("tags") ? (json["tags"] as List<Object?>).map((item) => item as String).toList() : null,
     status: json.containsKey("status") ? ItemStatus.fromJson(json["status"]) : null,
     additionalProperties: {
       for (final entry in json.entries)
@@ -64,6 +66,8 @@ class ItemPatch {
 
   final String? notes;
 
+  final List<String>? tags;
+
   final ItemStatus? status;
 
   static const _knownKeys = <String>{
@@ -79,6 +83,7 @@ class ItemPatch {
     "size",
     "category",
     "notes",
+    "tags",
     "status",
   };
 
@@ -99,6 +104,7 @@ class ItemPatch {
     if (this.size case final record?) "size": record.value,
     if (this.category case final record?) "category": record.value,
     if (this.notes != null) "notes": this.notes,
+    if (this.tags != null) "tags": this.tags?.map((item) => item).toList(),
     if (this.status != null) "status": this.status?.toJson(),
   };
 }

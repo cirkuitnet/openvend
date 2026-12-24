@@ -16,6 +16,7 @@ import {
   Paging,
   PhotoDto,
   SaleDto,
+  TagName,
   toItemDto,
   toListingDto,
   toPhotoDto,
@@ -23,6 +24,7 @@ import {
 } from '../http/dto.js';
 import { isSupportedImageType } from '../inventory/photos.js';
 import { NotFoundError } from '../inventory/service.js';
+import { setItemTags, tagsOf } from '../inventory/tags.js';
 
 const ItemInput = z.object({
   sku: z.string().trim().min(1).max(100).nullable().optional(),
@@ -37,6 +39,7 @@ const ItemInput = z.object({
   size: z.string().max(100).nullable().optional(),
   category: z.string().max(500).nullable().optional(),
   notes: z.string().max(10_000).optional(),
+  tags: z.array(TagName).max(50).optional(),
   status: ItemStatusDto.optional(),
 }).meta({ id: 'ItemFields' });
 
@@ -88,26 +91,34 @@ export const itemRoutes =
           querystring: Paging.extend({
             status: ItemStatusDto.optional(),
             q: z.string().max(200).optional(),
+            tag: TagName.optional(),
           }),
           response: { 200: z.object({ items: z.array(ItemSummary), total: z.number().int() }).meta({ id: 'ItemPage' }) },
         },
       },
       async (req) => {
-        const { status, q, limit, offset } = req.query;
+        const { status, q, tag, limit, offset } = req.query;
         let base = db.selectFrom('item');
+        const tagged = db.selectFrom('item_tag').innerJoin('tag', 'tag.id', 'item_tag.tag_id').select('item_tag.item_id');
         if (status) base = base.where('status', '=', status);
         if (q) {
           const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
           base = base.where((eb) =>
-            eb.or([eb('title', 'ilike', like), eb('sku', 'ilike', like), eb('brand', 'ilike', like)]),
+            eb.or([
+              eb('title', 'ilike', like),
+              eb('sku', 'ilike', like),
+              eb('brand', 'ilike', like),
+              eb('id', 'in', tagged.where('tag.name', 'ilike', like)),
+            ]),
           );
         }
+        if (tag) base = base.where('id', 'in', tagged.where(sql`lower(tag.name)`, '=', sql`lower(${tag})`));
         const [rows, count] = await Promise.all([
           base.selectAll().orderBy('created_at', 'desc').limit(limit).offset(offset).execute(),
           base.select((eb) => eb.fn.countAll<string>().as('n')).executeTakeFirstOrThrow(),
         ]);
         const ids = rows.map((r) => r.id);
-        const [covers, listings] = ids.length
+        const [covers, listings, tags] = ids.length
           ? await Promise.all([
               db
                 .selectFrom('photo')
@@ -119,12 +130,13 @@ export const itemRoutes =
                 .distinctOn('item_id')
                 .execute(),
               db.selectFrom('listing').selectAll().where('item_id', 'in', ids).execute(),
+              tagsOf(db, ids),
             ])
-          : [[], []];
+          : [[], [], new Map<string, string[]>()];
         return {
           total: Number(count.n),
           items: rows.map((r) => ({
-            ...toItemDto(r),
+            ...toItemDto(r, tags.get(r.id) ?? []),
             coverPhotoUrl: (() => {
               const c = covers.find((p) => p.item_id === r.id);
               return c ? toPhotoDto(c).url : null;
@@ -145,12 +157,15 @@ export const itemRoutes =
       { schema: { operationId: 'createItem', tags: ['items'], body: ItemInput, response: { 200: ItemDto } } },
       async (req) => {
         const row = toRow(req.body);
-        const item = await db
-          .insertInto('item')
-          .values({ ...row, title: req.body.title } as NewItem)
-          .returningAll()
-          .executeTakeFirstOrThrow();
-        return toItemDto(item);
+        return db.transaction().execute(async (trx) => {
+          const item = await trx
+            .insertInto('item')
+            .values({ ...row, title: req.body.title } as NewItem)
+            .returningAll()
+            .executeTakeFirstOrThrow();
+          if (req.body.tags) await setItemTags(trx, item.id, req.body.tags);
+          return toItemDto(item, (await tagsOf(trx, [item.id])).get(item.id) ?? []);
+        });
       },
     );
 
@@ -160,13 +175,14 @@ export const itemRoutes =
       async (req) => {
         const item = await db.selectFrom('item').selectAll().where('id', '=', req.params.id).executeTakeFirst();
         if (!item) throw new NotFoundError('item');
-        const [ps, ls, ss] = await Promise.all([
+        const [ps, ls, ss, tags] = await Promise.all([
           db.selectFrom('photo').selectAll().where('item_id', '=', item.id).orderBy('position').execute(),
           db.selectFrom('listing').selectAll().where('item_id', '=', item.id).orderBy('created_at').execute(),
           db.selectFrom('sale_event').selectAll().where('item_id', '=', item.id).orderBy('sold_at', 'desc').execute(),
+          tagsOf(db, [item.id]),
         ]);
         return {
-          ...toItemDto(item),
+          ...toItemDto(item, tags.get(item.id) ?? []),
           photos: ps.map(toPhotoDto),
           listings: ls.map(toListingDto),
           sales: ss.map(toSaleDto),
@@ -178,14 +194,17 @@ export const itemRoutes =
       '/items/:id',
       { schema: { operationId: 'updateItem', tags: ['items'], params: IdParams, body: ItemInput.partial().meta({ id: 'ItemPatch' }), response: { 200: ItemDto } } },
       async (req) => {
-        const item = await db
-          .updateTable('item')
-          .set({ ...toRow(req.body), updated_at: new Date() })
-          .where('id', '=', req.params.id)
-          .returningAll()
-          .executeTakeFirst();
-        if (!item) throw new NotFoundError('item');
-        return toItemDto(item);
+        return db.transaction().execute(async (trx) => {
+          const item = await trx
+            .updateTable('item')
+            .set({ ...toRow(req.body), updated_at: new Date() })
+            .where('id', '=', req.params.id)
+            .returningAll()
+            .executeTakeFirst();
+          if (!item) throw new NotFoundError('item');
+          if (req.body.tags) await setItemTags(trx, item.id, req.body.tags);
+          return toItemDto(item, (await tagsOf(trx, [item.id])).get(item.id) ?? []);
+        });
       },
     );
 

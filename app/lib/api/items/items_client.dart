@@ -31,6 +31,7 @@ class ItemsClient {
     int? offset,
     models.ItemStatus? status,
     String? q,
+    String? tag,
   }) async {
     final _options = (options ?? Options()).copyWith(
       method: "GET",
@@ -47,6 +48,7 @@ class ItemsClient {
         if (offset != null) "offset": offset,
         if (status != null) "status": status.toJson(),
         if (q != null) "q": q,
+        if (tag != null) "tag": tag,
       },
       cancelToken: cancelToken,
     );

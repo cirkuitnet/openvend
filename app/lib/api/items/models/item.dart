@@ -17,6 +17,7 @@ class Item {
     required this.size,
     required this.category,
     required this.notes,
+    required this.tags,
     required this.status,
     required this.soldAt,
     required this.createdAt,
@@ -63,6 +64,7 @@ class Item {
       size: json["size"] as String?,
       category: json["category"] as String?,
       notes: json["notes"] as String,
+      tags: (json["tags"] as List<Object?>).map((item) => item as String).toList(),
       status: ItemStatus.fromJson(json["status"]),
       soldAt: json["soldAt"] == null ? null : DateTime.parse(json["soldAt"] as String).toUtc(),
       createdAt: DateTime.parse(json["createdAt"] as String).toUtc(),
@@ -100,6 +102,8 @@ class Item {
 
   final String notes;
 
+  final List<String> tags;
+
   final ItemStatus status;
 
   final DateTime? soldAt;
@@ -122,6 +126,7 @@ class Item {
     "size",
     "category",
     "notes",
+    "tags",
     "status",
     "soldAt",
     "createdAt",
@@ -146,6 +151,7 @@ class Item {
     "size": this.size,
     "category": this.category,
     "notes": this.notes,
+    "tags": this.tags.map((item) => item).toList(),
     "status": this.status.toJson(),
     "soldAt": this.soldAt?.toUtc().toIso8601String(),
     "createdAt": this.createdAt.toUtc().toIso8601String(),

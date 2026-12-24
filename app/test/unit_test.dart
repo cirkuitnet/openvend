@@ -17,7 +17,8 @@ void main() {
     expect(parseCents(''), null);
     expect(parseCents('-3'), null);
     expect(parseCents('abc'), null);
-    for (final cents in [0, 5, 850, 1999, 6500]) {
+    expect(centsToInput(125000), '1,250.00');
+    for (final cents in [0, 5, 850, 1999, 6500, 123456789]) {
       expect(parseCents(centsToInput(cents)), cents);
     }
   });

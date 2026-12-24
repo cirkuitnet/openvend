@@ -12,9 +12,11 @@ import '../core/errors.dart';
 import '../core/format.dart';
 import '../theme.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/money_field.dart';
 import '../widgets/page.dart';
 import '../widgets/photo_view.dart';
 import '../widgets/states.dart';
+import '../widgets/tags_field.dart';
 
 class ItemEditLoader extends ConsumerWidget {
   const ItemEditLoader({super.key, required this.id});
@@ -94,6 +96,8 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
   late final _category = TextEditingController(text: _item?.category);
   late final _description = TextEditingController(text: _item?.description);
   late final _notes = TextEditingController(text: _item?.notes);
+  late final _tags = TagsEditor(_item?.tags ?? const [])..addListener(() => setState(() => _edited = true));
+  late final String _currency = _item?.currency ?? defaultCurrency;
   late final List<_FormPhoto> _photos = [...?_item?.photos.map(_SavedPhoto.new)];
   final List<String> _removed = [];
 
@@ -120,6 +124,7 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
     ]) {
       c.dispose();
     }
+    _tags.dispose();
     super.dispose();
   }
 
@@ -217,6 +222,7 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
         final created = await api.items.createItem(
           body: ItemFields(
             title: _title.text.trim(),
+            currency: _currency,
             description: _description.text.trim(),
             priceCents: (value: parseCents(_price.text)),
             costCents: (value: parseCents(_cost.text)),
@@ -227,6 +233,7 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
             condition: (value: _text(_condition)),
             category: (value: _text(_category)),
             notes: _notes.text.trim(),
+            tags: _tags.value,
             status: status,
           ),
         );
@@ -246,6 +253,7 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
             condition: (value: _text(_condition)),
             category: (value: _text(_category)),
             notes: _notes.text.trim(),
+            tags: _tags.value,
             status: status,
           ),
         );
@@ -284,8 +292,6 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
     final isNew = _item == null;
     final isDraft = isNew || _item.status == ItemStatus.draft;
     final busy = _progress != null;
-    String? amount(String v) => parseCents(v) == null ? 'Enter an amount, like 24.50' : null;
-    const money = TextInputType.numberWithOptions(decimal: true);
 
     Widget pair(Widget a, Widget b) => LayoutBuilder(
       builder: (_, box) => box.maxWidth < 420
@@ -322,8 +328,8 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
               ),
               Field(_title, 'Title', required: true, capitalization: TextCapitalization.sentences),
               pair(
-                Field(_price, 'Price', keyboard: money, validator: amount),
-                Field(_cost, 'What you paid', keyboard: money, validator: amount, help: 'Only you see this'),
+                MoneyField(_price, 'Price', currency: _currency),
+                MoneyField(_cost, 'What you paid', currency: _currency, help: 'Only you see this'),
               ),
               pair(Field(_brand, 'Brand', capitalization: TextCapitalization.words), Field(_size, 'Size')),
               pair(
@@ -346,6 +352,7 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
                   validator: (v) => (int.tryParse(v) ?? -1) < 0 ? 'Enter a whole number' : null,
                 ),
               ),
+              TagsField(_tags),
               Field(_notes, 'Private notes', lines: 2, help: 'Where it is stored, flaws to photograph…'),
               if (_error != null) ErrorNote(_error!),
               Wrap(

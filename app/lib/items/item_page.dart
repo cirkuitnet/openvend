@@ -13,6 +13,7 @@ import '../widgets/photo_view.dart';
 import '../widgets/states.dart';
 import '../widgets/stickers.dart';
 import 'sold_dialog.dart';
+import 'tags_dialogs.dart';
 
 class ItemPageView extends ConsumerWidget {
   const ItemPageView({super.key, required this.id});
@@ -52,6 +53,14 @@ class _ItemView extends ConsumerWidget {
       (true, 0) => 'Marked sold.',
       (true, final n) => 'Marked sold. Taking down ${plural(n, 'other listing')}.',
     });
+  }
+
+  Future<void> _editTags(BuildContext context, WidgetRef ref) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => ItemTagsDialog(item: item),
+    );
+    if (saved ?? false) refreshInventory(ref.invalidate);
   }
 
   Future<void> _takeDown(BuildContext context, WidgetRef ref, {Listing? only}) async {
@@ -145,6 +154,7 @@ class _ItemView extends ConsumerWidget {
     ref
       ..invalidate(statsProvider)
       ..invalidate(itemsProvider)
+      ..invalidate(tagsProvider)
       ..invalidate(reviewProvider);
     showMessage(context, 'Item deleted.');
   }
@@ -170,6 +180,27 @@ class _ItemView extends ConsumerWidget {
           children: [
             if (sellable) FilledButton(onPressed: () => _markSold(context, ref), child: const Text('Mark sold')),
             OutlinedButton(onPressed: () => context.go('/items/${item.id}/edit'), child: const Text('Edit')),
+          ],
+        ),
+        const SizedBox(height: 20),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final tag in item.tags)
+              ActionChip(
+                label: Text(tag),
+                tooltip: 'Show items tagged $tag',
+                onPressed: () {
+                  ref.read(itemsQueryProvider.notifier).showTag(tag);
+                  context.go('/items');
+                },
+              ),
+            ActionChip(
+              avatar: Icon(item.tags.isEmpty ? Icons.add : Icons.edit_outlined, size: 18),
+              label: Text(item.tags.isEmpty ? 'Add tags' : 'Edit tags'),
+              onPressed: () => _editTags(context, ref),
+            ),
           ],
         ),
         const SectionTitle('Listings'),

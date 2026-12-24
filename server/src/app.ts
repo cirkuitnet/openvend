@@ -32,6 +32,7 @@ import { accountRoutes } from './routes/accounts.js';
 import { authRoutes } from './routes/auth.js';
 import { ebayRoutes } from './routes/ebay.js';
 import { itemRoutes } from './routes/items.js';
+import { tagRoutes } from './routes/tags.js';
 import { jobRoutes } from './routes/jobs.js';
 import { oidcRoutes } from './routes/oidc.js';
 import { liveRoutes } from './routes/live.js';
@@ -173,6 +174,7 @@ export async function buildApp(services: Services): Promise<{
   await app.register(authRoutes(services, limiter), { prefix: '/api' });
   await app.register(oidcRoutes(services, limiter), { prefix: '/api' });
   await app.register(itemRoutes(services), { prefix: '/api' });
+  await app.register(tagRoutes(services), { prefix: '/api' });
   await app.register(listingRoutes(services), { prefix: '/api' });
   await app.register(accountRoutes(services), { prefix: '/api' });
   await app.register(jobRoutes(services), { prefix: '/api' });

@@ -9,6 +9,8 @@ final itemProvider = FutureProvider.autoDispose.family<ItemDetail, String>(
   (ref, id) => ref.watch(apiProvider).items.getItem(id: id),
 );
 
+final tagsProvider = FutureProvider.autoDispose<List<Tag>>((ref) => ref.watch(apiProvider).tags.listTags());
+
 final reviewProvider = FutureProvider.autoDispose<List<ReviewEntry>>(
   (ref) => ref.watch(apiProvider).listings.listReviewQueue(),
 );
@@ -48,13 +50,17 @@ final loginSettingsProvider = FutureProvider.autoDispose<LoginProviderSettings>(
   (ref) => ref.watch(apiProvider).auth.getLoginProvider(),
 );
 
-typedef ItemsQuery = ({ItemStatus? status, String text});
+typedef ItemsQuery = ({ItemStatus? status, String text, String? tag});
 
 class ItemsQueryNotifier extends Notifier<ItemsQuery> {
   @override
-  ItemsQuery build() => (status: ItemStatus.active, text: '');
-  void setStatus(ItemStatus? status) => state = (status: status, text: state.text);
-  void setText(String text) => state = (status: state.status, text: text);
+  ItemsQuery build() => (status: ItemStatus.active, text: '', tag: null);
+  void setStatus(ItemStatus? status) => state = (status: status, text: state.text, tag: state.tag);
+  void setText(String text) => state = (status: state.status, text: text, tag: state.tag);
+  void setTag(String? tag) => state = (status: state.status, text: state.text, tag: tag);
+
+  /// Everything with [tag], whatever its status.
+  void showTag(String tag) => state = (status: null, text: '', tag: tag);
 }
 
 final itemsQueryProvider = NotifierProvider<ItemsQueryNotifier, ItemsQuery>(ItemsQueryNotifier.new);
@@ -71,7 +77,13 @@ class ItemsNotifier extends AsyncNotifier<ItemPage> {
   Future<ItemPage> _fetch(int offset, int limit) => ref
       .read(apiProvider)
       .items
-      .listItems(status: query.status, q: query.text.isEmpty ? null : query.text, offset: offset, limit: limit);
+      .listItems(
+        status: query.status,
+        q: query.text.isEmpty ? null : query.text,
+        tag: query.tag,
+        offset: offset,
+        limit: limit,
+      );
 
   /// A refresh reloads everything already on screen, so scrolling back doesn't lose its place.
   @override
@@ -103,6 +115,7 @@ void refreshInventory(void Function(ProviderOrFamily) invalidate) {
     statsProvider,
     itemsProvider,
     itemProvider,
+    tagsProvider,
     reviewProvider,
     ignoredListingsProvider,
     alertsProvider,

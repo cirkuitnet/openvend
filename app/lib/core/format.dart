@@ -3,9 +3,15 @@ import 'package:material_ui/material_ui.dart' show DateUtils;
 
 import 'api.dart';
 
+/// What a price is in until someone says otherwise.
+const defaultCurrency = 'USD';
+
 String money(int? cents, String? currency) => cents == null
     ? 'No price'
-    : NumberFormat.simpleCurrency(name: currency ?? 'USD', decimalDigits: cents % 100 == 0 ? 0 : 2).format(cents / 100);
+    : NumberFormat.simpleCurrency(
+        name: currency ?? defaultCurrency,
+        decimalDigits: cents % 100 == 0 ? 0 : 2,
+      ).format(cents / 100);
 
 /// "12", "12.5", "$1,250.00" to cents. Null when it isn't an amount.
 int? parseCents(String text) {
@@ -15,8 +21,11 @@ int? parseCents(String text) {
   return (value * 100).round();
 }
 
-String centsToInput(int? cents) =>
-    cents == null ? '' : (cents % 100 == 0 ? '${cents ~/ 100}' : (cents / 100).toStringAsFixed(2));
+/// 125000 to "1,250.00".
+String centsToInput(int? cents) => cents == null ? '' : NumberFormat('#,##0.00', 'en_US').format(cents / 100);
+
+/// "$" for USD. The code itself when the currency has no symbol of its own.
+String currencySymbol(String currency) => NumberFormat.simpleCurrency(name: currency).currencySymbol;
 
 String shortDate(DateTime d) {
   final local = d.toLocal();

@@ -12,6 +12,7 @@ import '../theme.dart';
 import '../widgets/photo_view.dart';
 import '../widgets/states.dart';
 import '../widgets/stickers.dart';
+import 'tags_dialogs.dart';
 
 const _filters = <(ItemStatus?, String)>[
   (ItemStatus.active, 'For sale'),
@@ -78,12 +79,19 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
     // A window taller than the first page has nothing to scroll: fill it.
     ref.listen(itemsProvider(query), (_, _) => WidgetsBinding.instance.addPostFrameCallback((_) => _maybeLoadMore()));
 
+    // Coming from a tag on an item: the old search text no longer applies.
+    ref.listen(itemsQueryProvider, (old, query) {
+      if (query.tag == null || query.tag == old?.tag || query.text.isNotEmpty) return;
+      _debounce?.cancel();
+      _search.clear();
+    });
+
     final search = TextField(
       controller: _search,
       onChanged: _onSearch,
       textInputAction: TextInputAction.search,
       decoration: InputDecoration(
-        hintText: 'Search title, SKU or brand',
+        hintText: 'Search title, SKU, brand or tag',
         prefixIcon: const Icon(Icons.search),
         isDense: true,
         suffixIcon: ListenableBuilder(
@@ -139,6 +147,7 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
                 child: Row(
                   spacing: 8,
                   children: [
+                    const _TagFilter(),
                     for (final (status, label) in _filters)
                       ChoiceChip(
                         label: Text(count(status) == null ? label : '$label ${count(status)}'),
@@ -186,6 +195,39 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
   }
 }
 
+/// Narrows the list to one tag. Hidden until there are tags.
+class _TagFilter extends ConsumerWidget {
+  const _TagFilter();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tags = ref.watch(tagsProvider).value ?? const <Tag>[];
+    final selected = ref.watch(itemsQueryProvider.select((q) => q.tag));
+    if (tags.isEmpty && selected == null) return const SizedBox.shrink();
+    void pick(String? tag) => ref.read(itemsQueryProvider.notifier).setTag(tag);
+    return MenuAnchor(
+      style: const MenuStyle(maximumSize: WidgetStatePropertyAll(Size(320, 420))),
+      menuChildren: [
+        for (final tag in tags) MenuItemButton(onPressed: () => pick(tag.name), child: Text(tag.name)),
+        const Divider(),
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.edit_outlined),
+          onPressed: () => showDialog<void>(context: context, builder: (_) => const ManageTagsDialog()),
+          child: const Text('Edit tags'),
+        ),
+      ],
+      builder: (_, menu, _) => InputChip(
+        avatar: const Icon(Icons.label_outline, size: 18),
+        label: Text(selected ?? 'Tags'),
+        selected: selected != null,
+        onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+        onDeleted: selected == null ? null : () => pick(null),
+        deleteButtonTooltipMessage: 'Show all tags',
+      ),
+    );
+  }
+}
+
 class _Empty extends StatelessWidget {
   const _Empty({required this.query, required this.hasAny});
   final ItemsQuery query;
@@ -200,6 +242,15 @@ class _Empty extends StatelessWidget {
         message: query.status == null
             ? 'Check the spelling, or try fewer words.'
             : 'It may have another status. Try All.',
+      );
+    }
+    if (query.tag != null) {
+      return EmptyState(
+        icon: Icons.label_outline,
+        title: 'Nothing here tagged "${query.tag}"',
+        message: query.status == null
+            ? 'No items have this tag.'
+            : 'Items with this tag may have another status. Try All.',
       );
     }
     if (hasAny) {

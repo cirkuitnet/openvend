@@ -74,6 +74,17 @@ export interface ItemTable {
   updated_at: UpdatedAt;
 }
 
+export interface TagTable {
+  id: Generated<string>;
+  name: string;
+  created_at: CreatedAt;
+}
+
+export interface ItemTagTable {
+  item_id: string;
+  tag_id: string;
+}
+
 export interface PhotoTable {
   id: Generated<string>;
   item_id: string;
@@ -238,6 +249,8 @@ export interface DB {
   login_provider: LoginProviderTable;
   session: SessionTable;
   item: ItemTable;
+  tag: TagTable;
+  item_tag: ItemTagTable;
   photo: PhotoTable;
   marketplace_account: MarketplaceAccountTable;
   listing: ListingTable;

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/errors.dart';
@@ -133,6 +134,10 @@ class Field extends StatelessWidget {
     this.help,
     this.hint,
     this.prefix,
+    this.suffix,
+    this.labelAbove = false,
+    this.focusNode,
+    this.formatters,
     this.required = false,
     this.validator,
     this.keyboard,
@@ -146,6 +151,12 @@ class Field extends StatelessWidget {
   final String? help;
   final String? hint;
   final String? prefix;
+  final String? suffix;
+
+  /// Keep the label above the text, so an empty field shows its hint, prefix and suffix.
+  final bool labelAbove;
+  final FocusNode? focusNode;
+  final List<TextInputFormatter>? formatters;
   final bool required;
   final String? Function(String value)? validator;
   final TextInputType? keyboard;
@@ -159,6 +170,8 @@ class Field extends StatelessWidget {
     final submit = FormSubmitScope.of(context);
     return TextFormField(
       controller: controller,
+      focusNode: focusNode,
+      inputFormatters: formatters,
       autofocus: autofocus,
       keyboardType: lines > 1 ? TextInputType.multiline : keyboard,
       minLines: lines > 1 ? lines : null,
@@ -172,6 +185,8 @@ class Field extends StatelessWidget {
         helperMaxLines: 3,
         hintText: hint,
         prefixText: prefix,
+        suffixText: suffix,
+        floatingLabelBehavior: labelAbove ? FloatingLabelBehavior.always : null,
         alignLabelWithHint: lines > 1,
       ),
       validator: (value) {

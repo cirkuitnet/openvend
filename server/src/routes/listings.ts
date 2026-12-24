@@ -5,6 +5,7 @@ import { json } from '../db/index.js';
 import { requireUser } from '../http/auth.js';
 import { IdParams, ItemDto, LinkStateDto, ListingDto, ListingStatusDto, Paging, toItemDto, toListingDto } from '../http/dto.js';
 import { listingReviewed } from '../inventory/alerts.js';
+import { tagsOf } from '../inventory/tags.js';
 import { NotFoundError } from '../inventory/service.js';
 
 const ReviewEntry = ListingDto.extend({
@@ -73,7 +74,7 @@ export const listingRoutes =
           .limit(500)
           .execute();
         const itemIds = [...new Set(rows.flatMap((r) => r.match_candidates.map((c) => c.itemId)))];
-        const [items, covers] = itemIds.length
+        const [items, covers, tags] = itemIds.length
           ? await Promise.all([
               db.selectFrom('item').selectAll().where('id', 'in', itemIds).execute(),
               db
@@ -85,8 +86,9 @@ export const listingRoutes =
                 .orderBy('position')
                 .distinctOn('item_id')
                 .execute(),
+              tagsOf(db, itemIds),
             ])
-          : [[], []];
+          : [[], [], new Map<string, string[]>()];
         const byId = new Map(items.map((i) => [i.id, i]));
         return rows.map((r) => ({
           ...toListingDto(r),
@@ -98,7 +100,7 @@ export const listingRoutes =
               {
                 score: c.score,
                 reasons: c.reasons,
-                item: toItemDto(item),
+                item: toItemDto(item, tags.get(item.id) ?? []),
                 coverPhotoUrl: cover ? `/api/photos/${cover.id}/file` : null,
               },
             ];
@@ -135,7 +137,7 @@ export const listingRoutes =
       },
       async (req) => {
         const { item, listing } = await inventory.createItemFromListing(req.params.id);
-        return { item: toItemDto(item), listing: toListingDto(listing) };
+        return { item: toItemDto(item, []), listing: toListingDto(listing) };
       },
     );
 

@@ -6,6 +6,7 @@ import * as m0002 from './migrations/0002_worker_profiles.js';
 import * as m0003 from './migrations/0003_sale_restore.js';
 import * as m0004 from './migrations/0004_import_progress.js';
 import * as m0005 from './migrations/0005_login_provider.js';
+import * as m0006 from './migrations/0006_tags.js';
 import type { DB } from './schema.js';
 
 export type Database = Kysely<DB>;
@@ -22,6 +23,7 @@ const migrations: Record<string, Migration> = {
   '0003_sale_restore': m0003,
   '0004_import_progress': m0004,
   '0005_login_provider': m0005,
+  '0006_tags': m0006,
 };
 
 class StaticProvider implements MigrationProvider {
