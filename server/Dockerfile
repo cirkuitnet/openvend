@@ -2,7 +2,7 @@
 
 # The web app. Its output is plain files, so it builds once, on the build machine's own platform.
 FROM --platform=$BUILDPLATFORM node:24-bookworm AS web
-# Keep in step with .github/workflows/app.yml.
+# Keep in step with app.yml and android.yml in .github/workflows.
 ARG FLUTTER_VERSION=3.50.4
 RUN git clone --quiet --depth 1 --branch ${FLUTTER_VERSION} https://github.com/flutter/flutter.git /opt/flutter
 ENV PATH=/opt/flutter/bin:$PATH

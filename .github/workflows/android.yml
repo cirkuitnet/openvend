@@ -1,0 +1,41 @@
+name: android
+
+# Keeps the Android app building. Signed with a throwaway key, so not for installing.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'app/**'
+      - '!**/*.md'
+      - '.github/workflows/android.yml'
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.4 # Keep in step with server/Dockerfile.
+          cache: true
+      # Maven Central rate-limits by address, and runners share theirs. So keep what Gradle downloads.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('app/android/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties', 'app/pubspec.lock', '.github/workflows/android.yml') }}
+          restore-keys: gradle-
+      - run: flutter pub get --enforce-lockfile
+        working-directory: app
+      - run: flutter build apk --release
+        working-directory: app

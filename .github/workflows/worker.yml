@@ -3,6 +3,11 @@ name: worker
 on:
   push:
     branches: [main]
+    # Compares everything in the push. A push with only these gets no image of its own.
+    paths-ignore:
+      - 'docs/**'
+      - 'site/**'
+      - '**/*.md'
   pull_request:
     paths:
       - 'worker/**'
