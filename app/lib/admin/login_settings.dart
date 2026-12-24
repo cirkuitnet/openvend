@@ -7,6 +7,7 @@ import '../core/clipboard.dart';
 import '../core/data.dart';
 import '../theme.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/info_tip.dart';
 import '../widgets/page.dart';
 import '../widgets/states.dart';
 
@@ -30,8 +31,10 @@ class LoginSettingsSection extends ConsumerWidget {
             children: switch (settings.provider) {
               null => [
                 ListTile(
-                  title: const Text('Sign in with Google'),
-                  subtitle: const Text('Or with your own Authentik, Keycloak or Authelia. Only for the users above.'),
+                  title: const TipTitle(
+                    'Sign in with Google',
+                    'Or with your own Authentik, Keycloak or Authelia. Only for the users above.',
+                  ),
                   trailing: OutlinedButton(onPressed: () => _edit(context, settings), child: const Text('Set up')),
                 ),
               ],
@@ -47,10 +50,10 @@ class LoginSettingsSection extends ConsumerWidget {
                   ),
                 ),
                 SwitchListTile(
-                  title: const Text('Passwords only at home'),
-                  subtitle: Text(
+                  title: TipTitle(
+                    'Passwords only at home',
                     'From the internet, people can only sign in with ${provider.name}. '
-                    'On your home network, passwords keep working.',
+                        'On your home network, passwords keep working.',
                   ),
                   value: provider.passwordsHomeOnly,
                   onChanged: (on) => attempt(context, () async {
@@ -202,7 +205,8 @@ class _ProviderDialogState extends ConsumerState<_ProviderDialog> {
           _secret,
           'Client secret',
           required: _current == null,
-          help: _current == null ? null : 'Leave empty to keep the saved one',
+          labelAbove: _current != null,
+          hint: _current == null ? null : 'Leave empty to keep the saved one',
         ),
         Align(
           alignment: Alignment.centerLeft,

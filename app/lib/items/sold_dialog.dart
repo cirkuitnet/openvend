@@ -5,6 +5,7 @@ import '../core/api.dart';
 import '../core/data.dart';
 import '../core/format.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/info_tip.dart';
 import '../widgets/money_field.dart';
 
 /// "It sold": where, for how much, how many.
@@ -54,8 +55,7 @@ class _SoldDialogState extends ConsumerState<SoldDialog> {
             isExpanded: true,
             decoration: const InputDecoration(
               labelText: 'Where it sold',
-              helperText: 'Once none are left, OpenVend takes down the other listings.',
-              helperMaxLines: 2,
+              suffixIcon: InfoTip('Once none are left, OpenVend takes down the other listings.'),
             ),
             items: [
               const DropdownMenuItem(value: null, child: Text('Somewhere else, or in person')),
@@ -74,10 +74,9 @@ class _SoldDialogState extends ConsumerState<SoldDialog> {
         if (item.quantity > 1)
           Field(
             _quantity,
-            'How many',
+            'How many of ${item.quantity}',
             required: true,
             keyboard: TextInputType.number,
-            help: '${item.quantity} in stock',
             validator: (v) {
               final n = int.tryParse(v);
               return n == null || n < 1 || n > item.quantity ? 'Enter 1 to ${item.quantity}' : null;

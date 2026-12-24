@@ -366,7 +366,7 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
                 ),
               ),
               TagsField(_tags),
-              Field(_notes, 'Private notes', lines: 2, help: 'Where it is stored, flaws to photograph…'),
+              Field(_notes, 'Private notes', lines: 2, hint: 'Where it is stored, flaws to photograph…'),
               if (_error != null) ErrorNote(_error!),
               Wrap(
                 spacing: 8,

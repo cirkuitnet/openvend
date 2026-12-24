@@ -18,6 +18,7 @@ import '../core/live_channel.dart' if (dart.library.js_interop) '../core/live_ch
 import '../core/session.dart';
 import '../theme.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/info_tip.dart';
 import '../widgets/states.dart';
 
 /// Opens the WebSocket.
@@ -201,18 +202,18 @@ class _LiveSignInDialogState extends ConsumerState<LiveSignInDialog> {
           padding: const EdgeInsets.fromLTRB(20, 10, 8, 0),
           child: Row(
             children: [
-              Expanded(child: Text('Sign in to $_name', style: context.text.titleLarge)),
+              Expanded(
+                child: TipTitle(
+                  'Sign in to $_name',
+                  "This is the worker's own browser. OpenVend doesn't keep your password, and closes this as soon as you're in.",
+                  style: context.text.titleLarge,
+                ),
+              ),
               TextButton(onPressed: _cancel, child: Text(_phase == _Phase.failed ? 'Close' : 'Cancel')),
             ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-          child: Text(
-            "This is the worker's own browser. OpenVend doesn't keep your password, and closes this as soon as you're in.",
-            style: context.text.bodySmall,
-          ),
-        ),
+        const SizedBox(height: 8),
         if (_notice != null) Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 12), child: ErrorNote(_notice!)),
         const Divider(),
         Expanded(

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../theme.dart';
+import 'info_tip.dart';
 
 /// A screen inside the shell: a title, actions, and content of a readable width.
 class AppPage extends StatelessWidget {
@@ -14,6 +15,8 @@ class AppPage extends StatelessWidget {
     this.floatingActionButton,
   });
   final String title;
+
+  /// What the page is for, behind an "i" next to the title.
   final String? intro;
   final List<Widget> actions;
   final double maxWidth;
@@ -23,7 +26,7 @@ class AppPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Text(title),
+      title: TipTitle(title, intro),
       titleSpacing: context.isWide && !Navigator.canPop(context) ? 32 : null,
       actions: [
         ...actions,
@@ -38,20 +41,7 @@ class AppPage extends StatelessWidget {
           alignment: Alignment.topLeft,
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: maxWidth),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (intro != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 20),
-                    child: Text(
-                      intro!,
-                      style: context.text.bodyMedium?.copyWith(color: context.colors.onSurfaceVariant),
-                    ),
-                  ),
-                ...children,
-              ],
-            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...children]),
           ),
         ),
       ],

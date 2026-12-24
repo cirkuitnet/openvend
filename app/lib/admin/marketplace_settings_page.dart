@@ -9,6 +9,7 @@ import '../core/errors.dart';
 import '../core/format.dart';
 import '../theme.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/info_tip.dart';
 import '../widgets/page.dart';
 import '../widgets/states.dart';
 
@@ -186,10 +187,9 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
   Widget _hour(String label, int value, void Function(int) set) =>
       _choice(label, value, [for (var h = 0; h < 24; h++) h], _clock, set);
 
-  Widget _toggle(String title, String subtitle, bool value, void Function(bool) set) => SwitchListTile(
+  Widget _toggle(String title, String tip, bool value, void Function(bool) set) => SwitchListTile(
     contentPadding: EdgeInsets.zero,
-    title: Text(title),
-    subtitle: Text(subtitle),
+    title: TipTitle(title, tip),
     value: value,
     onChanged: (v) => _edit(() => set(v)),
   );

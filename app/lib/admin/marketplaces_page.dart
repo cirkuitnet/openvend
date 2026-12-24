@@ -10,6 +10,7 @@ import '../core/session.dart';
 import '../theme.dart';
 import '../widgets/buttons.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/info_tip.dart';
 import '../widgets/page.dart';
 import '../widgets/poll.dart';
 import '../widgets/states.dart';
@@ -76,8 +77,8 @@ class _AddRow extends ConsumerWidget {
     final oauth = marketplace.auth == MarketplaceAuth.oauth;
     return ListTile(
       minTileHeight: 72,
-      title: Text(marketplace.displayName),
-      subtitle: Text(
+      title: TipTitle(
+        marketplace.displayName,
         oauth
             ? 'You sign in on ${marketplace.displayName}; OpenVend never sees the password.'
             : 'You sign in here, in a browser that runs next to your server. OpenVend never keeps the password.',

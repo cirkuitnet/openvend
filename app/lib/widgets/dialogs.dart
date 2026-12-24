@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/errors.dart';
 import '../theme.dart';
+import 'info_tip.dart';
 
 Future<bool> confirm(
   BuildContext context, {
@@ -148,6 +149,8 @@ class Field extends StatelessWidget {
   });
   final TextEditingController controller;
   final String label;
+
+  /// Shown when someone points at or taps the "i" in the field.
   final String? help;
   final String? hint;
   final String? prefix;
@@ -181,8 +184,7 @@ class Field extends StatelessWidget {
       autocorrect: keyboard != TextInputType.emailAddress && keyboard != TextInputType.url,
       decoration: InputDecoration(
         labelText: label,
-        helperText: help,
-        helperMaxLines: 3,
+        suffixIcon: help == null ? null : InfoTip(help!),
         hintText: hint,
         prefixText: prefix,
         suffixText: suffix,

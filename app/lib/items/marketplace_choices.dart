@@ -5,6 +5,7 @@ import '../core/api.dart';
 import '../core/data.dart';
 import '../core/format.dart';
 import '../theme.dart';
+import '../widgets/info_tip.dart';
 import '../widgets/money_field.dart';
 import '../widgets/stickers.dart';
 
@@ -134,8 +135,7 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
     if (c.listed) {
       final live = _choices.item!.listings.where((l) => l.accountId == c.account.id && isLive(l.status)).firstOrNull;
       return ListTile(
-        title: Text(name),
-        subtitle: const Text("Changes here don't reach a listing that is already up"),
+        title: TipTitle(name, "Changes here don't reach a listing that is already up."),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           spacing: 14,
@@ -152,7 +152,7 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
     final cents = own ?? standard;
     final how = markup == 0 ? null : '${percent(markup.abs())}% ${markup > 0 ? 'above' : 'below'} your price';
     final note = switch (c.saved?.state) {
-      ItemMarketplaceState.wasListed => "Was listed here before. OpenVend doesn't put it back by itself.",
+      ItemMarketplaceState.wasListed => 'Was listed here before',
       ItemMarketplaceState.inReview => 'A listing there may be this item. Check it under Review first.',
       ItemMarketplaceState.failed => "Couldn't be listed: ${c.saved?.error}",
       _ => own != null ? 'Its own price' : how,
@@ -162,7 +162,12 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
       children: [
         MergeSemantics(
           child: ListTile(
-            title: Text(name),
+            title: TipTitle(
+              name,
+              c.enabled && c.saved?.state == ItemMarketplaceState.wasListed
+                  ? "OpenVend doesn't put a listing that ended back up by itself."
+                  : null,
+            ),
             subtitle: c.enabled && note != null ? Text(note) : null,
             onTap: () => _edit(() => c.enabled = !c.enabled),
             trailing: Row(
@@ -182,9 +187,8 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
               c.price,
               'Price on $name',
               currency: widget.currency,
-              help: standard == null
-                  ? 'Leave empty to use the price above'
-                  : 'Leave empty for ${money(standard, widget.currency)}${how == null ? '' : ', $how'}',
+              // Left empty, it costs what the row above says.
+              hint: standard == null ? null : centsToInput(standard),
             ),
           ),
       ],

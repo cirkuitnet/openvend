@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
 import '../core/data.dart';
+import 'info_tip.dart';
 
 /// The tags picked in a [TagsField], and what is being typed there.
 class TagsEditor extends ChangeNotifier {
@@ -104,8 +105,9 @@ class TagsField extends ConsumerWidget {
               decoration: const InputDecoration(
                 labelText: 'Tags',
                 hintText: 'Type a tag, then Enter',
-                helperText: 'Your own labels for finding items, like a shelf or a season. Never shown to buyers.',
-                helperMaxLines: 3,
+                suffixIcon: InfoTip(
+                  'Your own labels for finding items, like a shelf or a season. Never shown to buyers.',
+                ),
               ),
               onChanged: (text) {
                 if (text.contains(',')) editor.add(text);

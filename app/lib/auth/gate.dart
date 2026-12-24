@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/errors.dart';
 import '../theme.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/info_tip.dart';
 import '../widgets/wordmark.dart';
 
 /// The frame around the welcome and login forms.
@@ -76,13 +77,11 @@ class _GateFormState extends State<GateForm> {
                     children: [
                       const Align(alignment: Alignment.centerLeft, child: Wordmark(size: 26)),
                       const SizedBox(height: 36),
-                      Semantics(header: true, child: Text(widget.title, style: context.text.headlineMedium)),
-                      const SizedBox(height: 8),
-                      Text(
-                        widget.intro,
-                        style: context.text.bodyMedium?.copyWith(color: context.colors.onSurfaceVariant),
+                      Semantics(
+                        header: true,
+                        child: TipTitle(widget.title, widget.intro, style: context.text.headlineMedium),
                       ),
-                      const SizedBox(height: 28),
+                      const SizedBox(height: 24),
                       for (final child in widget.children) ...[child, const SizedBox(height: 16)],
                       if (_error != null) ...[ErrorNote(_error!), const SizedBox(height: 16)],
                       const SizedBox(height: 4),

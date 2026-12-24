@@ -7,11 +7,14 @@ import 'dialogs.dart';
 /// An amount with its currency always in view, written out ("1250" becomes "1,250.00") when you
 /// leave the field.
 class MoneyField extends StatefulWidget {
-  const MoneyField(this.controller, this.label, {super.key, required this.currency, this.help});
+  const MoneyField(this.controller, this.label, {super.key, required this.currency, this.help, this.hint});
   final TextEditingController controller;
   final String label;
   final String currency;
   final String? help;
+
+  /// The amount an empty field stands for.
+  final String? hint;
 
   @override
   State<MoneyField> createState() => _MoneyFieldState();
@@ -39,7 +42,7 @@ class _MoneyFieldState extends State<MoneyField> {
       widget.label,
       focusNode: _focus,
       help: widget.help,
-      hint: '0.00',
+      hint: widget.hint ?? '0.00',
       prefix: symbol == widget.currency ? null : symbol,
       suffix: widget.currency,
       labelAbove: true,

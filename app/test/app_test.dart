@@ -11,6 +11,7 @@ import 'package:openvend/admin/live_sign_in.dart';
 import 'package:openvend/core/api.dart';
 import 'package:openvend/core/connection.dart';
 import 'package:openvend/widgets/dialogs.dart';
+import 'package:openvend/widgets/info_tip.dart';
 
 import 'fake_server.dart';
 
@@ -334,8 +335,33 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('Settings').first);
       await t.pumpAndSettle();
+      // Explanations open with a tap on their "i", and leave the switch next to them alone.
+      final tips = find.byType(InfoTip);
+      final about = find.textContaining('Everything that is live elsewhere');
+      expect(about, findsNothing);
+      await t.tap(find.descendant(of: find.byType(SwitchListTile).first, matching: tips));
+      await t.pumpAndSettle();
+      expect(about, findsOneWidget);
+      expect(t.widget<SwitchListTile>(find.byType(SwitchListTile).first).value, isFalse);
+      await t.tapAt(const Offset(5, 5));
+      await t.pumpAndSettle();
+      expect(about, findsNothing);
+      // A mouse only has to point at it.
+      final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(
+        t.getCenter(find.descendant(of: find.widgetWithText(TextFormField, 'Markup in percent'), matching: tips)),
+      );
+      await t.pumpAndSettle();
       expect(find.textContaining(r'An item at $20 costs $23 here'), findsOneWidget);
+      await mouse.moveTo(
+        t.getCenter(
+          find.descendant(of: find.widgetWithText(TextFormField, 'New listings a day, at most'), matching: tips),
+        ),
+      );
+      await t.pumpAndSettle();
       expect(find.text('One new listing every 1 h 12 min'), findsOneWidget);
+      await mouse.removePointer();
       await enter(t, 'Markup in percent', '12.5');
       await enter(t, 'New listings a day, at most', '0');
       await t.tap(find.text('Also list items from your other marketplaces'));
