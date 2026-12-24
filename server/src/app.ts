@@ -78,15 +78,15 @@ export function createServices(
   const sealer = new Sealer(config.SECRET_KEY);
   const queue = new JobQueue(db);
   const registry = new MarketplaceRegistry();
-  const ebay = config.ebay ? new EbayAdapter({ config: config.ebay, db, sealer, fetch: fetchImpl }) : null;
+  const photos = new PhotoStore(db, config.UPLOAD_DIR, fetchImpl);
+  const ebay = config.ebay ? new EbayAdapter({ config: config.ebay, db, sealer, photos, fetch: fetchImpl }) : null;
   if (ebay) registry.registerServerAdapter(ebay);
   registry.registerWorkerMarketplace(facebookDescriptor);
   const inventory = new InventoryService(db, queue, registry);
   const importer = new Importer(inventory);
-  const posting = new PostingService(db, queue, registry, inventory);
   const details = new DetailsService(db, queue, registry, inventory);
+  const posting = new PostingService(db, queue, registry, inventory, details);
   const jobs = new JobService(db, queue, registry, inventory, importer, posting, details);
-  const photos = new PhotoStore(db, config.UPLOAD_DIR, fetchImpl);
   const signIns = new SignInHub(db, jobs);
   return {
     config,

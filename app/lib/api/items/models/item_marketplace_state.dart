@@ -6,6 +6,9 @@ enum ItemMarketplaceStateValue {
   notForSale("not_for_sale"),
   needsPrice("needs_price"),
   needsPhoto("needs_photo"),
+  needsTitle("needs_title"),
+  needsDescription("needs_description"),
+  copying("copying"),
   inReview("in_review"),
   failed("failed"),
   listed("listed"),
@@ -22,6 +25,9 @@ sealed class ItemMarketplaceState {
   static const notForSale = ItemMarketplaceStateKnown(ItemMarketplaceStateValue.notForSale);
   static const needsPrice = ItemMarketplaceStateKnown(ItemMarketplaceStateValue.needsPrice);
   static const needsPhoto = ItemMarketplaceStateKnown(ItemMarketplaceStateValue.needsPhoto);
+  static const needsTitle = ItemMarketplaceStateKnown(ItemMarketplaceStateValue.needsTitle);
+  static const needsDescription = ItemMarketplaceStateKnown(ItemMarketplaceStateValue.needsDescription);
+  static const copying = ItemMarketplaceStateKnown(ItemMarketplaceStateValue.copying);
   static const inReview = ItemMarketplaceStateKnown(ItemMarketplaceStateValue.inReview);
   static const failed = ItemMarketplaceStateKnown(ItemMarketplaceStateValue.failed);
   static const listed = ItemMarketplaceStateKnown(ItemMarketplaceStateValue.listed);

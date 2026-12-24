@@ -7,7 +7,11 @@ import 'package:dio/dio.dart' show Dio, Options, ResponseType, CancelToken;
 import '../accounts/models/account.dart' as models show Account;
 import 'models/complete_ebay_connect_request.dart' as models show CompleteEbayConnectRequest;
 import 'models/connect_ebay_request.dart' as models show ConnectEbayRequest;
+import 'models/ebay_category.dart' as models show EbayCategory;
 import 'models/ebay_connect.dart' as models show EbayConnect;
+import 'models/ebay_form.dart' as models show EbayForm;
+import 'models/ebay_policies.dart' as models show EbayPolicies;
+import 'models/prepare_ebay_listing_request.dart' as models show PrepareEbayListingRequest;
 
 class EbayClient {
   EbayClient(this._transport);
@@ -98,5 +102,83 @@ class EbayClient {
       cancelToken: cancelToken,
     );
     return models.Account.fromJson(response.data as Map<String, Object?>);
+  }
+
+  /// The business policies of an eBay account: how its listings can be shipped, paid and returned.
+  Future<models.EbayPolicies> listEbayPolicies({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+    required String id,
+  }) async {
+    if (const {'', '.', '..'}.contains(Uri.encodeComponent(id))) {
+      throw ArgumentError('Invalid path segment.');
+    }
+    final _options = (options ?? Options()).copyWith(
+      method: "GET",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      headers: {...?options?.headers, 'Accept': "application/json"},
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/accounts/" + Uri.encodeComponent(id) + "/ebay-policies",
+      options: _options,
+      cancelToken: cancelToken,
+    );
+    return models.EbayPolicies.fromJson(response.data as Map<String, Object?>);
+  }
+
+  /// eBay's best categories for some words. A category number finds itself.
+  Future<List<models.EbayCategory>> findEbayCategories({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+    required String q,
+  }) async {
+    final _options = (options ?? Options()).copyWith(
+      method: "GET",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      headers: {...?options?.headers, 'Accept': "application/json"},
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/marketplaces/ebay/categories",
+      options: _options,
+      queryParameters: <String, Object?>{"q": q},
+      cancelToken: cancelToken,
+    );
+    return (response.data as List<Object?>)
+        .map((item) => models.EbayCategory.fromJson(item as Map<String, Object?>))
+        .toList();
+  }
+
+  /// What eBay asks about an item, with the answers OpenVend would give. Saves nothing and lists nothing.
+  Future<models.EbayForm> prepareEbayListing({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+    required models.PrepareEbayListingRequest body,
+  }) async {
+    final _options = (options ?? Options()).copyWith(
+      method: "POST",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      contentType: "application/json",
+      headers: {
+        for (final entry in (options?.headers ?? const <String, Object?>{}).entries)
+          if (entry.key.toLowerCase() != 'content-type') entry.key: entry.value,
+        'Accept': "application/json",
+      },
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/marketplaces/ebay/prepare",
+      options: _options,
+      data: convert.jsonEncode(body),
+      cancelToken: cancelToken,
+    );
+    return models.EbayForm.fromJson(response.data as Map<String, Object?>);
   }
 }

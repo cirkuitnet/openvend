@@ -7,6 +7,7 @@ import { HttpError, requireUser } from '../http/auth.js';
 import { AccountDto, ExecutorDto, HoursDto, IdParams, type ImportProgress, JobDto, NewItemsDto, Ok, toAccountDto, toJobDto } from '../http/dto.js';
 import { resolveAlerts } from '../inventory/alerts.js';
 import { NotFoundError } from '../inventory/service.js';
+import { EbayPostingSettings } from '../marketplaces/ebay/listing.js';
 import { type TakeDownSettings, canChooseTakeDown } from '../inventory/take-down.js';
 import { ASKED_FOR, afterQuiet, finishDate, nextBatchAt, pacingOf } from '../jobs/pacing.js';
 
@@ -39,6 +40,10 @@ const AccountSettings = z.object({
   listingsPerDay: z.number().int().min(50).max(2000).optional(),
   /** Browser marketplaces: hours, server time, without visits. Null: none. */
   quietHours: HoursDto.nullable().optional(),
+  /** Put items up here. Off until someone switches it on. */
+  listItems: z.boolean().optional(),
+  /** eBay: how its listings are shipped, paid and returned (business policies), and where items ship from. */
+  ebay: EbayPostingSettings.optional(),
   /** Added to the item's price here, in percent. */
   markupPercent: z.number().min(-90).max(500).optional(),
   /** Whether items people add start out switched on for this account. */

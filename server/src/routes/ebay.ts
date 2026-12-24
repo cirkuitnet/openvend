@@ -6,12 +6,14 @@ import type { Services } from '../app.js';
 import type { EbayConfig } from '../config.js';
 import type { Account } from '../db/schema.js';
 import { HttpError, requireUser } from '../http/auth.js';
-import { AccountDto, toAccountDto } from '../http/dto.js';
+import { AccountDto, IdParams, PostingDetailsDto, toAccountDto } from '../http/dto.js';
 import { page } from '../http/page.js';
+import { NotFoundError } from '../inventory/service.js';
 import { resolveAlerts } from '../inventory/alerts.js';
 import { sha256Hex } from '../lib/crypto.js';
 import { EbayAdapter } from '../marketplaces/ebay/adapter.js';
 import { EbayClient } from '../marketplaces/ebay/client.js';
+import { prepareListing } from '../marketplaces/ebay/listing.js';
 import { authorizeUrl, exchangeCode, parsePastedAuthResponse } from '../marketplaces/ebay/oauth.js';
 
 const STATE_TTL_MS = 30 * 60_000;
@@ -19,6 +21,43 @@ const STATE_TTL_MS = 30 * 60_000;
 /** eBay's challenge: hex SHA-256 of challengeCode + verificationToken + endpoint, in that order. */
 export function deletionChallengeResponse(challengeCode: string, verificationToken: string, endpoint: string): string {
   return sha256Hex(challengeCode + verificationToken + endpoint);
+}
+
+const PolicyDto = z.object({ id: z.string(), name: z.string() }).meta({ id: 'EbayPolicy' });
+
+const EbayCategoryDto = z.object({ id: z.string(), name: z.string(), path: z.string() }).meta({ id: 'EbayCategory' });
+
+const EbayFormDto = z.object({
+  /** The details as sent, completed with what the item and eBay's suggestions say. */
+  details: PostingDetailsDto,
+  /** What eBay won't do without, in words. */
+  missing: z.array(z.string()),
+  conditions: z.array(z.object({ id: z.string(), name: z.string() }).meta({ id: 'EbayCondition' })),
+  aspects: z.array(
+    z
+      .object({
+        name: z.string(),
+        required: z.boolean(),
+        multiple: z.boolean(),
+        /** Takes values that aren't in the list. */
+        freeText: z.boolean(),
+        maxLength: z.number().int(),
+        values: z.array(z.string()),
+      })
+      .meta({ id: 'EbayAspect' }),
+  ),
+}).meta({ id: 'EbayForm' });
+
+/** eBay's trouble, in words the app can show. Not 502: Cloudflare puts its own error page in place of those. */
+async function asking<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (err) {
+    if (!(err instanceof AdapterError)) throw err;
+    if (err.code === 'auth_required') throw new HttpError(409, 'eBay signed OpenVend out. Sign in again under Marketplaces.');
+    if (err.code === 'transient') throw new HttpError(424, "eBay doesn't answer right now. Try again in a minute.");
+    throw new HttpError(424, err.message);
+  }
 }
 
 export const ebayRoutes =
@@ -190,6 +229,84 @@ export const ebayRoutes =
       },
     );
 
+    app.get(
+      '/accounts/:id/ebay-policies',
+      {
+        schema: {
+          operationId: 'listEbayPolicies',
+          tags: ['ebay'],
+          description: 'The business policies of an eBay account: how its listings can be shipped, paid and returned.',
+          params: IdParams,
+          response: {
+            200: z
+              .object({
+                /** False: the seller hasn't set up business policies on eBay. */
+                available: z.boolean(),
+                shipping: z.array(PolicyDto),
+                payment: z.array(PolicyDto),
+                returns: z.array(PolicyDto),
+              })
+              .meta({ id: 'EbayPolicies' }),
+          },
+        },
+        preHandler: requireUser(db),
+      },
+      async (req) => {
+        config();
+        const account = await db.selectFrom('marketplace_account').selectAll().where('id', '=', req.params.id).where('marketplace', '=', 'ebay').executeTakeFirst();
+        if (!account) throw new NotFoundError('account');
+        return asking(async () => {
+          const { client } = await s.ebay!.context(account);
+          return ebayPolicies(client, s.ebay!.catalog.marketplaceId);
+        });
+      },
+    );
+
+    app.get(
+      '/marketplaces/ebay/categories',
+      {
+        schema: {
+          operationId: 'findEbayCategories',
+          tags: ['ebay'],
+          description: "eBay's best categories for some words. A category number finds itself.",
+          querystring: z.object({ q: z.string().max(500) }),
+          response: { 200: z.array(EbayCategoryDto) },
+        },
+        preHandler: requireUser(db),
+      },
+      async (req) => {
+        config();
+        return asking(() => s.ebay!.catalog.suggest(req.query.q));
+      },
+    );
+
+    app.post(
+      '/marketplaces/ebay/prepare',
+      {
+        schema: {
+          operationId: 'prepareEbayListing',
+          tags: ['ebay'],
+          description: 'What eBay asks about an item, with the answers OpenVend would give. Saves nothing and lists nothing.',
+          body: z.object({
+            title: z.string().max(500),
+            brand: z.string().max(200).nullable().optional(),
+            size: z.string().max(100).nullable().optional(),
+            condition: z.string().max(200).nullable().optional(),
+            category: z.string().max(500).nullable().optional(),
+            details: PostingDetailsDto.optional(),
+          }),
+          response: { 200: EbayFormDto },
+        },
+        preHandler: requireUser(db),
+      },
+      async (req) => {
+        config();
+        const { details, ...facts } = req.body;
+        const { form, ...prepared } = await asking(() => prepareListing(s.ebay!.catalog, facts, details ?? {}));
+        return { ...prepared, conditions: form?.conditions ?? [], aspects: form?.aspects ?? [] };
+      },
+    );
+
     // Marketplace Account Deletion notifications, for servers reachable from the internet.
     // OpenVend stores no data about eBay buyers, so there is nothing to delete: acknowledge.
     const deletion = s.config.ebay?.deletion;
@@ -220,3 +337,30 @@ export const ebayRoutes =
       );
     }
   };
+
+interface PolicyRow {
+  name?: string;
+  fulfillmentPolicyId?: string;
+  paymentPolicyId?: string;
+  returnPolicyId?: string;
+}
+
+async function ebayPolicies(client: EbayClient, marketplaceId: string) {
+  const list = async (kind: 'fulfillment' | 'payment' | 'return') => {
+    const res = await client.rest<Record<string, PolicyRow[] | undefined>>('GET', `/sell/account/v1/${kind}_policy?marketplace_id=${marketplaceId}`);
+    return (res[`${kind}Policies`] ?? []).flatMap((p) => {
+      const id = p[`${kind}PolicyId`];
+      return id ? { id, name: p.name ?? id } : [];
+    });
+  };
+  try {
+    const [shipping, payment, returns] = await Promise.all([list('fulfillment'), list('payment'), list('return')]);
+    return { available: true, shipping, payment, returns };
+  } catch (err) {
+    // 20403: "The seller is not BP opted in", or not eligible.
+    if (err instanceof AdapterError && err.code === 'error' && err.message.includes('20403')) {
+      return { available: false, shipping: [], payment: [], returns: [] };
+    }
+    throw err;
+  }
+}

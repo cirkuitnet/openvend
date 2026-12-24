@@ -1,5 +1,6 @@
+import { PostingDetails } from '@openvend/contract';
 import { z } from 'zod';
-import { CHOICE_STATES, type Choice, type PostingSettings, onForNewItems, postingSettings, priceOn } from '../inventory/posting.js';
+import { CHOICE_STATES, type Choice, POSTING_HOLDS, type PostingHold, type PostingSettings, onForNewItems, postingSettings, priceOn } from '../inventory/posting.js';
 import type { Account, Alert, Item, Job, Listing, Photo, SaleEvent, Worker } from '../db/schema.js';
 
 // `.meta({ id })` names a schema in the OpenAPI spec; the app's Dart classes take these names.
@@ -157,6 +158,8 @@ export const ItemCardDto = z
   .meta({ id: 'ItemCard' });
 export type ItemCard = z.infer<typeof ItemCardDto>;
 
+export const PostingDetailsDto = PostingDetails.meta({ id: 'PostingDetails' });
+
 export const ItemMarketplaceDto = z.object({
   accountId: z.uuid(),
   marketplace: z.string(),
@@ -172,6 +175,8 @@ export const ItemMarketplaceDto = z.object({
   priceCents: z.number().int().nullable(),
   /** Why listing it failed. */
   error: z.string().nullable(),
+  /** What was filled in of what the marketplace asks. Empty: nothing. */
+  details: PostingDetailsDto,
 }).meta({ id: 'ItemMarketplace' });
 export const toItemMarketplaceDto = (item: Item, c: Choice & { account: Account }): z.infer<typeof ItemMarketplaceDto> => ({
   accountId: c.account.id,
@@ -184,6 +189,7 @@ export const toItemMarketplaceDto = (item: Item, c: Choice & { account: Account 
   ownDescription: c.ownDescription,
   priceCents: priceOn(item, c, c.account),
   error: c.postError,
+  details: c.details ?? {},
 });
 
 export const SaleDto = z.object({
@@ -249,6 +255,10 @@ export const NewItemsDto = z.enum(['last', 'always', 'never']).meta({ id: 'NewIt
 
 /** How items get listed on an account. */
 export const PostingDto = z.object({
+  /** Whether OpenVend puts anything up here. */
+  listItems: z.boolean(),
+  /** Why nothing goes up, whatever is in line. */
+  hold: z.enum(POSTING_HOLDS).meta({ id: 'PostingHold' }),
   markupPercent: z.number(),
   newItems: NewItemsDto,
   /** Whether an item someone adds now starts out switched on. */
@@ -261,8 +271,15 @@ export const PostingDto = z.object({
   waiting: z.number().int(),
   nextAt: nullableDate,
   doneAt: nullableDate,
+  /** Items switched on that wait for their description and photos from another marketplace. */
+  copying: z.number().int(),
+  /** Items switched on that lack a price, a photo, a description or a title that fits. */
+  incomplete: z.number().int(),
 }).meta({ id: 'Posting' });
 export interface PostingQueue {
+  hold: PostingHold;
+  copying: number;
+  incomplete: number;
   waiting: number;
   nextAt: Date | null;
   doneAt: Date | null;
@@ -305,7 +322,10 @@ const toPostingDto = (a: Account, queue: PostingQueue): z.infer<typeof PostingDt
     postHoursFrom: postHours.from,
     postHoursTo: postHours.to,
     onForNewItems: onForNewItems(a),
+    hold: queue.hold,
     waiting: queue.waiting,
+    copying: queue.copying,
+    incomplete: queue.incomplete,
     nextAt: iso(queue.nextAt),
     doneAt: iso(queue.doneAt),
   };
@@ -313,7 +333,7 @@ const toPostingDto = (a: Account, queue: PostingQueue): z.infer<typeof PostingDt
 export const toAccountDto = (
   a: Account,
   importProgress: ImportProgress | null = null,
-  queue: PostingQueue = { waiting: 0, nextAt: null, doneAt: null },
+  queue: PostingQueue = { hold: 'none', copying: 0, incomplete: 0, waiting: 0, nextAt: null, doneAt: null },
   takeDown: z.infer<typeof TakeDownDto> | null = null,
   detailsPerDay: number | null = null,
 ): z.infer<typeof AccountDto> => ({

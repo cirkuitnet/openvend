@@ -10,6 +10,8 @@ export interface ServerAdapter<Ctx = unknown> extends MarketplaceActions<Ctx> {
   readonly descriptor: MarketplaceDescriptor & { executor: 'server' };
   /** Build the per-account context (API client with credentials) for one job. */
   context(account: Account): Promise<Ctx>;
+  /** Has someone made the choices this marketplace needs before anything can be listed? Absent: it needs none. */
+  readyToPost?(account: Pick<Account, 'settings'>): boolean;
 }
 
 /**

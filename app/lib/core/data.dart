@@ -34,6 +34,18 @@ final marketplacesProvider = FutureProvider<List<Marketplace>>(
 
 final accountsProvider = FutureProvider<List<Account>>((ref) => ref.watch(apiProvider).accounts.listAccounts());
 
+/// Why an account lists nothing for now. Null when it does.
+String? holdReason(PostingHold hold) => switch (hold) {
+  PostingHold.off => 'Listing items is switched off in the marketplace settings',
+  PostingHold.setup => 'Choose how to ship, get paid and take returns in the marketplace settings first',
+  PostingHold.firstImport => 'That starts after the first import',
+  _ => null,
+};
+
+final ebayPoliciesProvider = FutureProvider.autoDispose.family<EbayPolicies, String>(
+  (ref, accountId) => ref.watch(apiProvider).ebay.listEbayPolicies(id: accountId),
+);
+
 final importsProvider = FutureProvider.autoDispose.family<List<ImportRun>, String>(
   (ref, accountId) => ref.watch(apiProvider).accounts.listImports(id: accountId),
 );

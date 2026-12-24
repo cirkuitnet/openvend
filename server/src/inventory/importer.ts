@@ -78,7 +78,7 @@ export class Importer {
       // Ended or sold listings we never tracked are history, not inventory.
       if (ext.status !== 'active' && ext.status !== 'draft') continue;
 
-      await this.importNew(trx, accountId, account.marketplace, ext, candidates, stats);
+      await this.importNew(trx, accountId, account.marketplace, ext, candidates, busy, stats);
     }
 
     if (result.complete) {
@@ -167,6 +167,7 @@ export class Importer {
     marketplace: string,
     ext: ExternalListing,
     candidates: MatchableItem[],
+    busy: Set<string>,
     stats: ImportStats,
   ): Promise<void> {
     const base = {
@@ -183,6 +184,17 @@ export class Importer {
       data: json(stripUndefined(ext)),
       listed_at: ext.listedAt ?? null,
     };
+
+    // OpenVend posted it, but the answer never arrived. Not for a copy someone made of a live listing.
+    if (ext.itemId && !busy.has(ext.itemId)) {
+      const from = await trx.selectFrom('item').select('id').where('id', '=', ext.itemId).executeTakeFirst();
+      if (from) {
+        await trx.insertInto('listing').values({ ...base, item_id: from.id, link_state: 'linked' }).execute();
+        busy.add(from.id);
+        stats.linkedBySku++;
+        return;
+      }
+    }
 
     // SKU links across every item, sold and archived included: a SKU is an explicit claim.
     if (ext.sku) {

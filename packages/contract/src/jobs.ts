@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ExternalListing, ExternalSale, ListingDetails, ListingStatus, MarketplaceId, Money } from './listing.js';
+import { ExternalListing, ExternalSale, ListingDetails, ListingStatus, MarketplaceId, Money, PostingDetails } from './listing.js';
 
 /**
  * Marketplace job types. Every adapter, whether it runs inside the server (API adapters like
@@ -51,7 +51,10 @@ export const DelistPayload = z.object({
 });
 export type DelistPayload = z.infer<typeof DelistPayload>;
 
-/** Put an item up as a new listing. The server sends one at a time and never repeats a failed one. */
+/**
+ * Put an item up as a new listing. The server sends one at a time, and repeats one whose answer got
+ * lost only where the descriptor says that is safe.
+ */
 export const PostListingPayload = z.object({
   accountId: z.uuid(),
   itemId: z.uuid(),
@@ -67,6 +70,8 @@ export const PostListingPayload = z.object({
   brand: z.string().optional(),
   size: z.string().optional(),
   category: z.string().optional(),
+  /** What a person filled in for this marketplace. */
+  details: PostingDetails.optional(),
 });
 export type PostListingPayload = z.infer<typeof PostListingPayload>;
 

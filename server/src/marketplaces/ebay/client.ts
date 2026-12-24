@@ -8,6 +8,8 @@ import { type EbayCredentials, refreshAccessToken } from './oauth.js';
 const AUTH_ERROR_CODES = new Set(['931', '932', '16110', '17470', '21916984', '21917053']);
 /** Call limit exceeded. */
 const RATE_LIMIT_CODES = new Set(['518', '21919144']);
+/** The seller may not list more this month. */
+const SELLING_LIMIT_CODES = new Set(['21919188']);
 /** eBay-side failures worth retrying. */
 const TRANSIENT_CODES = new Set(['10007', '16100']);
 
@@ -40,8 +42,12 @@ export class EbayTradingError extends AdapterError {
     code: ConstructorParameters<typeof AdapterError>[0],
     message: string,
     readonly errorCodes: string[],
+    /** eBay's own words, without codes, to show to people. */
+    readonly explanation = message,
+    readonly response: Record<string, unknown> = {},
+    options: ConstructorParameters<typeof AdapterError>[2] = {},
   ) {
-    super(code, message);
+    super(code, message, options);
     this.name = 'EbayTradingError';
   }
 }
@@ -130,36 +136,46 @@ export class EbayClient {
       );
       const codes = errors.map((e) => String(e.ErrorCode ?? ''));
       const message = errors.map((e) => `${e.ErrorCode}: ${e.LongMessage ?? e.ShortMessage}`).join('; ') || `Ack ${ack}`;
+      const explanation = errors.map((e) => e.LongMessage ?? e.ShortMessage).filter(Boolean).join(' ') || message;
+      const fail = (code: 'auth_required' | 'rate_limited' | 'transient' | 'error', retryAfterSeconds?: number) =>
+        new EbayTradingError(code, `eBay ${call}: ${message}`, codes, explanation, response, retryAfterSeconds ? { retryAfterSeconds } : {});
       if (codes.some((c) => AUTH_ERROR_CODES.has(c))) {
         // Maybe just an access token eBay expired early: refresh once, then give up.
         if (!retriedAuth) {
           retriedAuth = true;
           continue;
         }
-        throw new EbayTradingError('auth_required', `eBay ${call}: ${message}`, codes);
+        throw fail('auth_required');
       }
-      if (codes.some((c) => RATE_LIMIT_CODES.has(c))) {
-        throw new EbayTradingError('rate_limited', `eBay ${call}: ${message}`, codes);
-      }
-      if (codes.some((c) => TRANSIENT_CODES.has(c))) {
-        throw new EbayTradingError('transient', `eBay ${call}: ${message}`, codes);
-      }
-      throw new EbayTradingError('error', `eBay ${call}: ${message}`, codes);
+      if (codes.some((c) => SELLING_LIMIT_CODES.has(c))) throw fail('rate_limited', 24 * 3600);
+      if (codes.some((c) => RATE_LIMIT_CODES.has(c))) throw fail('rate_limited');
+      if (codes.some((c) => TRANSIENT_CODES.has(c))) throw fail('transient');
+      throw fail('error');
     }
   }
 
+  /** Put a photo on eBay's picture service. Returns its address there, for a listing to use. */
+  async uploadPhoto(jpeg: Buffer): Promise<string> {
+    const form = new FormData();
+    form.set('image', new Blob([new Uint8Array(jpeg)], { type: 'image/jpeg' }), 'photo.jpg');
+    const { imageUrl } = await this.rest<{ imageUrl?: string }>('POST', '/commerce/media/v1_beta/image/create_image_from_file', form, this.endpoints.media);
+    if (!imageUrl) throw new AdapterError('transient', 'eBay took a photo but gave no address for it');
+    return imageUrl;
+  }
+
   /** Call a REST API (Sell APIs). `path` starts with `/sell/...`. */
-  async rest<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
+  async rest<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, host = this.endpoints.api): Promise<T> {
     let retriedAuth = false;
     for (;;) {
-      const res = await this.send(`${this.endpoints.api}${path}`, {
+      const res = await this.send(`${host}${path}`, {
         method,
         headers: {
           authorization: `Bearer ${await this.accessToken(retriedAuth)}`,
           accept: 'application/json',
-          ...(body ? { 'content-type': 'application/json' } : {}),
+          // fetch() sets the type of a form itself.
+          ...(body && !(body instanceof FormData) ? { 'content-type': 'application/json' } : {}),
         },
-        ...(body ? { body: JSON.stringify(body) } : {}),
+        ...(body ? { body: body instanceof FormData ? body : JSON.stringify(body) } : {}),
       });
       if (res.status === 401) {
         if (!retriedAuth) {

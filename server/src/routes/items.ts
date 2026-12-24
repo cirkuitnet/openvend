@@ -18,6 +18,7 @@ import {
   ItemCardDto,
   PhotoDto,
   PhotoIssueDto,
+  PostingDetailsDto,
   SaleDto,
   TagName,
   toItemDto,
@@ -60,6 +61,8 @@ const ItemInput = z.object({
           /** Its own text there. Null: the item's. Left out: as it was. */
           title: z.string().trim().min(1).max(500).nullable().optional(),
           description: z.string().max(100_000).nullable().optional(),
+          /** What the marketplace asks beyond the item's fields. Replaces what was there. Left out: as it was. */
+          details: PostingDetailsDto.optional(),
         })
         .meta({ id: 'MarketplaceChoice' }),
     )

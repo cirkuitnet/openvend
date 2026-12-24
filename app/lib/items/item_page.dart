@@ -461,10 +461,19 @@ class _PlannedRow extends ConsumerWidget {
     final (label, detail) = switch (choice.state) {
       ItemMarketplaceState.needsPrice => ('Needs a price', null),
       ItemMarketplaceState.needsPhoto => ('Needs a photo', null),
+      ItemMarketplaceState.needsTitle => ('Needs a shorter title', null),
+      ItemMarketplaceState.needsDescription => ('Needs a description', null),
+      ItemMarketplaceState.copying => ('Waiting', 'Its description and photos are still being copied.'),
       ItemMarketplaceState.notForSale => ('Not for sale yet', null),
       ItemMarketplaceState.inReview => ('Waiting for you', 'A listing there may be this item. Check it under Review.'),
       ItemMarketplaceState.failed => ("Couldn't be listed", choice.error),
-      _ => ('Waiting to be listed', null),
+      _ => (
+        'Waiting to be listed',
+        switch (ref.watch(accountsProvider).value?.where((a) => a.id == choice.accountId).firstOrNull) {
+          final account? => holdReason(account.posting.hold),
+          _ => null,
+        },
+      ),
     };
     return ListTile(
       contentPadding: const EdgeInsets.fromLTRB(16, 4, 4, 4),

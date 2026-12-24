@@ -9,13 +9,19 @@ import {
   type ImportListingsPayload,
   type ImportListingsResultInput,
   type MarketplaceDescriptor,
+  type PostListingPayload,
+  type PostListingResult,
 } from '@openvend/contract';
+import sharp from 'sharp';
 import type { EbayConfig } from '../../config.js';
 import type { Database } from '../../db/index.js';
 import type { Account } from '../../db/schema.js';
+import type { PhotoStore } from '../../inventory/photos.js';
 import type { Sealer } from '../../lib/crypto.js';
 import type { ServerAdapter } from '../registry.js';
+import { EbayCatalog } from './catalog.js';
 import { EbayClient, EbayTradingError, escapeXml } from './client.js';
+import { ebayPostingSettings, inWords, itemXml, listingUuid, prepareListing } from './listing.js';
 import { type OrdersPage, type TradingItem, mapItem, mapListingStatus, mapOrder } from './mapping.js';
 import type { EbayCredentials } from './oauth.js';
 
@@ -23,7 +29,8 @@ export const ebayDescriptor = {
   id: 'ebay',
   displayName: 'eBay',
   executor: 'server',
-  jobTypes: ['import_listings', 'check_sales', 'delist'],
+  jobTypes: ['import_listings', 'check_sales', 'delist', 'post_listing'],
+  safeToRepost: true,
   salesPollMinutes: 10,
   importPollMinutes: 360,
   auth: 'oauth',
@@ -41,6 +48,11 @@ const PAGE_SIZE = 200;
 const MAX_PAGES = 125;
 /** Trading error: "The auction has already been closed." */
 const ALREADY_CLOSED = '1047';
+/** Trading error: a listing with this UUID was made before. */
+const SAME_UUID = '488';
+const MAX_PHOTOS = 24;
+/** eBay zooms up to 1600 pixels, and wants no more than 12 MB. */
+const PHOTO_SIDE = 2400;
 
 export interface EbayContext {
   client: EbayClient;
@@ -52,6 +64,7 @@ export interface EbayAdapterDeps {
   config: EbayConfig;
   db: Database;
   sealer: Sealer;
+  photos: Pick<PhotoStore, 'read'>;
   fetch?: typeof fetch;
 }
 
@@ -63,11 +76,22 @@ export interface EbayAdapterDeps {
  * - sales: Fulfillment `getOrders`, filtered by last-modified date (also catches cancellations).
  * - delist: Trading `EndFixedPriceItem` / `EndItem`, after a `GetItem` check so a listing
  *   that already sold on eBay is reported as a double sale instead of silently ended.
+ * - post: Media API for the photos, then Trading `AddFixedPriceItem`. The item's UUID goes along, so
+ *   when an answer gets lost and the job runs again, eBay names the listing it already made.
  */
 export class EbayAdapter implements ServerAdapter<EbayContext> {
   readonly descriptor = ebayDescriptor;
 
-  constructor(private readonly deps: EbayAdapterDeps) {}
+  /** eBay's categories and what it asks in each. */
+  readonly catalog: EbayCatalog;
+
+  constructor(private readonly deps: EbayAdapterDeps) {
+    this.catalog = new EbayCatalog(deps.config, deps.fetch);
+  }
+
+  readyToPost(account: Pick<Account, 'settings'>): boolean {
+    return ebayPostingSettings(account) !== null;
+  }
 
   async context(account: Account): Promise<EbayContext> {
     if (!account.credentials) throw new AdapterError('auth_required', 'eBay account has no tokens; connect it');
@@ -168,6 +192,60 @@ export class EbayAdapter implements ServerAdapter<EbayContext> {
     }
   }
 
+  async postListing(ctx: EbayContext, payload: PostListingPayload): Promise<PostListingResult> {
+    const settings = ebayPostingSettings(ctx.account);
+    if (!settings) throw new AdapterError('error', 'Choose how to ship, get paid and take returns in the eBay settings first');
+    if (payload.price.currency !== ctx.currency) {
+      throw new AdapterError('error', `The price is in ${payload.price.currency}, but this eBay site sells in ${ctx.currency}`);
+    }
+    const { details, missing } = await prepareListing(this.catalog, payload, payload.details ?? {});
+    if (missing.length) throw new AdapterError('error', `eBay needs ${inWords(missing)}. Edit the item to add it under eBay details`);
+
+    const photoUrls: string[] = [];
+    for (const id of payload.photoIds.slice(0, MAX_PHOTOS)) {
+      const file = await this.deps.photos.read(id);
+      if (file) photoUrls.push(await ctx.client.uploadPhoto(await photoForEbay(file)));
+    }
+    if (!photoUrls.length) throw new AdapterError('error', "The item's photos are gone");
+
+    const xml = itemXml({
+      ...payload,
+      uuid: listingUuid(payload.accountId, payload.itemId),
+      priceCents: payload.price.amountCents,
+      currency: payload.price.currency,
+      country: this.catalog.country,
+      photoUrls,
+      details,
+      settings,
+    });
+    let id: string;
+    try {
+      const res = await ctx.client.trading('AddFixedPriceItem', xml);
+      if (!res.ItemID) throw new AdapterError('transient', 'eBay took the listing but gave no number for it');
+      id = String(res.ItemID);
+    } catch (err) {
+      if (!(err instanceof EbayTradingError)) throw err;
+      if (!err.errorCodes.includes(SAME_UUID)) {
+        if (err.code !== 'error' && err.code !== 'rate_limited') throw err;
+        throw new AdapterError(err.code, err.explanation, { ...err.options, cause: err });
+      }
+      id = await this.madeBefore(ctx, err);
+    }
+    return { externalId: id, url: ctx.client.viewItemUrl(id), extra: { listingType: 'FixedPriceItem' } };
+  }
+
+  /** An earlier try did go through. The listing it made, unless that has ended since. */
+  private async madeBefore(ctx: EbayContext, err: EbayTradingError): Promise<string> {
+    const earlier = err.response.DuplicateInvocationDetails as { InvocationTrackingID?: string } | undefined;
+    const id = /^\d+$/.exec(earlier?.InvocationTrackingID ?? '')?.[0] ?? /\b\d{11,}\b/.exec(err.explanation)?.[0];
+    if (!id) throw new AdapterError('transient', 'eBay is still working on an earlier try to list this');
+    const item = await this.getItem(ctx, id);
+    if (!item || mapListingStatus(item) !== 'active') {
+      throw new AdapterError('error', `This item was on eBay before, as listing ${id}, and that has ended. Relist it on eBay; OpenVend finds it with the next import`);
+    }
+    return id;
+  }
+
   /** GetItem with specifics and full description; null when eBay says the item doesn't exist. */
   private async getItem(ctx: EbayContext, itemId: string): Promise<TradingItem | null> {
     try {
@@ -190,5 +268,19 @@ export class EbayAdapter implements ServerAdapter<EbayContext> {
     const user = res.User as { UserID?: string } | undefined;
     if (!user?.UserID) throw new AdapterError('error', 'eBay GetUser returned no user id');
     return user.UserID;
+  }
+}
+
+/** As a JPEG of a sensible size, without what phones add to a photo, like where it was taken. */
+async function photoForEbay(file: Buffer): Promise<Buffer> {
+  try {
+    return await sharp(file)
+      .rotate()
+      .resize(PHOTO_SIDE, PHOTO_SIDE, { fit: 'inside', withoutEnlargement: true })
+      .flatten({ background: '#ffffff' })
+      .jpeg({ quality: 90 })
+      .toBuffer();
+  } catch (cause) {
+    throw new AdapterError('error', "One of the photos can't be read. Save it as a JPEG and add it again", { cause });
   }
 }

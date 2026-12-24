@@ -11,6 +11,9 @@ What it does:
 | Import active listings | Trading API | `GetMyeBaySelling` (ActiveList, 200 per page), then `GetItem` for listings OpenVend hasn't seen yet (photos, description, item specifics) |
 | Detect sales | Fulfillment API | `getOrders` filtered by `lastmodifieddate`, every 10 minutes |
 | Delist when an item sold elsewhere | Trading API | `GetItem` (did it sell on eBay meanwhile?), then `EndFixedPriceItem` or `EndItem` with reason `NotAvailable` |
+| Create a listing | Media API, Trading API | `create_image_from_file` per photo, then `AddFixedPriceItem` |
+| Categories, item specifics, conditions | Taxonomy and Metadata APIs | `get_category_suggestions`, `get_item_aspects_for_category`, `get_item_condition_policies` |
+| Shipping, payment and return policies | Account API | `fulfillment_policy`, `payment_policy`, `return_policy` |
 | Identify the account | Trading API | `GetUser` |
 
 The Trading API is used for listings because it sees **every** listing on the account. The
@@ -114,8 +117,8 @@ nothing to request from eBay.
 | Scope | Why |
 |---|---|
 | `https://api.ebay.com/oauth/api_scope` | Base scope; Trading API calls with an OAuth token |
-| `https://api.ebay.com/oauth/api_scope/sell.inventory` | Creating listings on eBay (crosslisting, planned) |
-| `https://api.ebay.com/oauth/api_scope/sell.account` | Business policies, needed to publish listings (planned) |
+| `https://api.ebay.com/oauth/api_scope/sell.inventory` | Uploading photos for new listings |
+| `https://api.ebay.com/oauth/api_scope/sell.account` | Reading the business policies a new listing names |
 | `https://api.ebay.com/oauth/api_scope/sell.fulfillment` | Reading orders: sale detection |
 
 Trading API calls send the OAuth user token in the `X-EBAY-API-IAF-TOKEN` header.
@@ -162,6 +165,33 @@ Imports run when an account is connected, every 6 hours, and on demand
 (`POST /api/accounts/:id/import`). To get exact links across marketplaces, give items a
 SKU in OpenVend and use the same value as the Custom label on eBay.
 
+## Creating listings
+
+OpenVend puts nothing up until someone turns on **List items on eBay** in the account's settings
+under **Marketplaces**. That needs:
+
+- a **shipping**, **payment** and **return policy**. These are eBay's business policies; if the
+  account has none, eBay asks to opt in at <https://www.bizpolicy.ebay.com/businesspolicy/manage>.
+- the **ZIP or postal code** the items ship from.
+
+Each item can have **eBay details**: category, condition, item specifics and packaged weight.
+What nobody filled in, OpenVend takes from the item's own fields and eBay's category suggestion
+when the item goes up. If eBay requires something neither one says, the item isn't listed and an
+alert names what is missing.
+
+Listings are Buy It Now and stay up until they sell or are ended. Up to 24 photos go along, resized
+and without their metadata, such as where they were taken. When and how many go up is described
+under "Putting items up" in [architecture.md](architecture.md).
+
+**Never twice.** Each item has one fixed `UUID` per account. If an answer from eBay gets lost and the
+job runs again, eBay refuses the second listing (error 488) and names the first, which OpenVend then
+tracks. The item's id also travels in `ApplicationData`, which only the seller sees, so an import
+links a listing to its item even if the answer never came. For the same reason OpenVend doesn't
+relist an item whose listing has ended: relist it on eBay, and the next import picks it up.
+
+**Selling limits.** When the account reaches eBay's monthly limit, posting waits a day, tries again,
+and raises a `post_limit` alert.
+
 ## Sales and delisting
 
 Every 10 minutes OpenVend reads orders modified since the last check (with a 15 minute
@@ -206,6 +236,8 @@ three steps.
 - Register two sandbox test users in the developer portal (a seller and a buyer), then
   list a few items on <https://sandbox.ebay.com> as the seller. Buy one as the buyer to
   try sale detection.
+- Creating listings needs business policies on the sandbox seller too.
+- The sandbox's category suggestions are placeholders. Type a category number instead.
 - The sandbox is slower and flakier than production and sometimes returns stale data.
   Transient failures retry with backoff (30 s, 2 min, 8 min, ...).
 
@@ -216,6 +248,8 @@ three steps.
   when the item sells out.
 - **Listings created through the Inventory API** (by other tools) may refuse Trading API
   `End*` calls. The job then fails with a `delist_failed` alert, and you end it by hand.
+- **Edits.** Changing an item doesn't change a listing that is already up.
+- **Buy It Now only.** No auctions and no listings with variations.
 - **Site.** One Trading API site per server (`EBAY_SITE_ID`). Order reading covers all
   sites.
 
@@ -228,4 +262,5 @@ three steps.
 | `invalid_grant` when connecting | The code expired (≈5 min) or was used already; connect again |
 | Account `needs_auth` | Refresh token expired or revoked, or Trading error 931/932; connect again |
 | Production calls fail with "Non Compliant" | Step 3 not done |
+| No policies to choose from | The seller hasn't opted in to business policies, or has none of that kind |
 | Jobs `rate_limited` | Trading error 518 (daily call limit) or HTTP 429; they retry later |

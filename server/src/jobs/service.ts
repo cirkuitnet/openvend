@@ -275,6 +275,10 @@ export class JobService {
       });
       return;
     }
+    if (job.type === 'post_listing' && error.code === 'rate_limited') {
+      // Nobody needs to do anything, but nothing goes up for a while.
+      await raiseAlert(trx, { kind: 'post_limit', message: `${error.message} OpenVend tries again later.`, accountId: job.account_id });
+    }
     if (!final || error.message === NOTHING_TO_READ) return;
     if (job.type === 'read_details') await this.details.failed(trx, job);
     if (job.type === 'delist') {
@@ -291,10 +295,13 @@ export class JobService {
       // Not the item's fault: it keeps its place in line.
       if (error.code === 'rate_limited' || error.message === NOT_WANTED) return;
       await this.posting.failed(trx, job, error.message);
+      const marketplace = this.registry.get(job.marketplace!);
       const item = job.item_id ? await trx.selectFrom('item').select('title').where('id', '=', job.item_id).executeTakeFirst() : null;
       await raiseAlert(trx, {
         kind: 'post_failed',
-        message: `Couldn't list "${item?.title ?? 'an item'}" on ${this.registry.get(job.marketplace!)?.displayName ?? job.marketplace}: ${error.message}. Check that it isn't up there before you try again.`,
+        message:
+          `Couldn't list "${item?.title ?? 'an item'}" on ${marketplace?.displayName ?? job.marketplace}: ${error.message.replace(/\.$/, '')}.` +
+          (marketplace?.safeToRepost ? '' : " Check that it isn't up there before you try again."),
         accountId: job.account_id,
         itemId: job.item_id,
         jobId: job.id,

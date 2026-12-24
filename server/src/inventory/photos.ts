@@ -69,6 +69,12 @@ export class PhotoStore {
     }
   }
 
+  /** The file of a stored photo. Null: gone, or not downloaded yet. */
+  async read(photoId: string): Promise<Buffer | null> {
+    const p = await this.db.selectFrom('photo').select('storage_key').where('id', '=', photoId).executeTakeFirst();
+    return p?.storage_key ? readFile(this.path(p.storage_key)) : null;
+  }
+
   async remove(storageKey: string | null): Promise<void> {
     if (storageKey) await rm(this.path(storageKey), { force: true });
   }

@@ -1,3 +1,4 @@
+import type { PostingDetails } from '@openvend/contract';
 import type { ColumnType, Generated, Insertable, Selectable, Updateable } from 'kysely';
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
@@ -173,6 +174,8 @@ export interface ItemMarketplaceTable {
   /** Null: the item's own. */
   title: string | null;
   description: string | null;
+  /** What the marketplace asks beyond the item's own fields. */
+  details: Json<PostingDetails | null> | null;
   post_error: string | null;
   updated_at: UpdatedAt;
 }

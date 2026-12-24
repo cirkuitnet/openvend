@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api.dart';
 import '../core/data.dart';
@@ -65,6 +66,13 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
   late int _from = _posting.postHoursFrom;
   late int _to = _posting.postHoursTo;
 
+  late bool _listItems = _posting.listItems;
+  late final _ebay = widget.account.settings['ebay'] as Map?;
+  late String? _shipping = _ebay?['shippingPolicyId'] as String?;
+  late String? _payment = _ebay?['paymentPolicyId'] as String?;
+  late String? _returns = _ebay?['returnPolicyId'] as String?;
+  late final _postalCode = TextEditingController(text: _ebay?['postalCode'] as String?);
+
   late int _sales = _setting('salesPollMinutes') ?? widget.marketplace?.salesPollMinutes.toInt() ?? 10;
   late int _import = _setting('importPollMinutes') ?? widget.marketplace?.importPollMinutes.toInt() ?? 360;
   late int _importPerDay = _setting('listingsPerDay') ?? 500;
@@ -86,11 +94,13 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
   String get _name => marketplaceName(widget.account.marketplace);
 
   /// Checking a website too often looks like a bot; only offer API marketplaces short gaps.
+  bool get _canList => widget.marketplace?.jobTypes.contains('post_listing') ?? false;
+
   bool get _api => widget.marketplace?.executor != Executor.worker;
 
   @override
   void dispose() {
-    for (final c in [_label, _markup, _perDay]) {
+    for (final c in [_label, _markup, _perDay, _postalCode]) {
       c.dispose();
     }
     super.dispose();
@@ -142,6 +152,17 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
             body: UpdateAccountRequest(
               label: _label.text.trim(),
               settings: UpdateAccountRequestSettings(
+                listItems: _canList ? _listItems : null,
+                ebay: switch ((_shipping, _payment, _returns, _postalCode.text.trim())) {
+                  (final shipping?, final payment?, final returns?, final postalCode) when postalCode.isNotEmpty =>
+                    UpdateAccountRequestSettingsEbay(
+                      shippingPolicyId: shipping,
+                      paymentPolicyId: payment,
+                      returnPolicyId: returns,
+                      postalCode: postalCode,
+                    ),
+                  _ => null,
+                },
                 markupPercent: _parsePercent(_markup.text) ?? 0,
                 newItems: _newItems,
                 listFromOthers: _fromOthers,
@@ -201,6 +222,87 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
     value: value,
     onChanged: (v) => _edit(() => set(v)),
   );
+
+  /// eBay wants every listing to name the seller's own policies.
+  Widget _policies() {
+    final policies = ref.watch(ebayPoliciesProvider(widget.account.id));
+    return switch (policies) {
+      AsyncValue(:final error?) when !policies.isLoading => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 12,
+        children: [
+          ErrorNote(errorText(error)),
+          OutlinedButton(
+            onPressed: () => ref.invalidate(ebayPoliciesProvider(widget.account.id)),
+            child: const Text('Try again'),
+          ),
+        ],
+      ),
+      AsyncValue(value: final p?) when !policies.isLoading => () {
+        final empty = [
+          if (p.shipping.isEmpty) 'shipping',
+          if (p.payment.isEmpty) 'payment',
+          if (p.returns.isEmpty) 'returns',
+        ];
+        if (empty.isNotEmpty) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 12,
+            children: [
+              Text('eBay has no business policy for ${empty.join(', ')} on this account. Add one there first.'),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => launchUrl(Uri.parse('https://www.bizpolicy.ebay.com/businesspolicy/manage')),
+                    icon: const Icon(Icons.open_in_new, size: 18),
+                    label: const Text('Business policies on eBay'),
+                  ),
+                  TextButton(
+                    onPressed: () => ref.invalidate(ebayPoliciesProvider(widget.account.id)),
+                    child: const Text('Check again'),
+                  ),
+                ],
+              ),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 16,
+          children: [
+            _policy('Shipping policy', p.shipping, _shipping, (v) => _shipping = v),
+            _policy('Payment policy', p.payment, _payment, (v) => _payment = v),
+            _policy('Return policy', p.returns, _returns, (v) => _returns = v),
+            Field(
+              _postalCode,
+              'ZIP or postal code',
+              required: true,
+              help: 'Where your items ship from. Buyers see the town, not the code.',
+              validator: (v) => v.length < 2 || v.length > 12 ? 'Enter a ZIP or postal code' : null,
+            ),
+          ],
+        );
+      }(),
+      _ => const LoadingState(),
+    };
+  }
+
+  Widget _policy(String label, List<EbayPolicy> policies, String? value, void Function(String?) set) {
+    final known = policies.any((p) => p.id == value) ? value : null;
+    // With only one, there is nothing to choose.
+    final chosen = known ?? (policies.length == 1 ? policies.single.id : null);
+    if (chosen != value) set(chosen);
+    return DropdownButtonFormField<String>(
+      initialValue: chosen,
+      isExpanded: true,
+      decoration: InputDecoration(labelText: label),
+      items: [for (final p in policies) DropdownMenuItem(value: p.id, child: Text(p.name))],
+      validator: (v) => v == null ? 'Choose one' : null,
+      onChanged: (v) => _edit(() => set(v)),
+    );
+  }
 
   String get _example {
     final n = _parsePercent(_markup.text);
@@ -269,6 +371,15 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                 ),
               ]),
               section('New listings', [
+                if (_canList) ...[
+                  _toggle(
+                    'List items on $_name',
+                    'OpenVend puts up the items that are switched on for $_name, spread over the day as set below.',
+                    _listItems,
+                    (v) => _listItems = v,
+                  ),
+                  if (_listItems && widget.account.marketplace == 'ebay') _policies(),
+                ],
                 _choice(
                   'When you add an item, $_name is',
                   _newItems,

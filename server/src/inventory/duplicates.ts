@@ -157,8 +157,13 @@ export class Duplicates {
     await Promise.all(files.map((f) => this.photos.remove(f)));
   }
 
-  /** What was chosen for a marketplace, where nothing was for the item that stays. */
+  /** What was chosen or filled in for a marketplace, where nothing was for the item that stays. */
   private async moveChoices(trx: Database, keepId: string, otherId: string): Promise<void> {
+    await sql`
+      UPDATE item_marketplace k SET details = o.details FROM item_marketplace o
+      WHERE k.item_id = ${keepId} AND o.item_id = ${otherId} AND o.account_id = k.account_id
+        AND k.details IS NULL AND o.details IS NOT NULL
+    `.execute(trx);
     await trx
       .updateTable('item_marketplace')
       .set({ item_id: keepId })

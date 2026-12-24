@@ -12,6 +12,7 @@ import * as m0008 from './migrations/0008_ai_and_search.js';
 import * as m0009 from './migrations/0009_taken_down.js';
 import * as m0010 from './migrations/0010_texts_photo_checks_duplicates.js';
 import * as m0011 from './migrations/0011_listing_details.js';
+import * as m0012 from './migrations/0012_posting_details.js';
 import * as m0013 from './migrations/0013_ai_headers.js';
 import type { DB } from './schema.js';
 
@@ -35,6 +36,7 @@ const migrations: Record<string, Migration> = {
   '0009_taken_down': m0009,
   '0010_texts_photo_checks_duplicates': m0010,
   '0011_listing_details': m0011,
+  '0012_posting_details': m0012,
   '0013_ai_headers': m0013,
 };
 

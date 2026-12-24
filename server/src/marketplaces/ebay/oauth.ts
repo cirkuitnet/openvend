@@ -132,3 +132,13 @@ export async function refreshAccessToken(
     accessTokenExpiresAt: new Date(now + t.expires_in * 1000).toISOString(),
   };
 }
+
+/** A token for the app itself, for what isn't about one seller (categories, conditions). */
+export async function applicationToken(
+  config: EbayConfig,
+  fetchImpl: typeof fetch = fetch,
+  now = Date.now(),
+): Promise<{ token: string; expiresAt: number }> {
+  const t = await tokenRequest(config, { grant_type: 'client_credentials', scope: EBAY_SCOPES[0] }, fetchImpl);
+  return { token: t.access_token, expiresAt: now + t.expires_in * 1000 };
+}

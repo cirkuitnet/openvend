@@ -76,6 +76,10 @@ Map<String, Object?> listingJson([Map<String, Object?> changes = const {}]) => {
 };
 
 Map<String, Object?> postingJson([Map<String, Object?> changes = const {}]) => {
+  'listItems': true,
+  'hold': 'none',
+  'copying': 0,
+  'incomplete': 0,
   'markupPercent': 0,
   'newItems': 'last',
   'onForNewItems': true,

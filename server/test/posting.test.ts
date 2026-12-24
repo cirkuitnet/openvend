@@ -6,7 +6,7 @@ import type { ServerJobRunner } from '../src/jobs/runner.js';
 import type { Scheduler } from '../src/jobs/scheduler.js';
 import { hashToken } from '../src/lib/crypto.js';
 import { facebookDescriptor } from '../src/marketplaces/registry.js';
-import { FetchMock, type TestDb, createTestDb, seedEbayAccount, seedFacebookAccount, testApp, testServices } from './helpers.js';
+import { FetchMock, type TestDb, createTestDb, seedEbayAccount, seedFacebookAccount, seedWorker, testApp, testServices } from './helpers.js';
 
 const HOUR = 3600_000;
 let t: TestDb;
@@ -24,7 +24,7 @@ const headers = { authorization: 'Bearer ovs_user' };
 beforeAll(async () => {
   t = await createTestDb();
   s = await testServices(t.db, new FetchMock().fetch);
-  // Stands in for eBay, which can't post yet.
+  // Stands in for eBay, whose own rules are tested in ebay-posting.test.ts.
   s.registry.registerServerAdapter({
     descriptor: {
       id: 'ebay',
@@ -34,6 +34,7 @@ beforeAll(async () => {
       salesPollMinutes: 0,
       importPollMinutes: 0,
       auth: 'oauth',
+      text: { titleMax: 80, advice: '' },
     },
     context: async () => null,
     postListing: async (_, payload) => {
@@ -55,7 +56,7 @@ beforeEach(async () => {
   ebay = (await seedEbayAccount(s)).id;
   facebook = (await seedFacebookAccount(s)).id;
   await t.db.updateTable('marketplace_account').set({ import_finished_at: new Date(), last_import_at: new Date(), sales_checked_until: new Date() }).execute();
-  await settings(ebay, { postHours: { from: 0, to: 0 } });
+  await settings(ebay, { listItems: true, postHours: { from: 0, to: 0 } });
   posted = [];
   answer = () => ({ externalId: `E${posted.length}` });
 });
@@ -80,7 +81,7 @@ async function imported(n: number): Promise<string> {
     s.importer.apply(
       trx,
       facebook,
-      { listings: [{ externalId: `F${n}`, status: 'active', title: `Imported thing ${n}`, price: { amountCents: 1000 * n, currency: 'USD' }, photoUrls: [] }], complete: false, reachedEnd: true },
+      { listings: [{ externalId: `F${n}`, status: 'active', title: `Imported thing ${n}`, description: 'As described.', price: { amountCents: 1000 * n, currency: 'USD' }, photoUrls: [] }], complete: false, reachedEnd: true },
       { source: 'worker' },
     ),
   );
@@ -200,6 +201,72 @@ describe('posting', () => {
     expect((await account(ebay)).posting.waiting).toBe(2);
   });
 
+  it('puts nothing up until someone switches that on, nor after they switch it off', async () => {
+    await settings(ebay, { listItems: false, listFromOthers: true });
+    await add();
+    await round();
+    expect(posted).toHaveLength(0);
+    expect((await account(ebay)).posting).toMatchObject({ listItems: false, hold: 'off', waiting: 1, nextAt: null });
+    await settings(ebay, { listItems: true });
+    expect((await account(ebay)).posting).toMatchObject({ hold: 'none' });
+    await scheduler.tick();
+    await settings(ebay, { listItems: false });
+    await round();
+    expect(posted).toHaveLength(0);
+    expect(await t.db.selectFrom('alert').select('id').execute()).toEqual([]);
+  });
+
+  it('waits for the description and photos of an imported item, and says when they never come', async () => {
+    await settings(ebay, { listFromOthers: true });
+    const id = await imported(1);
+    await t.db.updateTable('item').set({ description: '' }).where('id', '=', id).execute();
+    // Nothing copies them: the worker can't.
+    expect((await on(id)).state).toBe('needs_description');
+    expect((await account(ebay)).posting).toMatchObject({ waiting: 0, copying: 0, incomplete: 1 });
+
+    const reader = await seedWorker(s, ['read_details']);
+    expect((await on(id)).state).toBe('copying');
+    expect((await account(ebay)).posting).toMatchObject({ waiting: 0, copying: 1, incomplete: 0 });
+    await round();
+    expect(posted).toHaveLength(0);
+    // Switched off, or given up on.
+    await settings(facebook, { detailsPerDay: 0 });
+    expect((await on(id)).state).toBe('needs_description');
+    await settings(facebook, { detailsPerDay: 50 });
+    await t.db.updateTable('listing').set({ details_tries: 3 }).execute();
+    expect((await on(id)).state).toBe('needs_description');
+    await t.db.updateTable('listing').set({ details_tries: 0 }).execute();
+
+    // Someone who writes one doesn't have to wait.
+    await call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: ebay, enabled: true, description: 'Mine.' }] });
+    expect((await on(id)).state).toBe('waiting');
+    await call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: ebay, enabled: true, description: null }] });
+    expect((await on(id)).state).toBe('copying');
+
+    await t.db.transaction().execute((trx) => s.details.apply(trx, facebook, { details: [{ externalId: 'F1', description: 'Copied.', photoUrls: [] }], unread: [] }));
+    expect((await on(id)).state).toBe('waiting');
+    await round();
+    expect(posted[0]).toMatchObject({ description: 'Copied.' });
+    await t.db.deleteFrom('worker').where('id', '=', reader).execute();
+  });
+
+  it('asks for a shorter title before it tries', async () => {
+    const id = await add({ title: 'x'.repeat(81) });
+    expect((await on(id)).state).toBe('needs_title');
+    await call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: ebay, enabled: true, title: 'Short' }] });
+    expect((await on(id)).state).toBe('waiting');
+  });
+
+  it('keeps what was filled in for the marketplace, and sends it along', async () => {
+    const details = { categoryId: '63862', categoryName: 'Coats', conditionId: '3000', aspects: { Color: ['Gray'] }, weightOz: 40 };
+    const id = await add({ marketplaces: [{ accountId: ebay, enabled: true, details }] });
+    // Saving something else leaves it alone.
+    await call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: ebay, enabled: true }] });
+    expect((await on(id)).details).toEqual(details);
+    await round();
+    expect(posted[0]).toMatchObject({ details });
+  });
+
   it('uses the text written for a marketplace', async () => {
     const id = await add({ description: 'Warm.', marketplaces: [{ accountId: ebay, enabled: true, title: 'Wool Coat Womens M Grey', description: 'Long.' }] });
     expect(await on(id)).toMatchObject({ ownTitle: 'Wool Coat Womens M Grey', ownDescription: 'Long.' });
@@ -286,7 +353,7 @@ describe('posting', () => {
 
   it('gives a browser worker the next job when one is no longer needed', async () => {
     s.registry.registerWorkerMarketplace({ ...facebookDescriptor, jobTypes: ['import_listings', 'post_listing'] });
-    await settings(facebook, { postHours: { from: 0, to: 0 }, quietHours: null });
+    await settings(facebook, { listItems: true, postHours: { from: 0, to: 0 }, quietHours: null });
     const id = await add({ marketplaces: [{ accountId: facebook, enabled: true }] });
     await scheduler.tick();
     await call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: facebook, enabled: false }] });

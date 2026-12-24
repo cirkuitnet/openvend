@@ -63,6 +63,41 @@
           "archived"
         ]
       },
+      "PostingDetailsInput": {
+        "type": "object",
+        "properties": {
+          "categoryId": {
+            "type": "string",
+            "maxLength": 50
+          },
+          "categoryName": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "conditionId": {
+            "type": "string",
+            "maxLength": 50
+          },
+          "aspects": {
+            "type": "object",
+            "additionalProperties": {
+              "maxItems": 50,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            }
+          },
+          "weightOz": {
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 100000
+          }
+        }
+      },
       "NewItems": {
         "type": "string",
         "enum": [
@@ -144,6 +179,13 @@
             "nullable": true,
             "type": "string",
             "maxLength": 100000
+          },
+          "details": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PostingDetailsInput"
+              }
+            ]
           }
         },
         "required": [
@@ -725,6 +767,41 @@
           "listedOn"
         ]
       },
+      "PostingDetails": {
+        "type": "object",
+        "properties": {
+          "categoryId": {
+            "type": "string",
+            "maxLength": 50
+          },
+          "categoryName": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "conditionId": {
+            "type": "string",
+            "maxLength": 50
+          },
+          "aspects": {
+            "type": "object",
+            "additionalProperties": {
+              "maxItems": 50,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            }
+          },
+          "weightOz": {
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "maximum": 100000
+          }
+        }
+      },
       "ItemMarketplaceState": {
         "type": "string",
         "enum": [
@@ -733,6 +810,9 @@
           "not_for_sale",
           "needs_price",
           "needs_photo",
+          "needs_title",
+          "needs_description",
+          "copying",
           "in_review",
           "failed",
           "listed",
@@ -782,6 +862,9 @@
           "error": {
             "nullable": true,
             "type": "string"
+          },
+          "details": {
+            "$ref": "#/components/schemas/PostingDetails"
           }
         },
         "required": [
@@ -794,7 +877,8 @@
           "ownTitle",
           "ownDescription",
           "priceCents",
-          "error"
+          "error",
+          "details"
         ]
       },
       "Sale": {
@@ -877,9 +961,24 @@
           "cancelledAt"
         ]
       },
+      "PostingHold": {
+        "type": "string",
+        "enum": [
+          "none",
+          "off",
+          "setup",
+          "first_import"
+        ]
+      },
       "Posting": {
         "type": "object",
         "properties": {
+          "listItems": {
+            "type": "boolean"
+          },
+          "hold": {
+            "$ref": "#/components/schemas/PostingHold"
+          },
           "markupPercent": {
             "type": "number"
           },
@@ -923,9 +1022,21 @@
             "type": "string",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "copying": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "incomplete": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
           }
         },
         "required": [
+          "listItems",
+          "hold",
           "markupPercent",
           "newItems",
           "onForNewItems",
@@ -935,7 +1046,9 @@
           "postHoursTo",
           "waiting",
           "nextAt",
-          "doneAt"
+          "doneAt",
+          "copying",
+          "incomplete"
         ]
       },
       "Account": {
@@ -1571,6 +1684,123 @@
         "required": [
           "token",
           "user"
+        ]
+      },
+      "EbayPolicy": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "EbayCategory": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "path"
+        ]
+      },
+      "EbayCondition": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "EbayAspect": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "multiple": {
+            "type": "boolean"
+          },
+          "freeText": {
+            "type": "boolean"
+          },
+          "maxLength": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "required",
+          "multiple",
+          "freeText",
+          "maxLength",
+          "values"
+        ]
+      },
+      "EbayForm": {
+        "type": "object",
+        "properties": {
+          "details": {
+            "$ref": "#/components/schemas/PostingDetails"
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EbayCondition"
+            }
+          },
+          "aspects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EbayAspect"
+            }
+          }
+        },
+        "required": [
+          "details",
+          "missing",
+          "conditions",
+          "aspects"
         ]
       },
       "ListingBadge": {
@@ -2592,6 +2822,38 @@
           "authorizeUrl",
           "state",
           "expiresAt"
+        ]
+      },
+      "EbayPolicies": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "shipping": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EbayPolicy"
+            }
+          },
+          "payment": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EbayPolicy"
+            }
+          },
+          "returns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EbayPolicy"
+            }
+          }
+        },
+        "required": [
+          "available",
+          "shipping",
+          "payment",
+          "returns"
         ]
       }
     }
@@ -4411,6 +4673,37 @@
                           "to"
                         ]
                       },
+                      "listItems": {
+                        "type": "boolean"
+                      },
+                      "ebay": {
+                        "type": "object",
+                        "properties": {
+                          "shippingPolicyId": {
+                            "type": "string",
+                            "pattern": "^\\d+$"
+                          },
+                          "paymentPolicyId": {
+                            "type": "string",
+                            "pattern": "^\\d+$"
+                          },
+                          "returnPolicyId": {
+                            "type": "string",
+                            "pattern": "^\\d+$"
+                          },
+                          "postalCode": {
+                            "type": "string",
+                            "minLength": 2,
+                            "maxLength": 12
+                          }
+                        },
+                        "required": [
+                          "shippingPolicyId",
+                          "paymentPolicyId",
+                          "returnPolicyId",
+                          "postalCode"
+                        ]
+                      },
                       "markupPercent": {
                         "type": "number",
                         "minimum": -90,
@@ -5318,6 +5611,11 @@
                               "format": "date-time",
                               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
                             },
+                            "itemId": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
                             "extra": {
                               "type": "object",
                               "additionalProperties": {}
@@ -6103,6 +6401,141 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/accounts/{id}/ebay-policies": {
+      "get": {
+        "operationId": "listEbayPolicies",
+        "tags": [
+          "ebay"
+        ],
+        "description": "The business policies of an eBay account: how its listings can be shipped, paid and returned.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EbayPolicies"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/marketplaces/ebay/categories": {
+      "get": {
+        "operationId": "findEbayCategories",
+        "tags": [
+          "ebay"
+        ],
+        "description": "eBay's best categories for some words. A category number finds itself.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "in": "query",
+            "name": "q",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EbayCategory"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/marketplaces/ebay/prepare": {
+      "post": {
+        "operationId": "prepareEbayListing",
+        "tags": [
+          "ebay"
+        ],
+        "description": "What eBay asks about an item, with the answers OpenVend would give. Saves nothing and lists nothing.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "brand": {
+                    "nullable": true,
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "size": {
+                    "nullable": true,
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  "condition": {
+                    "nullable": true,
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "category": {
+                    "nullable": true,
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "details": {
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/PostingDetailsInput"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "title"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EbayForm"
                 }
               }
             }

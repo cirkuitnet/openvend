@@ -9,7 +9,7 @@ import type { InventoryService } from './service.js';
 import { workerCan } from './take-down.js';
 
 /** Give up on a listing after this many tries, at least this far apart. */
-const MAX_TRIES = 3;
+export const MAX_TRIES = 3;
 const RETRY_MS = 20 * 3600_000;
 
 /** Why a visit was dropped before it began. Not a failure. */
@@ -62,6 +62,18 @@ export class DetailsService {
         .executeTakeFirst(),
     ]);
     return { perDay: pacing.detailsPerDay, left: Number(left.n), read: Number(read.n), running: !!running };
+  }
+
+  /** Accounts whose listings are being opened one after the other, so what an item still lacks may come. */
+  async copying(): Promise<string[]> {
+    const accounts = await this.db.selectFrom('marketplace_account').selectAll().execute();
+    const out: string[] = [];
+    for (const a of accounts) {
+      const pacing = pacingOf(this.registry.get(a.marketplace), a);
+      if (!pacing?.detailsPerDay || !this.registry.supports(a.marketplace, 'read_details')) continue;
+      if (await workerCan(this.db, a, 'read_details')) out.push(a.id);
+    }
+    return out;
   }
 
   /** The listings to open now, within what is left of the day's limit. */

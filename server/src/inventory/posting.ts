@@ -1,4 +1,4 @@
-import type { MarketplaceDescriptor, PostListingPayload, PostListingResult } from '@openvend/contract';
+import type { MarketplaceDescriptor, PostListingPayload, PostListingResult, PostingDetails } from '@openvend/contract';
 import { type RawBuilder, sql } from 'kysely';
 import { type Database, json } from '../db/index.js';
 import type { Account, Item, Job } from '../db/schema.js';
@@ -6,12 +6,15 @@ import { afterQuiet } from '../jobs/pacing.js';
 import type { JobQueue } from '../jobs/queue.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { resolveAlerts } from './alerts.js';
+import { type DetailsService, MAX_TRIES } from './details.js';
 import type { InventoryService } from './service.js';
 
 const DAY_MS = 24 * 3600_000;
 
 /** How an account wants to be used for listing items. Stored in `marketplace_account.settings`. */
 export interface PostingSettings {
+  /** Whether OpenVend puts anything up here. Off until someone switches it on. */
+  listItems: boolean;
   /** Added to the item's price, in percent. */
   markupPercent: number;
   /** Is this account switched on for an item someone adds? `last`: as it was for the one before. */
@@ -24,6 +27,7 @@ export interface PostingSettings {
 }
 
 export const DEFAULT_POSTING: PostingSettings = {
+  listItems: false,
   markupPercent: 0,
   newItems: 'last',
   listFromOthers: false,
@@ -34,6 +38,7 @@ export const DEFAULT_POSTING: PostingSettings = {
 export function postingSettings(account: Pick<Account, 'settings'>): PostingSettings {
   const s = account.settings as Partial<PostingSettings>;
   return {
+    listItems: s.listItems ?? DEFAULT_POSTING.listItems,
     markupPercent: s.markupPercent ?? DEFAULT_POSTING.markupPercent,
     newItems: s.newItems ?? DEFAULT_POSTING.newItems,
     listFromOthers: s.listFromOthers ?? DEFAULT_POSTING.listFromOthers,
@@ -61,6 +66,18 @@ export function nextPostAt(s: Pick<PostingSettings, 'postsPerDay' | 'postHours'>
   return afterQuiet({ from: to, to: from }, new Date(Math.max(now.getTime(), due)));
 }
 
+export const POSTING_HOLDS = [
+  /** Nothing in the way, or this marketplace can't be posted to at all. */
+  'none',
+  /** Nobody switched it on. */
+  'off',
+  /** Choices are missing that the marketplace needs, like how to ship. */
+  'setup',
+  /** Until its first import is done, OpenVend doesn't know what is listed there already. */
+  'first_import',
+] as const;
+export type PostingHold = (typeof POSTING_HOLDS)[number];
+
 export const CHOICE_STATES = [
   /** Not meant for this account. */
   'off',
@@ -70,6 +87,12 @@ export const CHOICE_STATES = [
   'not_for_sale',
   'needs_price',
   'needs_photo',
+  /** Longer than the marketplace allows. */
+  'needs_title',
+  /** Imported without one, and nobody has looked at it since. */
+  'needs_description',
+  /** Its description and photos are still to come from the marketplace it was imported from. */
+  'copying',
   /** A listing there may be this item. Someone has to say so first, or it could go up twice. */
   'in_review',
   'failed',
@@ -87,6 +110,7 @@ export interface Choice {
   ownPriceCents: number | null;
   ownTitle: string | null;
   ownDescription: string | null;
+  details: PostingDetails | null;
   postError: string | null;
   state: ChoiceState;
 }
@@ -98,6 +122,7 @@ export interface ChoiceInput {
   /** Null: the item's own. Left out: as it was. */
   title?: string | null | undefined;
   description?: string | null | undefined;
+  details?: PostingDetails | null | undefined;
 }
 
 /** Which items go up on which account, at what price, and when. */
@@ -107,22 +132,32 @@ export class PostingService {
     private readonly queue: JobQueue,
     private readonly registry: MarketplaceRegistry,
     private readonly inventory: InventoryService,
+    private readonly details: DetailsService,
   ) {}
 
-  /** Every item with its state on one account. */
-  private states(account: Pick<Account, 'id' | 'settings'>, itemId?: string): RawBuilder<Choice & { chosen: boolean; created_at: Date }> {
+  /** Every item with its state on one account. `copying`: see DetailsService. */
+  private states(
+    account: Pick<Account, 'id' | 'marketplace' | 'settings'>,
+    copying: string[],
+    itemId?: string,
+  ): RawBuilder<Choice & { chosen: boolean; created_at: Date }> {
     const auto = postingSettings(account).listFromOthers;
+    const titleMax = this.registry.get(account.marketplace)?.text?.titleMax ?? null;
     return sql`
       SELECT i.id AS "itemId", i.created_at, m.item_id IS NOT NULL AS chosen, e.enabled,
-        m.price_cents AS "ownPriceCents", m.title AS "ownTitle", m.description AS "ownDescription", m.post_error AS "postError",
+        m.price_cents AS "ownPriceCents", m.title AS "ownTitle", m.description AS "ownDescription", m.details, m.post_error AS "postError",
         CASE
           WHEN here.live THEN 'listed'
           WHEN NOT e.enabled THEN 'off'
           WHEN here.item_id IS NOT NULL THEN 'was_listed'
           WHEN i.status <> 'active' OR i.quantity < 1 THEN 'not_for_sale'
           WHEN review.item_id IS NOT NULL THEN 'in_review'
+          -- Someone who wrote a description doesn't have to wait for the original.
+          WHEN pending.item_id IS NOT NULL AND (m.item_id IS NULL OR COALESCE(m.description, i.description) = '') THEN 'copying'
           WHEN COALESCE(m.price_cents, i.price_cents) IS NULL THEN 'needs_price'
           WHEN photo.item_id IS NULL THEN 'needs_photo'
+          WHEN char_length(COALESCE(m.title, i.title)) > ${titleMax}::integer THEN 'needs_title'
+          WHEN m.item_id IS NULL AND i.description = '' THEN 'needs_description'
           WHEN m.post_error IS NOT NULL THEN 'failed'
           ELSE 'waiting'
         END AS state
@@ -135,6 +170,11 @@ export class PostingService {
       LEFT JOIN (
         SELECT DISTINCT item_id FROM listing WHERE account_id <> ${account.id} AND item_id IS NOT NULL AND status = 'active'
       ) elsewhere ON elsewhere.item_id = i.id
+      LEFT JOIN (
+        SELECT DISTINCT item_id FROM listing
+        WHERE account_id = ANY(${copying}::uuid[]) AND link_state = 'linked' AND status = 'active'
+          AND details_read_at IS NULL AND details_tries < ${MAX_TRIES}
+      ) pending ON pending.item_id = i.id
       LEFT JOIN (
         SELECT DISTINCT (c->>'itemId')::uuid AS item_id
         FROM listing, jsonb_array_elements(match_candidates) c
@@ -154,9 +194,10 @@ export class PostingService {
   /** One item on every account, oldest account first. */
   async choices(itemId: string, db: Database = this.db): Promise<(Choice & { account: Account })[]> {
     const accounts = await db.selectFrom('marketplace_account').selectAll().orderBy('created_at').execute();
+    const copying = await this.details.copying();
     const out = [];
     for (const account of accounts) {
-      const { rows } = await this.states(account, itemId).execute(db);
+      const { rows } = await this.states(account, copying, itemId).execute(db);
       if (rows[0]) out.push({ ...rows[0], account });
     }
     return out;
@@ -170,6 +211,7 @@ export class PostingService {
         price_cents: c.priceCents ?? null,
         ...(c.title !== undefined ? { title: c.title } : {}),
         ...(c.description !== undefined ? { description: c.description } : {}),
+        ...(c.details !== undefined ? { details: c.details && json(c.details) } : {}),
         post_error: null,
         updated_at: new Date(),
       };
@@ -196,24 +238,35 @@ export class PostingService {
     await resolveAlerts(this.db, { kinds: ['post_failed'], itemId, accountId });
   }
 
-  /** How many items wait for this account, and when the next and the last of them go up. */
+  /** How many items wait for this account and why, and when the next and the last of them go up. */
   async queueOf(account: Account, now = new Date()) {
-    const { rows } = await sql<{ n: string }>`
-      SELECT count(*) AS n FROM (${this.states(account)}) s WHERE state = 'waiting'
+    const { rows } = await sql<{ state: ChoiceState; n: string }>`
+      SELECT state, count(*) AS n FROM (${this.states(account, await this.details.copying())}) s GROUP BY state
     `.execute(this.db);
-    const waiting = Number(rows[0]!.n);
-    if (!waiting || !this.ready(account)) return { waiting, nextAt: null, doneAt: null };
+    const count = (...states: ChoiceState[]) => rows.reduce((n, r) => (states.includes(r.state) ? n + Number(r.n) : n), 0);
+    const waiting = count('waiting');
+    const counts = {
+      hold: this.hold(account),
+      waiting,
+      copying: count('copying'),
+      incomplete: count('needs_price', 'needs_photo', 'needs_title', 'needs_description'),
+    };
+    if (!waiting || !this.ready(account)) return { ...counts, nextAt: null, doneAt: null };
     const s = postingSettings(account);
     const nextAt = nextPostAt(s, await this.lastPost(account.id), now);
-    return { waiting, nextAt, doneAt: new Date(nextAt.getTime() + Math.floor((waiting - 1) / s.postsPerDay) * DAY_MS) };
+    return { ...counts, nextAt, doneAt: new Date(nextAt.getTime() + Math.floor((waiting - 1) / s.postsPerDay) * DAY_MS) };
   }
 
-  /**
-   * Can items go up on this account now? Not before its first import is done: until then OpenVend
-   * doesn't know what is listed there already, and would list it twice.
-   */
+  /** Why nothing goes up on this account, whatever is in line. */
+  hold(account: Account): PostingHold {
+    if (!this.registry.supports(account.marketplace, 'post_listing')) return 'none';
+    if (!postingSettings(account).listItems) return 'off';
+    if (this.registry.serverAdapter(account.marketplace)?.readyToPost?.(account) === false) return 'setup';
+    return account.import_finished_at ? 'none' : 'first_import';
+  }
+
   private ready(account: Account): boolean {
-    return account.status === 'connected' && !!account.import_finished_at && this.registry.supports(account.marketplace, 'post_listing');
+    return account.status === 'connected' && this.registry.supports(account.marketplace, 'post_listing') && this.hold(account) === 'none';
   }
 
   private async lastPost(accountId: string): Promise<Date | null> {
@@ -233,7 +286,7 @@ export class PostingService {
     if (nextPostAt(postingSettings(account), await this.lastPost(account.id), now) > now) return false;
     // What someone chose goes first, then the newest. Imported items wait for their photos.
     const { rows } = await sql<Choice>`
-      SELECT * FROM (${this.states(account)}) s
+      SELECT * FROM (${this.states(account, await this.details.copying())}) s
       WHERE state = 'waiting' AND NOT EXISTS (
         SELECT 1 FROM job WHERE item_id = "itemId" AND type = 'fetch_photo' AND status IN ('queued', 'running')
       )
@@ -248,8 +301,8 @@ export class PostingService {
       accountId: account.id,
       itemId: next.itemId,
       payload: { accountId: account.id, itemId: next.itemId },
-      // A second try could put the item up twice: when the answer got lost, a person has to look.
-      maxAttempts: 1,
+      // Elsewhere a second try could put the item up twice: when the answer got lost, a person has to look.
+      maxAttempts: descriptor.safeToRepost ? 5 : 1,
       dedupeKey: `post:${account.id}`,
     });
     return created;
@@ -257,7 +310,9 @@ export class PostingService {
 
   /** What to post, as the item is now. Null when it shouldn't go up any more. */
   async payload(account: Account, itemId: string): Promise<PostListingPayload | null> {
-    const { rows } = await this.states(account, itemId).execute(this.db);
+    // Switched off while this was in line.
+    if (this.hold(account) !== 'none') return null;
+    const { rows } = await this.states(account, await this.details.copying(), itemId).execute(this.db);
     const choice = rows[0];
     if (choice?.state !== 'waiting') return null;
     const item = await this.db.selectFrom('item').selectAll().where('id', '=', itemId).executeTakeFirstOrThrow();
@@ -277,12 +332,14 @@ export class PostingService {
       price: { amountCents: priceOn(item, choice, account)!, currency: item.currency.trim() },
       quantity: item.quantity,
       photoIds: photos.map((p) => p.id),
+      ...(choice.details ? { details: choice.details } : {}),
       ...Object.fromEntries(Object.entries(optional).filter(([, v]) => v !== null)),
     };
   }
 
   /** The item is up: track the listing. If the item sold in the meantime, take it down again. */
   async posted(trx: Database, job: Job, result: PostListingResult): Promise<void> {
+    await resolveAlerts(trx, { kinds: ['post_limit'], accountId: job.account_id! });
     // The item may have been deleted meanwhile. The next import finds the listing.
     if (!job.item_id) return;
     const item = await trx.selectFrom('item').selectAll().where('id', '=', job.item_id).forUpdate().executeTakeFirst();

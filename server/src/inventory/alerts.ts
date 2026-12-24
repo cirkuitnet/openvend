@@ -21,6 +21,8 @@ export type AlertKind =
   | 'listing_for_sold_item'
   /** An item couldn't be listed on a marketplace. */
   | 'post_failed'
+  /** A marketplace takes no new listings for now (a selling limit). Posting goes on by itself. */
+  | 'post_limit'
   | 'job_failed';
 
 export interface AlertSpec {

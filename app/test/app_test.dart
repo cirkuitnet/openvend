@@ -227,6 +227,7 @@ void main() {
       'ownDescription': null,
       'priceCents': own ?? 2000,
       'error': error,
+      'details': <String, Object?>{},
     };
     setUp(() {
       server
@@ -499,12 +500,13 @@ void main() {
       await t.pumpAndSettle();
       // Explanations open with a tap on their "i", and leave the switch next to them alone.
       final tips = find.byType(InfoTip);
+      final others = find.widgetWithText(SwitchListTile, 'Also list items from your other marketplaces');
       final about = find.textContaining('Everything that is live elsewhere');
       expect(about, findsNothing);
-      await t.tap(find.descendant(of: find.byType(SwitchListTile).first, matching: tips));
+      await t.tap(find.descendant(of: others, matching: tips));
       await t.pumpAndSettle();
       expect(about, findsOneWidget);
-      expect(t.widget<SwitchListTile>(find.byType(SwitchListTile).first).value, isFalse);
+      expect(t.widget<SwitchListTile>(others).value, isFalse);
       await t.tapAt(const Offset(5, 5));
       await t.pumpAndSettle();
       expect(about, findsNothing);
@@ -540,6 +542,169 @@ void main() {
       expect(settings, containsPair('newItems', 'last'));
       expect(settings, containsPair('postHours', {'from': 9, 'to': 21}));
       expect(find.text('Settings saved.'), findsOneWidget);
+    });
+
+    const form = {
+      'details': {
+        'categoryId': '63862',
+        'categoryName': 'Clothing > Women > Coats',
+        'conditionId': '3000',
+        'aspects': {
+          'Brand': ['Pendleton'],
+          'Color': ['Blue'],
+        },
+      },
+      'missing': ['Size Type'],
+      'conditions': [
+        {'id': '1000', 'name': 'New with tags'},
+        {'id': '3000', 'name': 'Pre-owned'},
+      ],
+      'aspects': [
+        {
+          'name': 'Brand',
+          'required': true,
+          'multiple': false,
+          'freeText': true,
+          'maxLength': 65,
+          'values': ['Pendleton'],
+        },
+        {
+          'name': 'Size Type',
+          'required': true,
+          'multiple': false,
+          'freeText': false,
+          'maxLength': 65,
+          'values': ['Regular', 'Plus'],
+        },
+        {
+          'name': 'Color',
+          'required': false,
+          'multiple': true,
+          'freeText': true,
+          'maxLength': 65,
+          'values': ['Blue', 'Gray'],
+        },
+      ],
+    };
+
+    testWidgets('eBay asks for its details, with what is known already filled in', (t) async {
+      server
+        ..on('POST /api/marketplaces/ebay/prepare', form)
+        ..on('GET /api/marketplaces/ebay/categories', [
+          {'id': '9355', 'name': 'Capes', 'path': 'Clothing > Women'},
+        ])
+        ..on('POST /api/items', itemJson())
+        ..on('GET /api/items/$itemId', detail());
+      await t.pumpApp(server, size: const Size(1200, 2400));
+      await t.tap(find.text('Add item'));
+      await t.pumpAndSettle();
+      await enter(t, 'Title', 'Coat');
+      await enter(t, 'Brand', 'Pendleton');
+      await t.tap(find.text('eBay details'));
+      await t.pumpAndSettle();
+      expect(server.sent('POST /api/marketplaces/ebay/prepare'), containsPair('brand', 'Pendleton'));
+      expect(find.text('Coats'), findsOneWidget);
+      expect(find.text('Pre-owned'), findsOneWidget);
+
+      await enter(t, 'Size Type', 'Tall');
+      await t.tap(find.text('Done'));
+      await t.pumpAndSettle();
+      expect(find.textContaining("isn't one of eBay's choices"), findsOneWidget);
+      await enter(t, 'Size Type', '');
+      await t.tap(find.text('Done'));
+      await t.pumpAndSettle();
+      expect(find.text('eBay still needs Size Type'), findsOneWidget);
+
+      await t.tap(find.text('eBay details'));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(TextFormField, 'Size Type'));
+      await enter(t, 'Size Type', 'reg');
+      await t.pumpAndSettle();
+      await t.tap(find.text('Regular'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('More item specifics'));
+      await t.pumpAndSettle();
+      await enter(t, 'Color', '');
+      await enter(t, 'Pounds', '2');
+      await enter(t, 'Ounces', '8');
+      await t.tap(find.text('Change'));
+      await t.pumpAndSettle();
+      expect(find.text('Capes'), findsOneWidget);
+      await t.tap(find.text('Done'));
+      await t.pumpAndSettle();
+      expect(find.text('Coats'), findsOneWidget);
+
+      await t.tap(find.widgetWithText(FilledButton, 'Add item'));
+      await t.pumpAndSettle();
+      expect(((server.sent('POST /api/items')! as Map)['marketplaces'] as List).first, {
+        'accountId': accountId,
+        'enabled': true,
+        'priceCents': null,
+        'details': {
+          'categoryId': '63862',
+          'categoryName': 'Clothing > Women > Coats',
+          'conditionId': '3000',
+          'aspects': {
+            'Brand': ['Pendleton'],
+            'Size Type': ['Regular'],
+            'Color': <String>[],
+          },
+          'weightOz': 40,
+        },
+      });
+    });
+
+    testWidgets('listing on eBay is off until someone switches it on and picks policies', (t) async {
+      final account = accountJson({
+        'posting': postingJson({'listItems': false, 'hold': 'off', 'waiting': 3, 'incomplete': 2}),
+      });
+      server
+        ..on('GET /api/accounts', [account])
+        ..on('PATCH /api/accounts/$accountId', account)
+        ..on('GET /api/accounts/$accountId/ebay-policies', {
+          'available': true,
+          'shipping': [
+            {'id': '1', 'name': 'USPS Ground'},
+            {'id': '2', 'name': 'Freight'},
+          ],
+          'payment': [
+            {'id': '3', 'name': 'Pay now'},
+          ],
+          'returns': [
+            {'id': '4', 'name': '30 days'},
+          ],
+        });
+      await t.pumpApp(server, size: const Size(1200, 2400));
+      await t.tap(find.text('Marketplaces'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Listing items is switched off in the marketplace settings'), findsOneWidget);
+      expect(find.textContaining('2 items need a price'), findsOneWidget);
+      await t.tap(find.text('Settings').first);
+      await t.pumpAndSettle();
+      expect(find.text('Shipping policy'), findsNothing);
+      await t.tap(find.text('List items on eBay'));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(FilledButton, 'Save'));
+      await t.pumpAndSettle();
+      expect(find.text('Choose one'), findsOneWidget);
+      await t.tap(find.text('Shipping policy'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('USPS Ground').last);
+      await t.pumpAndSettle();
+      await enter(t, 'ZIP or postal code', '46201');
+      await t.tap(find.widgetWithText(FilledButton, 'Save'));
+      await t.pumpAndSettle();
+      final settings = (server.sent('PATCH /api/accounts/$accountId')! as Map)['settings'] as Map;
+      expect(settings, containsPair('listItems', true));
+      expect(
+        settings,
+        containsPair('ebay', {
+          'shippingPolicyId': '1',
+          'paymentPolicyId': '3',
+          'returnPolicyId': '4',
+          'postalCode': '46201',
+        }),
+      );
     });
   });
 

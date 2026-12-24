@@ -62,6 +62,8 @@ export interface MarketplaceDescriptor {
   /** Login model, shown in the UI: OAuth (connect button) or a browser session (worker/extension). */
   auth: 'oauth' | 'browser_session';
   text?: TextRules;
+  /** Posting the same item again gives back the listing that is already there, never a second one. */
+  safeToRepost?: boolean;
   /** Set for browser marketplaces. */
   pacing?: Pacing;
 }

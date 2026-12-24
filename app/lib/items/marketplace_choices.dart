@@ -12,6 +12,7 @@ import '../widgets/info_tip.dart';
 import '../widgets/money_field.dart';
 import '../widgets/states.dart';
 import '../widgets/stickers.dart';
+import 'ebay_details.dart';
 
 /// Where an item is for sale and at what price, while someone edits it.
 class MarketplaceChoices {
@@ -47,6 +48,7 @@ class MarketplaceChoices {
           priceCents: (value: parseCents(c.price.text)),
           title: item == null && c.ownTitle == null ? null : (value: c.ownTitle),
           description: item == null && c.ownDescription == null ? null : (value: c.ownDescription),
+          details: c.answers?.details,
         ),
   ];
 
@@ -69,6 +71,16 @@ class _Choice {
   late final title = TextEditingController(text: saved?.ownTitle);
   late final description = TextEditingController(text: saved?.ownDescription);
 
+  /// What eBay asked, answered since the form opened.
+  EbayAnswers? answers;
+
+  PostingDetailsInput? get details =>
+      answers?.details ??
+      switch (saved?.details.toJson()) {
+        final json? when json.isNotEmpty => PostingDetailsInput.fromJson(json),
+        _ => null,
+      };
+
   /// What the AI wrote. Where a field still holds it, a new suggestion may replace it.
   final Map<TextEditingController, String> written = {};
 
@@ -79,6 +91,7 @@ class _Choice {
   bool get listed => saved?.state == ItemMarketplaceState.listed;
   bool get changed =>
       enabled != saved?.enabled ||
+      answers != null ||
       parseCents(price.text) != saved?.ownPriceCents ||
       ownTitle != saved?.ownTitle ||
       ownDescription != saved?.ownDescription;
@@ -186,6 +199,20 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
     if (found.texts.isEmpty) showMessage(context, 'The AI had no suggestions.');
   }
 
+  Future<void> _ebayDetails(_Choice c) async {
+    String? known(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
+    final title = c.ownTitle ?? known(widget.title);
+    if (title == null) return showMessage(context, 'Enter a title for the item first.');
+    final answers = await showEbayDetails(context, (
+      title: title,
+      brand: known(widget.brand),
+      size: known(widget.size),
+      condition: known(widget.condition),
+      category: known(widget.category),
+    ), c.details);
+    if (answers != null && mounted) _edit(() => c.answers = answers);
+  }
+
   @override
   Widget build(BuildContext context) {
     final accounts = ref.watch(accountsProvider).value;
@@ -290,6 +317,7 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
       ItemMarketplaceState.wasListed => 'Was listed here before',
       ItemMarketplaceState.inReview => 'A listing there may be this item. Check it under Review first.',
       ItemMarketplaceState.failed => "Couldn't be listed: ${c.saved?.error}",
+      ItemMarketplaceState.copying => 'Its description and photos are still being copied',
       _ => own != null ? 'Its own price' : how,
     };
     final length = widget.title.text.trim().length;
@@ -330,6 +358,24 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
             ),
           ),
         ),
+        if (c.enabled && c.account.marketplace == 'ebay')
+          ListTile(
+            title: const TipTitle(
+              'eBay details',
+              'Category, condition and item specifics like color. If you skip this, OpenVend fills them in from the item '
+                  "and eBay's own suggestions.",
+            ),
+            subtitle: switch ((c.answers?.missing, c.details?.categoryName)) {
+              (final missing?, _) when missing.isNotEmpty => Text(
+                'eBay still needs ${missing.join(', ')}',
+                style: TextStyle(color: context.colors.error),
+              ),
+              (_, final category?) => Text(categoryLeaf(category)),
+              _ => null,
+            },
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _ebayDetails(c),
+          ),
         if (c.enabled && _choices._separate)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),

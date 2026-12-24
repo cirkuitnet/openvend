@@ -150,7 +150,14 @@ class _AccountCard extends ConsumerWidget {
 
   String _waiting(Posting p) {
     final items = '${plural(p.waiting, 'item')} waiting to be listed here';
-    return ['$items, up to ${p.postsPerDay} a day', if (p.doneAt != null) 'Done ${dayFromNow(p.doneAt!)}'].join('. ');
+    final why = holdReason(p.hold);
+    return [
+      if (p.waiting > 0) why == null ? '$items, up to ${p.postsPerDay} a day' : '$items. $why',
+      if (p.doneAt != null) 'Done ${dayFromNow(p.doneAt!)}',
+      if (p.copying > 0) '${plural(p.copying, 'item')} waiting for a description and photos to be copied',
+      if (p.incomplete > 0)
+        '${plural(p.incomplete, 'item needs', 'items need')} a price, a photo, a description or a shorter title first',
+    ].join('. ');
   }
 
   @override
@@ -229,10 +236,10 @@ class _AccountCard extends ConsumerWidget {
                 ),
               ),
             if (account.importProgress case final progress?) ImportProgressView(account, progress),
-            if (account.posting.waiting > 0)
+            if (_waiting(account.posting) case final waiting when waiting.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 12, right: 8),
-                child: Text(_waiting(account.posting), style: context.text.bodyMedium),
+                child: Text(waiting, style: context.text.bodyMedium),
               ),
             const SizedBox(height: 14),
             Wrap(

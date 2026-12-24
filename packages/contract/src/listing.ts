@@ -49,11 +49,27 @@ export const ExternalListing = z.object({
   /** Full-size photo URLs, in display order. */
   photoUrls: z.array(z.url()).max(50).default([]),
   listedAt: z.iso.datetime({ offset: true }).optional(),
+  /** The OpenVend item this listing was posted from, where the marketplace kept a note of it. */
+  itemId: z.uuid().optional(),
   /** Small marketplace-specific extras the adapter wants back later (e.g. listing format). */
   extra: z.record(z.string(), z.unknown()).optional(),
 });
 export type ExternalListing = z.infer<typeof ExternalListing>;
 export type ExternalListingInput = z.input<typeof ExternalListing>;
+
+/** What a marketplace wants to know about an item beyond the item's own fields. All optional: an adapter works out what it can. */
+export const PostingDetails = z.object({
+  /** The marketplace's own category. */
+  categoryId: z.string().max(50).optional(),
+  /** Its name, to show without asking the marketplace. */
+  categoryName: z.string().max(500).optional(),
+  conditionId: z.string().max(50).optional(),
+  /** Item specifics, like Brand or Color, with their values. */
+  aspects: z.record(z.string().min(1).max(100), z.array(z.string().min(1).max(200)).max(50)).optional(),
+  /** With its packaging, where shipping is charged by weight. */
+  weightOz: z.number().int().positive().max(100_000).optional(),
+});
+export type PostingDetails = z.infer<typeof PostingDetails>;
 
 /**
  * What a listing's own page says beyond the summary in the seller's list. Browser adapters read

@@ -46,6 +46,7 @@ export interface TradingItem {
   ItemID?: string;
   Title?: string;
   SKU?: string;
+  ApplicationData?: string;
   ListingType?: string;
   Quantity?: string;
   QuantityAvailable?: string;
@@ -59,6 +60,14 @@ export interface TradingItem {
   PictureDetails?: { GalleryURL?: string; PictureURL?: string[] };
   PrimaryCategory?: { CategoryID?: string; CategoryName?: string };
   ItemSpecifics?: { NameValueList?: { Name?: string; Value?: string[] }[] };
+}
+
+/** The item id OpenVend leaves in a listing's ApplicationData, which holds 32 characters: a UUID without its dashes. */
+export const noteForItem = (itemId: string): string => itemId.replaceAll('-', '');
+
+function itemIdFrom(note: string | undefined): string | undefined {
+  const m = /^([0-9a-f]{8})([0-9a-f]{4})([1-8][0-9a-f]{3})([89ab][0-9a-f]{3})([0-9a-f]{12})$/.exec(note ?? '');
+  return m ? m.slice(1).join('-') : undefined;
 }
 
 function specific(item: TradingItem, ...names: string[]): string | undefined {
@@ -121,6 +130,7 @@ export function mapItem(
   const optional = {
     description: str(item.Description),
     sku: str(item.SKU),
+    itemId: itemIdFrom(item.ApplicationData),
     condition: str(item.ConditionDisplayName),
     category: str(item.PrimaryCategory?.CategoryName),
     brand: specific(item, 'Brand'),
