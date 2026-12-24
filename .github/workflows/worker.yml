@@ -34,8 +34,9 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm test -w @openvend/worker
 
-  # Pushes to main publish it once it has passed.
+  # Pushes to main publish it once everything has passed.
   image:
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -10,13 +10,18 @@ on:
       - 'packages/**'
       - 'package.json'
       - 'package-lock.json'
+      - 'tsconfig.base.json'
       - '.dockerignore'
       - '.github/workflows/app.yml'
+      - '.github/workflows/server.yml'
 
 permissions:
   contents: read
 
 jobs:
+  server:
+    uses: ./.github/workflows/server.yml
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -44,8 +49,9 @@ jobs:
       - run: flutter test
         working-directory: app
 
-  # The image people run, with the web app in it. Pushes to main publish it once it has passed.
+  # The image people run, with the web app in it. Pushes to main publish it once everything has passed.
   image:
+    needs: [test, server]
     runs-on: ubuntu-latest
     permissions:
       contents: read

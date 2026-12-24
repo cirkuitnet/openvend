@@ -1,16 +1,8 @@
 name: server
 
+# app.yml runs these before it publishes the server image.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    paths:
-      - 'server/**'
-      - 'packages/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'tsconfig.base.json'
-      - '.github/workflows/server.yml'
+  workflow_call:
 
 permissions:
   contents: read
