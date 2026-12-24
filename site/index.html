@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OpenVend: self-hosted inventory for resellers</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Open-source software for people who sell on more than one marketplace. Keep one inventory, spot sales, and take the other listings down. Runs on your own server.">
+<meta name="theme-color" content="#ffd84a">
+<link rel="canonical" href="https://openvend.app/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://openvend.app/">
+<meta property="og:title" content="OpenVend">
+<meta property="og:description" content="List across marketplaces. Sold once. Self-hosted, open-source inventory for resellers.">
+<meta property="og:image" content="https://openvend.app/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/icon-192.png">
+<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<div class="hero">
+  <header class="wrap bar">
+    <a class="mark" href="#main" aria-label="OpenVend, top of page">
+      <svg viewBox="0 0 30 20" aria-hidden="true"><path d="M9 0h21v20H9L0 10z"/><circle cx="10.4" cy="10" r="2.6"/></svg>OpenVend
+    </a>
+    <nav aria-label="Main">
+      <a href="#sold">How it works</a>
+      <a href="#marketplaces">Marketplaces</a>
+      <a href="#install">Install</a>
+      <a class="gh" href="https://github.com/cirkuitnet/openvend">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" class="wrap lead">
+    <div class="pitch">
+      <h1>List across marketplaces. Sold once.</h1>
+      <p>OpenVend keeps one inventory for everything you resell online. When something sells on one marketplace, it takes the other listing down, or tells you to where it can’t do that yet.</p>
+      <p>It’s free, open source, and runs on a computer you own.</p>
+      <div class="acts">
+        <a class="btn" href="https://github.com/cirkuitnet/openvend">View on GitHub</a>
+        <a class="btn line" href="#install">Install it</a>
+      </div>
+      <p class="early">Early development. Try it with test listings before you trust it with a real shop.</p>
+    </div>
+    <div class="phone"><img src="img/items.webp" width="780" height="1688" alt="The OpenVend inventory on a phone: a film camera, brogues, a leather tote and a denim jacket, each with a yellow price tag and the marketplaces it is listed on." fetchpriority="high"></div>
+  </main>
+</div>
+
+<section id="sold" class="band">
+  <div class="wrap duo">
+    <div class="say">
+      <h2>What happens when it sells</h2>
+      <p>One camera, listed on eBay and on Facebook Marketplace. Pick where the buyer turns up.</p>
+      <div class="pick" role="group" aria-label="Where the camera sells">
+        <button type="button" data-sell="facebook" aria-pressed="false">Sell it on Facebook</button>
+        <button type="button" data-sell="ebay" aria-pressed="false">Sell it on eBay</button>
+      </div>
+      <p id="story" class="story" aria-live="polite">Right now both listings are live, and either one could sell.</p>
+    </div>
+    <div class="demo" id="demo" data-state="live">
+      <div class="shot">
+        <img src="img/camera.webp" width="1000" height="750" loading="lazy" alt="A 35mm film camera on a wooden table">
+        <span class="tag" id="price">$120</span>
+      </div>
+      <ul>
+        <li data-at="ebay"><b>eBay</b><span class="st">Live</span></li>
+        <li data-at="facebook"><b>Facebook Marketplace</b><span class="st">Live</span></li>
+      <li class="later"><b>Poshmark</b><span class="soon">Coming soon</span></li>
+      <li class="later"><b>Etsy</b><span class="soon">Coming soon</span></li>
+      <li class="later"><b>Vinted</b><span class="soon">Coming soon</span></li>
+      <li class="later"><b>Mercari</b><span class="soon">Coming soon</span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="band tint">
+  <div class="wrap duo">
+    <div>
+      <h2>Mobile app</h2>
+      <p>Photograph an item, price it, and mark it sold from anywhere in the house. The same inventory is on your phone and your computer.</p>
+      <ul class="get">
+        <li><b>Android</b><span class="soon now">In testing</span></li>
+        <li><b>iPhone</b><span class="soon">Coming soon</span></li>
+      </ul>
+    </div>
+    <div class="fan">
+      <img src="img/items.webp" width="780" height="1688" loading="lazy" alt="The inventory screen on a phone">
+      <img src="img/item.webp" width="600" height="1298" loading="lazy" alt="A film camera’s page, with its price and its eBay and Facebook listings">
+      <img src="img/edit.webp" width="600" height="1298" loading="lazy" alt="Editing the camera’s photos, title and price">
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap duo flip">
+    <div>
+      <h2>Import what you already sell</h2>
+      <p>Connect an account and OpenVend brings in what’s for sale, photos included. Listings that share a SKU with an item are linked for you.</p>
+      <p>When only the title and price look alike, OpenVend asks first, because a wrong match would take down the wrong listing.</p>
+    </div>
+    <div class="phone"><img src="img/review.webp" width="600" height="1298" loading="lazy" alt="The Review screen: a Facebook listing for a round vase next to the matching inventory item, with a button to link them"></div>
+  </div>
+</section>
+
+<section class="band tint">
+  <div class="wrap duo">
+    <div>
+      <h2>Post once, list everywhere</h2>
+      <p><span class="soon">Coming soon</span></p>
+      <p>Fill in one form and send it to every marketplace you sell on, with the photos and price already in place. Until then, you list on each site as usual and import the result.</p>
+    </div>
+    <div class="board" aria-hidden="true">
+      <div class="from"><img src="img/camera.webp" width="1000" height="750" loading="lazy" alt=""><b>Canon 35mm film camera, tested</b><span class="tag sm">$120</span></div>
+      <ul><li>eBay</li><li>Facebook</li><li>Poshmark</li><li>Etsy</li><li>Vinted</li><li>Mercari</li></ul>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap duo flip">
+    <div>
+      <h2>Alerts that tell you what to do</h2>
+      <p>An item sold in two places, a listing you need to remove, a marketplace that wants you to sign in again: each one arrives with the next step.</p>
+      <p class="note"><b>Push notifications</b> <span class="soon">Coming soon</span></p>
+    </div>
+    <div class="phone light"><img src="img/alerts.webp" width="600" height="1298" loading="lazy" alt="The Alerts screen: listings to review, and a reminder to remove a pair of boots from Facebook Marketplace"></div>
+  </div>
+</section>
+
+<section class="band tint web">
+  <div class="wrap">
+    <h2>One inventory for the household</h2>
+    <p>Everyone gets their own login, and everyone sees the same shelf. The web app runs in any browser on your network.</p>
+    <img src="img/desktop.webp" width="1800" height="1125" loading="lazy" alt="The OpenVend web app on a computer, showing eleven items for sale in a grid">
+  </div>
+</section>
+
+<section id="marketplaces" class="band">
+  <div class="wrap">
+    <h2 class="mid">Marketplaces</h2>
+    <div class="cards">
+      <article>
+        <h3>eBay</h3>
+        <p>Through eBay’s official API, with your own developer keys. Tested in eBay’s sandbox so far.</p>
+        <ul class="can">
+          <li>Imports your listings</li>
+          <li>Checks for sales every 10 minutes</li>
+          <li>Ends a listing when the item sells elsewhere</li>
+        </ul>
+        <a class="pill" href="https://github.com/cirkuitnet/openvend/blob/main/docs/ebay.md">eBay setup</a>
+      </article>
+      <article>
+        <h3>Facebook Marketplace</h3>
+        <p>Through a real browser on your server that you sign in to yourself. Still being tested. Facebook’s terms don’t allow automation, and it may restrict accounts that use it.</p>
+        <ul class="can">
+          <li>Imports your listings</li>
+          <li>Checks for sales every 4 hours, not overnight</li>
+          <li class="no">Taking listings down <span class="soon">Coming soon</span></li>
+        </ul>
+        <a class="pill" href="https://github.com/cirkuitnet/openvend/blob/main/docs/worker.md">Facebook setup</a>
+      </article>
+    </div>
+    <ul class="next">
+      <li><b>Poshmark</b><span class="soon">Coming soon</span></li>
+      <li><b>Etsy</b><span class="soon">Coming soon</span></li>
+      <li><b>Vinted</b><span class="soon">Coming soon</span></li>
+      <li><b>Mercari</b><span class="soon">Coming soon</span></li>
+    </ul>
+  </div>
+</section>
+
+<section id="install" class="band tint install">
+  <div class="wrap duo">
+    <div>
+      <h2>Run it on your own server</h2>
+      <p>OpenVend runs in Docker on an x86-64 machine: a home server, a NAS, a spare PC.</p>
+      <p>It sends nothing to this project. It talks only to the marketplaces you connect, and it doesn’t store buyers’ names, addresses or messages.</p>
+      <p class="links"><a class="pill" href="https://github.com/cirkuitnet/openvend/blob/main/server/README.md">Full install guide</a> <a class="pill" href="https://github.com/cirkuitnet/openvend/blob/main/PRIVACY.md">Privacy details</a></p>
+    </div>
+    <ol>
+      <li>
+        <p>Get the code and a settings file.</p>
+        <div class="code"><pre tabindex="0"><code>git clone https://github.com/cirkuitnet/openvend
+cd openvend
+cp .env.example .env</code></pre><button type="button" class="copy">Copy</button></div>
+      </li>
+      <li><p>In <code>.env</code>, set <code>DB_PASSWORD</code> and <code>SECRET_KEY</code>. To reach it from other devices at home, set <code>BIND_ADDRESS=0.0.0.0</code>.</p></li>
+      <li>
+        <p>Start it, then read the setup code from the log.</p>
+        <div class="code"><pre tabindex="0"><code>docker compose up -d
+docker compose logs server</code></pre><button type="button" class="copy">Copy</button></div>
+      </li>
+      <li><p>Open <code>http://localhost:2290</code> and create your account.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section class="band help">
+  <div class="wrap">
+    <h2 class="mid">Help build OpenVend</h2>
+    <div class="big">
+      <div><h3>Add a marketplace</h3><p>Each marketplace is its own adapter, so adding one doesn’t mean touching the rest. The architecture guide shows where it plugs in.</p></div>
+      <a class="btn" href="https://github.com/cirkuitnet/openvend/blob/main/docs/architecture.md">Read the guide</a>
+    </div>
+    <div class="small">
+      <div><h3>Contribute</h3><a class="pill" href="https://github.com/cirkuitnet/openvend">GitHub</a></div>
+      <div><h3>Found a problem?</h3><a class="pill" href="https://github.com/cirkuitnet/openvend/issues">Report it</a></div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <nav aria-label="Footer">
+      <div><h3>Install</h3><a href="https://github.com/cirkuitnet/openvend/blob/main/server/README.md">Server</a><span>Android, in testing</span><span>iPhone, coming soon</span></div>
+      <div><h3>Guides</h3><a href="https://github.com/cirkuitnet/openvend/blob/main/docs/ebay.md">eBay</a><a href="https://github.com/cirkuitnet/openvend/blob/main/docs/worker.md">Facebook</a><a href="https://github.com/cirkuitnet/openvend/blob/main/docs/architecture.md">Architecture</a></div>
+      <div><h3>Project</h3><a href="https://github.com/cirkuitnet/openvend">Source code</a><a href="https://github.com/cirkuitnet/openvend/issues">Issues</a><a href="https://github.com/cirkuitnet/openvend/blob/main/LICENSE">AGPL-3.0 license</a><a href="https://github.com/cirkuitnet/openvend/blob/main/PRIVACY.md">Privacy</a></div>
+    </nav>
+    <p class="fine">Not affiliated with eBay, Facebook, Poshmark, Etsy, Vinted or Mercari. Their names belong to them. Product photos from <a href="https://www.pexels.com/">Pexels</a>. This site sets no cookies and has no analytics.</p>
+  </div>
+</footer>
+</body>
+</html>

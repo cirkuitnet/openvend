@@ -30,7 +30,8 @@ app/                 Flutter app; the server serves its web build at /
 server/              REST API, inventory, job queue, API-based adapters (eBay)
 worker/              browser worker for marketplaces without an API (Facebook)
 packages/contract/   job contract + adapter interface shared with workers and the extension
-docs/                architecture.md, ebay.md, worker.md, remote-access.md
+docs/                architecture.md, ebay.md, worker.md, remote-access.md, website.md
+site/                the openvend.app website
 compose.yaml         app, server, worker and Postgres
 ```
 
