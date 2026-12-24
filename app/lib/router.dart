@@ -64,7 +64,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/', redirect: (_, _) => '/items'),
       GoRoute(path: '/server', builder: (_, _) => const ServerPage()),
       GoRoute(path: '/welcome', builder: (_, _) => const SetupPage()),
-      GoRoute(path: '/login', builder: (_, _) => const LoginPage()),
+      GoRoute(
+        path: '/login',
+        builder: (_, state) =>
+            LoginPage(failure: state.uri.queryParameters['error'], from: state.uri.queryParameters['from']),
+      ),
       ShellRoute(
         builder: (_, state, child) => AppShell(location: state.uri.path, child: child),
         routes: [

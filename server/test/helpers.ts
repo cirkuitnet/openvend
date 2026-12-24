@@ -111,7 +111,7 @@ export class FetchMock {
         url,
         method: init?.method ?? 'GET',
         headers: new Headers(init?.headers),
-        body: typeof init?.body === 'string' ? init.body : '',
+        body: typeof init?.body === 'string' || init?.body instanceof URLSearchParams ? init.body.toString() : '',
       };
       this.calls.push(req);
       const route = this.routes.find((r) => r.match(req));

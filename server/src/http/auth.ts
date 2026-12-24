@@ -2,13 +2,13 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Config } from '../config.js';
 import type { Database } from '../db/index.js';
 import type { Account, AppUser, Worker } from '../db/schema.js';
-import { hashToken } from '../lib/crypto.js';
+import { hashToken, newToken } from '../lib/crypto.js';
 
 export const SESSION_COOKIE = 'ov_session';
 
 declare module 'fastify' {
   interface FastifyRequest {
-    user: Pick<AppUser, 'id' | 'email' | 'name' | 'is_admin'> | null;
+    user: Pick<AppUser, 'id' | 'email' | 'name' | 'is_admin' | 'oidc_issuer'> | null;
     worker: Worker | null;
     /** Loaded by the sign-in route before it upgrades to a WebSocket. */
     account: Account | null;
@@ -24,17 +24,56 @@ export class HttpError extends Error {
   }
 }
 
+/** By request, not by PUBLIC_URL alone: the same server may also be opened by its address on the home network. */
+function isHttps(req: FastifyRequest, publicUrl: string | undefined): boolean {
+  if (req.protocol === 'https') return true;
+  const url = publicUrl ? new URL(publicUrl) : null;
+  return url?.protocol === 'https:' && url.host === req.host;
+}
+
+export function setCookie(
+  config: Pick<Config, 'PUBLIC_URL'>,
+  req: FastifyRequest,
+  reply: FastifyReply,
+  cookie: { name: string; value: string; path: string; maxAge: number },
+): void {
+  // Browsers drop Secure cookies on http://.
+  const secure = isHttps(req, config.PUBLIC_URL) ? '; Secure' : '';
+  reply.header(
+    'set-cookie',
+    `${cookie.name}=${cookie.value}; Path=${cookie.path}; HttpOnly; SameSite=Lax; Max-Age=${cookie.maxAge}${secure}`,
+  );
+}
+
+export function readCookie(req: FastifyRequest, name: string): string | null {
+  for (const part of (req.headers.cookie ?? '').split(';')) {
+    const [k, ...v] = part.trim().split('=');
+    if (k === name) return decodeURIComponent(v.join('='));
+  }
+  return null;
+}
+
+/** Log this device in. Browsers use the cookie, the phone app the token. */
+export async function startSession(
+  s: { db: Database; config: Config },
+  userId: string,
+  req: FastifyRequest,
+  reply: FastifyReply,
+): Promise<string> {
+  const token = newToken('ovs');
+  const maxAge = s.config.SESSION_TTL_DAYS * 86_400;
+  await s.db
+    .insertInto('session')
+    .values({ user_id: userId, token_hash: hashToken(token), expires_at: new Date(Date.now() + maxAge * 1000) })
+    .execute();
+  setCookie(s.config, req, reply, { name: SESSION_COOKIE, value: token, path: '/', maxAge });
+  return token;
+}
+
 export function bearerToken(req: FastifyRequest): string | null {
   const h = req.headers.authorization;
   if (h?.startsWith('Bearer ')) return h.slice(7).trim() || null;
-  const cookie = req.headers.cookie;
-  if (cookie) {
-    for (const part of cookie.split(';')) {
-      const [k, ...v] = part.trim().split('=');
-      if (k === SESSION_COOKIE) return decodeURIComponent(v.join('='));
-    }
-  }
-  return null;
+  return readCookie(req, SESSION_COOKIE);
 }
 
 /**
@@ -62,7 +101,7 @@ export function requireUser(db: Database) {
     const row = await db
       .selectFrom('session')
       .innerJoin('app_user', 'app_user.id', 'session.user_id')
-      .select(['session.id as session_id', 'app_user.id', 'app_user.email', 'app_user.name', 'app_user.is_admin', 'session.last_used_at'])
+      .select(['session.id as session_id', 'app_user.id', 'app_user.email', 'app_user.name', 'app_user.is_admin', 'app_user.oidc_issuer', 'session.last_used_at'])
       .where('session.token_hash', '=', hashToken(token))
       .where('session.expires_at', '>', new Date())
       .executeTakeFirst();
@@ -71,7 +110,7 @@ export function requireUser(db: Database) {
     if (Date.now() - row.last_used_at.getTime() > 60_000) {
       await db.updateTable('session').set({ last_used_at: new Date() }).where('id', '=', row.session_id).execute();
     }
-    req.user = { id: row.id, email: row.email, name: row.name, is_admin: row.is_admin };
+    req.user = { id: row.id, email: row.email, name: row.name, is_admin: row.is_admin, oidc_issuer: row.oidc_issuer };
   };
 }
 

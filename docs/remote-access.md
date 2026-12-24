@@ -48,6 +48,8 @@ certificate covers one level.
 - Ten wrong passwords from one address, or 50 for one account from anywhere, block further tries
   for 15 minutes. Tries from home don't count toward the second limit, so a stranger can't lock
   you out there. Devices that are already logged in are not affected.
+- With [Google or another provider](openid.md) set up, you can turn passwords off for everyone who
+  isn't at home.
 - Session cookies are `HttpOnly`, and `Secure` over HTTPS. Requests from other websites are refused.
 - Changing a password signs out your other devices.
 

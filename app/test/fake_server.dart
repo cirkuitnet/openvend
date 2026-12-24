@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:openvend/admin/live_sign_in.dart';
 import 'package:openvend/core/api.dart';
 import 'package:openvend/core/connection.dart';
+import 'package:openvend/core/provider_login.dart';
 import 'package:openvend/main.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -25,6 +26,7 @@ const robin = {
 const itemId = '00000000-0000-4000-8000-0000000000a1';
 const accountId = '00000000-0000-4000-8000-0000000000b1';
 const listingId = '00000000-0000-4000-8000-0000000000c1';
+const loginRedirect = 'https://shop.example.com/api/auth/oidc/callback';
 const _now = '2026-12-20T12:00:00.000Z';
 
 Map<String, Object?> itemJson([Map<String, Object?> changes = const {}]) => {
@@ -114,6 +116,8 @@ class FakeServer implements HttpClientAdapter {
     ),
     'GET /api/accounts': (_) => (200, [accountJson()]),
     'GET /api/marketplaces': (_) => (200, <Object?>[]),
+    'GET /api/users': (_) => (200, [sam, robin]),
+    'GET /api/login-provider': (_) => (200, {'redirectUrl': loginRedirect, 'provider': null}),
   };
   final List<RequestOptions> calls = [];
 
@@ -199,6 +203,7 @@ extension PumpApp on WidgetTester {
     FakeServer server, {
     Size size = const Size(1200, 1400),
     FakeLive? live,
+    Future<Uri?> Function(Uri url)? loginWindow,
     Connection? connection = (url: 'http://192.168.1.20:2290', token: 'ovs_saved'),
   }) async {
     view
@@ -210,6 +215,7 @@ extension PumpApp on WidgetTester {
       overrides: [
         httpAdapterProvider.overrideWithValue(server),
         initialConnectionProvider.overrideWithValue(connection),
+        if (loginWindow != null) loginWindowProvider.overrideWithValue(loginWindow),
         if (live != null) liveChannelProvider.overrideWithValue(live.open),
       ],
     );

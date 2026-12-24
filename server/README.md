@@ -31,6 +31,7 @@ docker compose logs server
 API docs: <http://localhost:2290/api/docs>.
 
 HTTPS and access from outside your home: [docs/remote-access.md](../docs/remote-access.md).
+Sign in with Google or another provider: [docs/openid.md](../docs/openid.md).
 
 ## Develop
 

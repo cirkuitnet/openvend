@@ -1,35 +1,42 @@
-import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import type { Services } from '../app.js';
 import type { Database } from '../db/index.js';
-import { HttpError, SESSION_COOKIE, bearerToken, requireAdmin, requireUser } from '../http/auth.js';
+import { HttpError, SESSION_COOKIE, bearerToken, requireAdmin, requireUser, startSession } from '../http/auth.js';
 import type { AppUser } from '../db/schema.js';
-import { LoginLimiter } from '../http/login-limiter.js';
+import type { LoginLimiter } from '../http/login-limiter.js';
 import { IdParams, Ok } from '../http/dto.js';
+import { baseUrl, passwordsAllowed } from '../login/provider.js';
 import { NotFoundError } from '../inventory/service.js';
 import { setupCodeMatches } from '../lib/setup-code.js';
-import { hashPassword, hashToken, newToken, verifyPassword } from '../lib/crypto.js';
+import { hashPassword, hashToken, verifyPassword } from '../lib/crypto.js';
 
 const UserDto = z
-  .object({ id: z.uuid(), email: z.string(), name: z.string(), isAdmin: z.boolean() })
+  .object({
+    id: z.uuid(),
+    email: z.string(),
+    name: z.string(),
+    isAdmin: z.boolean(),
+    /** Has logged in through the login provider, and is tied to that account there. */
+    linked: z.boolean().optional(),
+  })
   .meta({ id: 'User' });
-const SessionDto = z.object({ token: z.string(), user: UserDto }).meta({ id: 'Session' });
-const toUserDto = (u: Pick<AppUser, 'id' | 'email' | 'name' | 'is_admin'>): z.infer<typeof UserDto> => ({
+const USER_COLUMNS = ['id', 'email', 'name', 'is_admin', 'oidc_issuer'] as const;
+export const SessionDto = z.object({ token: z.string(), user: UserDto }).meta({ id: 'Session' });
+export const toUserDto = (u: Pick<AppUser, (typeof USER_COLUMNS)[number]>): z.infer<typeof UserDto> => ({
   id: u.id,
   email: u.email,
   name: u.name,
   isAdmin: u.is_admin,
+  linked: u.oidc_issuer !== null,
 });
 const Password = z.string().min(10).max(200);
 
 export const authRoutes =
-  (s: Services): FastifyPluginAsyncZod =>
+  (s: Services, limiter: LoginLimiter): FastifyPluginAsyncZod =>
   async (app) => {
     const { db } = s;
-    const limiter = new LoginLimiter();
-    const publicUrl = s.config.PUBLIC_URL ? new URL(s.config.PUBLIC_URL) : null;
 
     async function requireAnotherAdmin(trx: Database, exceptId: string): Promise<void> {
       const other = await trx
@@ -42,33 +49,42 @@ export const authRoutes =
       if (!other) throw new HttpError(409, 'OpenVend needs at least one admin');
     }
 
-    async function startSession(userId: string, req: FastifyRequest, reply: FastifyReply): Promise<string> {
-      const token = newToken('ovs');
-      await db
-        .insertInto('session')
-        .values({
-          user_id: userId,
-          token_hash: hashToken(token),
-          expires_at: new Date(Date.now() + s.config.SESSION_TTL_DAYS * 86_400_000),
-        })
-        .execute();
-      // By request, not by PUBLIC_URL alone: browsers drop Secure cookies on http://, and the same
-      // server may also be opened by its address on the home network.
-      const https = req.protocol === 'https' || (publicUrl?.protocol === 'https:' && publicUrl.host === req.host);
-      const secure = https ? '; Secure' : '';
-      reply.header(
-        'set-cookie',
-        `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${s.config.SESSION_TTL_DAYS * 86_400}${secure}`,
-      );
-      return token;
-    }
-
     app.get(
       '/auth/status',
-      { schema: { operationId: 'getAuthStatus', tags: ['auth'], response: { 200: z.object({ setupRequired: z.boolean() }).meta({ id: 'AuthStatus' }) } } },
-      async () => {
+      {
+        schema: {
+          operationId: 'getAuthStatus',
+          tags: ['auth'],
+          response: {
+            200: z
+              .object({
+                setupRequired: z.boolean(),
+                /** Another way to log in, next to passwords. Optional, so that a newer app can log in to an older server. */
+                provider: z
+                  .object({
+                    name: z.string(),
+                    /** Opens the provider's login page. Not always on the address this was asked at. */
+                    loginUrl: z.url(),
+                    /** False: only the provider works from here (see passwordsHomeOnly). */
+                    passwordsAllowed: z.boolean(),
+                  })
+                  .nullish(),
+              })
+              .meta({ id: 'AuthStatus' }),
+          },
+        },
+      },
+      async (req) => {
         const any = await db.selectFrom('app_user').select('id').limit(1).executeTakeFirst();
-        return { setupRequired: !any };
+        const provider = await s.loginProviders.get();
+        return {
+          setupRequired: !any,
+          provider: provider && {
+            name: provider.name,
+            loginUrl: `${baseUrl(s.config, req)}/api/auth/oidc/login`,
+            passwordsAllowed: passwordsAllowed(s.config, provider, req),
+          },
+        };
       },
     );
 
@@ -107,11 +123,11 @@ export const authRoutes =
               password_hash: await hashPassword(req.body.password),
               is_admin: true,
             })
-            .returning(['id', 'email', 'name', 'is_admin'])
+            .returning(USER_COLUMNS)
             .executeTakeFirstOrThrow();
         });
         succeeded();
-        const token = await startSession(user.id, req, reply);
+        const token = await startSession(s, user.id, req, reply);
         return { token, user: toUserDto(user) };
       },
     );
@@ -127,6 +143,10 @@ export const authRoutes =
         },
       },
       async (req, reply) => {
+        const provider = await s.loginProviders.get();
+        if (!passwordsAllowed(s.config, provider, req)) {
+          throw new HttpError(403, `Passwords only work on the home network. Sign in with ${provider!.name} instead.`);
+        }
         const succeeded = limiter.attempt(req.ip, req.body.email);
         const user = await db
           .selectFrom('app_user')
@@ -140,7 +160,7 @@ export const authRoutes =
         );
         if (!user || !ok) throw new HttpError(401, 'Wrong email or password');
         succeeded();
-        const token = await startSession(user.id, req, reply);
+        const token = await startSession(s, user.id, req, reply);
         return { token, user: toUserDto(user) };
       },
     );
@@ -201,7 +221,7 @@ export const authRoutes =
       '/users',
       { schema: { operationId: 'listUsers', tags: ['auth'], response: { 200: z.array(UserDto) } }, preHandler: requireAdmin(db) },
       async () => {
-        const users = await db.selectFrom('app_user').select(['id', 'email', 'name', 'is_admin']).orderBy('created_at').execute();
+        const users = await db.selectFrom('app_user').select(USER_COLUMNS).orderBy('created_at').execute();
         return users.map(toUserDto);
       },
     );
@@ -232,7 +252,7 @@ export const authRoutes =
             password_hash: await hashPassword(req.body.password),
             is_admin: req.body.isAdmin,
           })
-          .returning(['id', 'email', 'name', 'is_admin'])
+          .returning(USER_COLUMNS)
           .executeTakeFirstOrThrow();
         return toUserDto(u);
       },
@@ -244,20 +264,23 @@ export const authRoutes =
         schema: {
           operationId: 'updateUser',
           tags: ['auth'],
-          description: 'Edit a user. Setting a password signs them out everywhere.',
+          description:
+            'Edit a user. Setting a password or unlinking signs them out everywhere. A new email address unlinks them too.',
           params: IdParams,
           body: z.object({
             email: z.email().optional(),
             name: z.string().min(1).max(100).optional(),
             isAdmin: z.boolean().optional(),
             password: Password.optional(),
+            /** Forget their account at the login provider. The next login matches by email again. */
+            unlink: z.boolean().optional(),
           }),
           response: { 200: UserDto },
         },
         preHandler: requireAdmin(db),
       },
       async (req) => {
-        const { email, name, isAdmin, password } = req.body;
+        const { email, name, isAdmin, password, unlink } = req.body;
         const passwordHash = password ? await hashPassword(password) : null;
         return db.transaction().execute(async (trx) => {
           // Two admins demoting each other at once must not leave nobody in charge.
@@ -265,6 +288,8 @@ export const authRoutes =
           const current = await trx.selectFrom('app_user').selectAll().where('id', '=', req.params.id).executeTakeFirst();
           if (!current) throw new NotFoundError('user');
           if (isAdmin === false && current.is_admin) await requireAnotherAdmin(trx, current.id);
+          // The email address decides who gets in, so an account linked by the old one must not.
+          const unlinked = unlink || (email !== undefined && email.toLowerCase() !== current.email.toLowerCase());
           const updated = await trx
             .updateTable('app_user')
             .set({
@@ -272,11 +297,12 @@ export const authRoutes =
               name: name ?? current.name,
               is_admin: isAdmin ?? current.is_admin,
               password_hash: passwordHash ?? current.password_hash,
+              ...(unlinked ? { oidc_issuer: null, oidc_subject: null } : {}),
             })
             .where('id', '=', current.id)
-            .returning(['id', 'email', 'name', 'is_admin'])
+            .returning(USER_COLUMNS)
             .executeTakeFirstOrThrow();
-          if (passwordHash) await trx.deleteFrom('session').where('user_id', '=', current.id).execute();
+          if (passwordHash || unlink) await trx.deleteFrom('session').where('user_id', '=', current.id).execute();
           return toUserDto(updated);
         });
       },

@@ -14,6 +14,8 @@ class GateForm extends StatefulWidget {
     required this.submitLabel,
     required this.onSubmit,
     required this.children,
+    this.alternative,
+    this.initialError,
     this.footer,
   });
   final String title;
@@ -21,6 +23,10 @@ class GateForm extends StatefulWidget {
   final String submitLabel;
   final Future<void> Function() onSubmit;
   final List<Widget> children;
+
+  /// Another way in, under the form.
+  final ({String label, String? note, Future<void> Function() onPressed})? alternative;
+  final String? initialError;
   final Widget? footer;
 
   @override
@@ -30,15 +36,21 @@ class GateForm extends StatefulWidget {
 class _GateFormState extends State<GateForm> {
   final _form = GlobalKey<FormState>();
   bool _busy = false;
-  String? _error;
+  late String? _error = widget.initialError;
 
   Future<void> _submit() async {
     if (_busy) return;
     setState(() => _error = null);
-    if (!_form.currentState!.validate()) return;
-    setState(() => _busy = true);
+    if (_form.currentState!.validate()) await _run(widget.onSubmit);
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
     try {
-      await widget.onSubmit(); // On success the router moves on.
+      await action(); // On success the router moves on.
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
     } finally {
@@ -78,6 +90,14 @@ class _GateFormState extends State<GateForm> {
                         onPressed: _busy ? null : _submit,
                         child: Text(_busy ? 'Working…' : widget.submitLabel),
                       ),
+                      if (widget.alternative case final other?) ...[
+                        const SizedBox(height: 12),
+                        OutlinedButton(onPressed: _busy ? null : () => _run(other.onPressed), child: Text(other.label)),
+                        if (other.note case final note?) ...[
+                          const SizedBox(height: 6),
+                          Text(note, style: context.text.bodySmall, textAlign: TextAlign.center),
+                        ],
+                      ],
                       if (widget.footer != null) ...[const SizedBox(height: 16), widget.footer!],
                     ],
                   ),

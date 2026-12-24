@@ -6,6 +6,7 @@ class User {
     required this.email,
     required this.name,
     required this.isAdmin,
+    this.linked,
     this.additionalProperties = const {},
   });
 
@@ -14,6 +15,7 @@ class User {
     email: json["email"] as String,
     name: json["name"] as String,
     isAdmin: json["isAdmin"] as bool,
+    linked: json.containsKey("linked") ? json["linked"] as bool : null,
     additionalProperties: {
       for (final entry in json.entries)
         if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -28,7 +30,9 @@ class User {
 
   final bool isAdmin;
 
-  static const _knownKeys = <String>{"id", "email", "name", "isAdmin"};
+  final bool? linked;
+
+  static const _knownKeys = <String>{"id", "email", "name", "isAdmin", "linked"};
 
   final Map<String, Object?> additionalProperties;
 
@@ -39,5 +43,6 @@ class User {
     "email": this.email,
     "name": this.name,
     "isAdmin": this.isAdmin,
+    if (this.linked != null) "linked": this.linked,
   };
 }

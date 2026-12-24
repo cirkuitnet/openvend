@@ -14,6 +14,7 @@ import type { Config } from './config.js';
 import type { Database } from './db/index.js';
 import { HttpError, requireSameOrigin } from './http/auth.js';
 import { openApiTransformObject } from './http/openapi.js';
+import { LoginLimiter } from './http/login-limiter.js';
 import { serveWebApp } from './http/web.js';
 import { Importer } from './inventory/importer.js';
 import { MAX_PHOTO_BYTES, PhotoStore } from './inventory/photos.js';
@@ -24,6 +25,7 @@ import { Scheduler } from './jobs/scheduler.js';
 import { JobService } from './jobs/service.js';
 import { SignInHub } from './live/hub.js';
 import { Sealer } from './lib/crypto.js';
+import { LoginProviders } from './login/provider.js';
 import { EbayAdapter } from './marketplaces/ebay/adapter.js';
 import { MarketplaceRegistry, facebookDescriptor } from './marketplaces/registry.js';
 import { accountRoutes } from './routes/accounts.js';
@@ -31,6 +33,7 @@ import { authRoutes } from './routes/auth.js';
 import { ebayRoutes } from './routes/ebay.js';
 import { itemRoutes } from './routes/items.js';
 import { jobRoutes } from './routes/jobs.js';
+import { oidcRoutes } from './routes/oidc.js';
 import { liveRoutes } from './routes/live.js';
 import { listingRoutes } from './routes/listings.js';
 import { workerRoutes } from './routes/workers.js';
@@ -47,6 +50,7 @@ export interface Services {
   photos: PhotoStore;
   ebay: EbayAdapter | null;
   signIns: SignInHub;
+  loginProviders: LoginProviders;
   /** Token hash of the worker that runs beside this server, if any (see lib/bundled-worker.ts). */
   bundledWorkerHash: string | null;
   fetch: typeof fetch;
@@ -81,6 +85,7 @@ export function createServices(
     photos,
     ebay,
     signIns,
+    loginProviders: new LoginProviders(db, sealer, fetchImpl),
     bundledWorkerHash,
     fetch: fetchImpl,
   };
@@ -164,7 +169,9 @@ export async function buildApp(services: Services): Promise<{
 
   app.get('/api/health', { schema: { hide: true } }, async () => ({ ok: true }));
 
-  await app.register(authRoutes(services), { prefix: '/api' });
+  const limiter = new LoginLimiter();
+  await app.register(authRoutes(services, limiter), { prefix: '/api' });
+  await app.register(oidcRoutes(services, limiter), { prefix: '/api' });
   await app.register(itemRoutes(services), { prefix: '/api' });
   await app.register(listingRoutes(services), { prefix: '/api' });
   await app.register(accountRoutes(services), { prefix: '/api' });

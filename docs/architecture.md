@@ -138,6 +138,22 @@ app ──WS /api/accounts/:id/sign-in──▶ server ◀──WS /api/worker/l
 - On connecting, a worker lists the profiles it has. The server tells it to delete those of
   accounts that are gone.
 
+## Login through a provider
+
+Optional, next to passwords. Setup and rules: [openid.md](openid.md). Code: `server/src/routes/oidc.ts`
+and `server/src/login/provider.ts`, on top of `openid-client`.
+
+```
+browser ─▶ /api/auth/oidc/login ─▶ provider ─▶ /api/auth/oidc/callback ─▶ session cookie, app
+phone app ─▶ the same, in a browser window ─▶ code to the app ─▶ POST /api/auth/oidc/redeem ─▶ token
+```
+
+- State, nonce and PKCE verifier travel in a sealed cookie, so the server stores nothing for logins
+  that are never finished. The cookie also ties the answer to the browser that asked.
+- The phone app sends the hash of a secret along, and needs the secret to redeem the code. The
+  session token never passes through the browser or another app.
+- Users are matched by issuer and subject, and the first time by verified email address.
+
 ## Adapters
 
 `packages/contract/src/adapter.ts`:

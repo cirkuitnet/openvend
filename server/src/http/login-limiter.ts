@@ -79,7 +79,8 @@ function network(address: string): string {
     .join(':');
 }
 
-function isPrivate(address: string): boolean {
+/** On the same machine or home network. */
+export function isPrivate(address: string): boolean {
   const ip = address.replace(/^::ffff:(?=\d+\.)/i, '').toLowerCase();
   return /^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip) || /^(::1$|f[cd]|fe[89ab])/.test(ip);
 }

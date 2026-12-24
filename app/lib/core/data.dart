@@ -44,6 +44,10 @@ bool workerOnline(Worker w) =>
 
 final usersProvider = FutureProvider.autoDispose<List<User>>((ref) => ref.watch(apiProvider).auth.listUsers());
 
+final loginSettingsProvider = FutureProvider.autoDispose<LoginProviderSettings>(
+  (ref) => ref.watch(apiProvider).auth.getLoginProvider(),
+);
+
 typedef ItemsQuery = ({ItemStatus? status, String text});
 
 class ItemsQueryNotifier extends Notifier<ItemsQuery> {

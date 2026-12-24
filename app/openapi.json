@@ -1059,6 +1059,9 @@
           },
           "isAdmin": {
             "type": "boolean"
+          },
+          "linked": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -1343,6 +1346,43 @@
           "sales"
         ]
       },
+      "LoginProviderSettings": {
+        "type": "object",
+        "properties": {
+          "redirectUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "provider": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "issuer": {
+                "type": "string"
+              },
+              "clientId": {
+                "type": "string"
+              },
+              "passwordsHomeOnly": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "issuer",
+              "clientId",
+              "passwordsHomeOnly"
+            ]
+          }
+        },
+        "required": [
+          "redirectUrl",
+          "provider"
+        ]
+      },
       "ReviewCandidate": {
         "type": "object",
         "properties": {
@@ -1503,6 +1543,27 @@
         "properties": {
           "setupRequired": {
             "type": "boolean"
+          },
+          "provider": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "loginUrl": {
+                "type": "string",
+                "format": "uri"
+              },
+              "passwordsAllowed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "loginUrl",
+              "passwordsAllowed"
+            ]
           }
         },
         "required": [
@@ -2023,7 +2084,7 @@
         "tags": [
           "auth"
         ],
-        "description": "Edit a user. Setting a password signs them out everywhere.",
+        "description": "Edit a user. Setting a password or unlinking signs them out everywhere. A new email address unlinks them too.",
         "requestBody": {
           "required": true,
           "content": {
@@ -2048,6 +2109,9 @@
                     "type": "string",
                     "minLength": 10,
                     "maxLength": 200
+                  },
+                  "unlink": {
+                    "type": "boolean"
                   }
                 }
               }
@@ -2097,6 +2161,151 @@
             "required": true
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/oidc/redeem": {
+      "post": {
+        "operationId": "redeemLoginCode",
+        "tags": [
+          "auth"
+        ],
+        "description": "The phone app trades the code from the browser for a session.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "maxLength": 2000
+                  },
+                  "verifier": {
+                    "type": "string",
+                    "minLength": 43,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "code",
+                  "verifier"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/login-provider": {
+      "get": {
+        "operationId": "getLoginProvider",
+        "tags": [
+          "auth"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginProviderSettings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "setLoginProvider",
+        "tags": [
+          "auth"
+        ],
+        "description": "Let users log in through an OpenID Connect provider. Nobody gets an account by doing so.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  },
+                  "issuer": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "format": "uri"
+                  },
+                  "clientId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "clientSecret": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "passwordsHomeOnly": {
+                    "default": false,
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "issuer",
+                  "clientId"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginProviderSettings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeLoginProvider",
+        "tags": [
+          "auth"
+        ],
+        "description": "Back to passwords only. Devices that are logged in stay logged in.",
         "responses": {
           "200": {
             "description": "Default Response",

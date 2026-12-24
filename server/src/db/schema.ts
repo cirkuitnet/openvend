@@ -27,7 +27,22 @@ export interface AppUserTable {
   name: string;
   password_hash: string;
   is_admin: Generated<boolean>;
+  /** Their account at the login provider, once they have used it. Both or neither. */
+  oidc_issuer: string | null;
+  oidc_subject: string | null;
   created_at: CreatedAt;
+}
+
+/** At most one row. */
+export interface LoginProviderTable {
+  id: Generated<boolean>;
+  name: string;
+  issuer: string;
+  client_id: string;
+  /** Sealed. */
+  client_secret: Buffer;
+  passwords_home_only: Generated<boolean>;
+  updated_at: UpdatedAt;
 }
 
 export interface SessionTable {
@@ -220,6 +235,7 @@ export interface OauthStateTable {
 
 export interface DB {
   app_user: AppUserTable;
+  login_provider: LoginProviderTable;
   session: SessionTable;
   item: ItemTable;
   photo: PhotoTable;
@@ -244,3 +260,4 @@ export type Worker = Selectable<WorkerTable>;
 export type SaleEvent = Selectable<SaleEventTable>;
 export type Alert = Selectable<AlertTable>;
 export type AppUser = Selectable<AppUserTable>;
+export type LoginProvider = Selectable<LoginProviderTable>;

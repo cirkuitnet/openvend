@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:ui' show PointerDeviceKind;
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -8,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:openvend/admin/live_sign_in.dart';
 import 'package:openvend/core/api.dart';
 import 'package:openvend/core/connection.dart';
+import 'package:openvend/widgets/dialogs.dart';
 
 import 'fake_server.dart';
 
@@ -341,6 +344,142 @@ void main() {
     expect(find.text('Marketplaces'), findsOneWidget);
     expect(find.text('Users'), findsNothing);
     expect(find.text('Workers'), findsNothing);
+  });
+
+  group('signing in with a provider', () {
+    const google = {
+      'name': 'Google',
+      'loginUrl': 'https://shop.example.com/api/auth/oidc/login',
+      'passwordsAllowed': true,
+    };
+    const providerButton = 'Sign in with Google';
+    void signedOut([Map<String, Object?> option = google]) => server
+      ..on('GET /api/auth/status', {'setupRequired': false, 'provider': option})
+      ..on('GET /api/auth/me', {'message': 'Not logged in'}, status: 401);
+
+    testWidgets('trades the code from the browser for a session', (t) async {
+      signedOut();
+      server.on('POST /api/auth/oidc/redeem', {'token': 'ovs_google', 'user': robin});
+      late Uri opened;
+      await t.pumpApp(
+        server,
+        loginWindow: (url) async {
+          opened = url;
+          return Uri.parse('io.github.cirkuitnet.openvend://login?code=abc');
+        },
+      );
+      await t.tap(find.text(providerButton));
+      await t.pumpAndSettle();
+      expect(find.text('Wool blanket'), findsOneWidget);
+      expect(server.calls.last.headers['Authorization'], 'Bearer ovs_google');
+
+      final sent = server.sent('POST /api/auth/oidc/redeem')! as Map<String, Object?>;
+      final verifier = sent['verifier']! as String;
+      expect(sent['code'], 'abc');
+      final hash = base64Url.encode(sha256.convert(ascii.encode(verifier)).bytes).replaceAll('=', '');
+      expect('$opened', 'https://shop.example.com/api/auth/oidc/login?challenge=$hash');
+      expect(verifier, hasLength(43));
+    });
+
+    testWidgets('says why it failed, and stays quiet when closed', (t) async {
+      signedOut();
+      Uri? back = Uri.parse('io.github.cirkuitnet.openvend://login?error=unknown_user');
+      await t.pumpApp(server, loginWindow: (_) async => back);
+      await t.tap(find.text(providerButton));
+      await t.pumpAndSettle();
+      expect(find.textContaining("Nobody here has that Google account's email address"), findsOneWidget);
+      back = null;
+      await t.tap(find.text(providerButton));
+      await t.pumpAndSettle();
+      expect(find.byType(ErrorNote), findsNothing);
+      expect(find.text('Email'), findsOneWidget);
+    });
+
+    testWidgets('is the only way in where passwords are off', (t) async {
+      signedOut({...google, 'passwordsAllowed': false});
+      await t.pumpApp(server, loginWindow: (_) async => null);
+      expect(find.widgetWithText(FilledButton, providerButton), findsOneWidget);
+      expect(find.byType(TextFormField), findsNothing);
+    });
+
+    testWidgets("isn't offered by servers without one, old ones included", (t) async {
+      server.on('GET /api/auth/me', {'message': 'Not logged in'}, status: 401);
+      await t.pumpApp(server);
+      expect(find.widgetWithText(FilledButton, 'Log in'), findsOneWidget);
+      expect(find.byType(OutlinedButton), findsNothing);
+    });
+
+    testWidgets('is set up under Users, and can limit passwords to home', (t) async {
+      Map<String, Object?> settings({bool homeOnly = false}) => {
+        'redirectUrl': loginRedirect,
+        'provider': {
+          'name': 'Google',
+          'issuer': 'https://accounts.google.com',
+          'clientId': 'id.apps.googleusercontent.com',
+          'passwordsHomeOnly': homeOnly,
+        },
+      };
+      await t.pumpApp(server);
+      await t.tap(find.text('Users'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Set up'));
+      await t.pumpAndSettle();
+      expect(find.text(loginRedirect), findsOneWidget);
+      await t.tap(find.text('Save'));
+      await t.pumpAndSettle();
+      expect(find.text('Enter client secret'), findsOneWidget);
+      await enter(t, 'Client ID', 'id.apps.googleusercontent.com');
+      await enter(t, 'Client secret', ' shh ');
+      server
+        ..on('PUT /api/login-provider', settings())
+        ..on('GET /api/login-provider', settings());
+      await t.tap(find.text('Save'));
+      await t.pumpAndSettle();
+      expect(server.sent('PUT /api/login-provider'), {
+        'name': 'Google',
+        'issuer': 'https://accounts.google.com',
+        'clientId': 'id.apps.googleusercontent.com',
+        'clientSecret': 'shh',
+        'passwordsHomeOnly': false,
+      });
+      expect(find.text(providerButton), findsOneWidget);
+
+      server.on('PUT /api/login-provider', {'message': 'Sign in with Google yourself first.'}, status: 409);
+      await t.tap(find.byType(Switch));
+      await t.pumpAndSettle();
+      expect(server.sent('PUT /api/login-provider'), containsPair('passwordsHomeOnly', true));
+      expect(server.sent('PUT /api/login-provider'), isNot(contains('clientSecret')));
+      expect(find.text('Sign in with Google yourself first.'), findsOneWidget);
+    });
+
+    testWidgets('an admin can disconnect the account of a user', (t) async {
+      server
+        ..on('GET /api/login-provider', {
+          'redirectUrl': loginRedirect,
+          'provider': {
+            'name': 'Google',
+            'issuer': 'https://accounts.google.com',
+            'clientId': 'x',
+            'passwordsHomeOnly': false,
+          },
+        })
+        ..on('GET /api/users', [
+          sam,
+          {...robin, 'linked': true},
+        ])
+        ..on('PATCH /api/users/${robin['id']}', robin);
+      await t.pumpApp(server);
+      await t.tap(find.text('Users'));
+      await t.pumpAndSettle();
+      expect(find.text('robin@example.com\nSigns in with Google'), findsOneWidget);
+      await t.tap(find.byTooltip('Options for Robin'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Disconnect Google account'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Disconnect'));
+      await t.pumpAndSettle();
+      expect(server.sent('PATCH /api/users/${robin['id']}'), {'unlink': true});
+    });
   });
 
   group('the phone app', () {

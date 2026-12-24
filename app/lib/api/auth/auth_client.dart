@@ -7,9 +7,12 @@ import 'package:dio/dio.dart' show Dio, Options, ResponseType, CancelToken;
 import 'models/auth_status.dart' as models show AuthStatus;
 import 'models/change_password_request.dart' as models show ChangePasswordRequest;
 import 'models/create_user_request.dart' as models show CreateUserRequest;
+import 'models/login_provider_settings.dart' as models show LoginProviderSettings;
 import 'models/login_request.dart' as models show LoginRequest;
 import 'models/ok.dart' as models show Ok;
+import 'models/redeem_login_code_request.dart' as models show RedeemLoginCodeRequest;
 import 'models/session.dart' as models show Session;
+import 'models/set_login_provider_request.dart' as models show SetLoginProviderRequest;
 import 'models/setup_request.dart' as models show SetupRequest;
 import 'models/update_user_request.dart' as models show UpdateUserRequest;
 import 'models/user.dart' as models show User;
@@ -211,7 +214,7 @@ class AuthClient {
     return models.Ok.fromJson(response.data as Map<String, Object?>);
   }
 
-  /// Edit a user. Setting a password signs them out everywhere.
+  /// Edit a user. Setting a password or unlinking signs them out everywhere. A new email address unlinks them too.
   Future<models.User> updateUser({
     Map<String, Object?> extra = const {},
     CancelToken? cancelToken,
@@ -241,5 +244,102 @@ class AuthClient {
       cancelToken: cancelToken,
     );
     return models.User.fromJson(response.data as Map<String, Object?>);
+  }
+
+  /// The phone app trades the code from the browser for a session.
+  Future<models.Session> redeemLoginCode({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+    required models.RedeemLoginCodeRequest body,
+  }) async {
+    final _options = (options ?? Options()).copyWith(
+      method: "POST",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      contentType: "application/json",
+      headers: {
+        for (final entry in (options?.headers ?? const <String, Object?>{}).entries)
+          if (entry.key.toLowerCase() != 'content-type') entry.key: entry.value,
+        'Accept': "application/json",
+      },
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/auth/oidc/redeem",
+      options: _options,
+      data: convert.jsonEncode(body),
+      cancelToken: cancelToken,
+    );
+    return models.Session.fromJson(response.data as Map<String, Object?>);
+  }
+
+  Future<models.LoginProviderSettings> getLoginProvider({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+  }) async {
+    final _options = (options ?? Options()).copyWith(
+      method: "GET",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      headers: {...?options?.headers, 'Accept': "application/json"},
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/login-provider",
+      options: _options,
+      cancelToken: cancelToken,
+    );
+    return models.LoginProviderSettings.fromJson(response.data as Map<String, Object?>);
+  }
+
+  /// Let users log in through an OpenID Connect provider. Nobody gets an account by doing so.
+  Future<models.LoginProviderSettings> setLoginProvider({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+    required models.SetLoginProviderRequest body,
+  }) async {
+    final _options = (options ?? Options()).copyWith(
+      method: "PUT",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      contentType: "application/json",
+      headers: {
+        for (final entry in (options?.headers ?? const <String, Object?>{}).entries)
+          if (entry.key.toLowerCase() != 'content-type') entry.key: entry.value,
+        'Accept': "application/json",
+      },
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/login-provider",
+      options: _options,
+      data: convert.jsonEncode(body),
+      cancelToken: cancelToken,
+    );
+    return models.LoginProviderSettings.fromJson(response.data as Map<String, Object?>);
+  }
+
+  /// Back to passwords only. Devices that are logged in stay logged in.
+  Future<models.Ok> removeLoginProvider({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+  }) async {
+    final _options = (options ?? Options()).copyWith(
+      method: "DELETE",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      headers: {...?options?.headers, 'Accept': "application/json"},
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/login-provider",
+      options: _options,
+      cancelToken: cancelToken,
+    );
+    return models.Ok.fromJson(response.data as Map<String, Object?>);
   }
 }

@@ -7,6 +7,7 @@ import type { EbayConfig } from '../config.js';
 import type { Account } from '../db/schema.js';
 import { HttpError, requireUser } from '../http/auth.js';
 import { AccountDto, toAccountDto } from '../http/dto.js';
+import { page } from '../http/page.js';
 import { resolveAlerts } from '../inventory/alerts.js';
 import { sha256Hex } from '../lib/crypto.js';
 import { EbayAdapter } from '../marketplaces/ebay/adapter.js';
@@ -18,14 +19,6 @@ const STATE_TTL_MS = 30 * 60_000;
 /** eBay's challenge: hex SHA-256 of challengeCode + verificationToken + endpoint, in that order. */
 export function deletionChallengeResponse(challengeCode: string, verificationToken: string, endpoint: string): string {
   return sha256Hex(challengeCode + verificationToken + endpoint);
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-}
-
-function page(title: string, body: string): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>body{font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:15vh auto;padding:0 1rem}</style></head><body><h1>${escapeHtml(title)}</h1><p>${escapeHtml(body)}</p></body></html>`;
 }
 
 export const ebayRoutes =

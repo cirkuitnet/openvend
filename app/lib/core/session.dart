@@ -1,8 +1,12 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
 import 'connection.dart';
+import 'errors.dart';
+import 'provider_login.dart';
 
 sealed class SessionState {
   const SessionState();
@@ -81,6 +85,26 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
   Future<void> login(String email, String password) async {
     final session = await _auth.login(
       body: LoginRequest(email: email, password: password),
+    );
+    await _signedIn(session);
+  }
+
+  /// In the browser this leaves the app; the server brings people back signed in, or to the login
+  /// screen with the reason. The phone app gets a code back, and trades it for a session.
+  Future<void> loginWithProvider(AuthStatusProvider provider, {String? from}) async {
+    final url = Uri.parse(provider.loginUrl);
+    if (kIsWeb) {
+      final target = url.replace(queryParameters: from == null ? null : {'from': from});
+      await launchUrl(target, webOnlyWindowName: '_self');
+      return;
+    }
+    final secret = newLoginSecret();
+    final back = await ref.read(loginWindowProvider)(url.replace(queryParameters: {'challenge': secret.challenge}));
+    if (back == null) return;
+    final code = back.queryParameters['code'];
+    if (code == null) throw UserError(loginFailureText(back.queryParameters['error'] ?? 'failed', provider.name));
+    final session = await _auth.redeemLoginCode(
+      body: RedeemLoginCodeRequest(code: code, verifier: secret.verifier),
     );
     await _signedIn(session);
   }

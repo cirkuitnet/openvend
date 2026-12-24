@@ -8,6 +8,7 @@ import '../theme.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/page.dart';
 import '../widgets/states.dart';
+import 'login_settings.dart';
 
 class UsersPage extends ConsumerWidget {
   const UsersPage({super.key});
@@ -31,6 +32,7 @@ class UsersPage extends ConsumerWidget {
           children: [for (final u in users) _UserRow(key: ValueKey(u.id), user: u)],
         ),
       ),
+      const LoginSettingsSection(),
     ],
   );
 }
@@ -42,10 +44,12 @@ class _UserRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isMe = ref.watch(currentUserProvider)?.id == user.id;
+    final provider = ref.watch(loginSettingsProvider).value?.provider?.name;
+    final linked = provider != null && (user.linked ?? false);
     return ListTile(
       contentPadding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
       title: Text('${user.name}${isMe ? ' (you)' : ''}'),
-      subtitle: Text(user.email),
+      subtitle: Text(linked ? '${user.email}\nSigns in with $provider' : user.email),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -64,6 +68,28 @@ class _UserRow extends ConsumerWidget {
                 ),
                 child: const Text('Edit'),
               ),
+              if (linked)
+                MenuItemButton(
+                  onPressed: () async {
+                    final ok = await confirm(
+                      context,
+                      title: 'Disconnect the $provider account?',
+                      message:
+                          '${isMe ? 'You are' : '${user.name} is'} signed out everywhere. The next $provider account '
+                          'with the address ${user.email} is connected instead.',
+                      action: 'Disconnect',
+                    );
+                    if (!ok || !context.mounted) return;
+                    await attempt(context, () async {
+                      await ref
+                          .read(apiProvider)
+                          .auth
+                          .updateUser(id: user.id, body: const UpdateUserRequest(unlink: true));
+                      ref.invalidate(usersProvider);
+                    });
+                  },
+                  child: Text('Disconnect $provider account'),
+                ),
               if (!isMe) ...[
                 MenuItemButton(
                   onPressed: () async {
