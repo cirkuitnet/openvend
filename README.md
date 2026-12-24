@@ -20,6 +20,7 @@ List an item once and track it across eBay, Facebook Marketplace, Poshmark, Vint
 | Import from marketplaces, with matching to existing items | Working |
 | Facebook Marketplace (browser worker) | Sign-in inside the web app, import and sale detection built, tested against a stand-in only. Marking listings sold is built too, and off by default. Setup: [docs/worker.md](docs/worker.md) |
 | Web app (Flutter): first-run setup, inventory, import review, alerts, marketplaces, workers, users | Working |
+| Optional AI features: listings from photos, search in your own words, with OpenAI, Claude or your own model | Built, tested against a stand-in only. Setup: [docs/ai.md](docs/ai.md) |
 | Android app (same code) | First test build, home network only |
 | iPhone app (same code) | Not started |
 | Poshmark, Vinted, ... | Not started |
@@ -31,12 +32,12 @@ app/                 Flutter app; the server serves its web build at /
 server/              REST API, inventory, job queue, API-based adapters (eBay)
 worker/              browser worker for marketplaces without an API (Facebook)
 packages/contract/   job contract + adapter interface shared with workers and the extension
-docs/                architecture.md, ebay.md, worker.md, remote-access.md, openid.md, website.md
+docs/                architecture.md, ebay.md, worker.md, remote-access.md, openid.md, ai.md, website.md
 site/                the openvend.app website
 compose.yaml         app, server, worker and Postgres
 ```
 
-Run it: [server/README.md](server/README.md). HTTPS and access from outside: [docs/remote-access.md](docs/remote-access.md). Sign in with Google or your own OpenID provider: [docs/openid.md](docs/openid.md). How it fits together: [docs/architecture.md](docs/architecture.md).
+Run it: [server/README.md](server/README.md). HTTPS and access from outside: [docs/remote-access.md](docs/remote-access.md). Sign in with Google or your own OpenID provider: [docs/openid.md](docs/openid.md). AI features: [docs/ai.md](docs/ai.md). How it fits together: [docs/architecture.md](docs/architecture.md).
 
 ## License
 

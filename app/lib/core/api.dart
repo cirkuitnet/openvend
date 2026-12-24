@@ -81,3 +81,26 @@ Future<Photo> uploadPhoto(Dio dio, String itemId, Uint8List bytes, String filena
   );
   return Photo.fromJson(res.data!.single! as Map<String, Object?>);
 }
+
+/// A photo to write a listing from: one already on the server, or one still on this device.
+typedef DraftPhoto = ({String? id, Uint8List? bytes, String? type});
+
+/// Suggested details for an item. By hand for the same reason as [uploadPhoto].
+Future<ListingDraft> draftListing(Dio dio, List<DraftPhoto> photos, String note, CancelToken cancel) async {
+  final res = await dio.post<Map<String, Object?>>(
+    '/api/ai/draft',
+    cancelToken: cancel,
+    data: FormData.fromMap({
+      if (note.isNotEmpty) 'note': note,
+      for (final (i, p) in photos.indexed)
+        'photo${i + 1}':
+            p.id ??
+            MultipartFile.fromBytes(
+              p.bytes!,
+              filename: 'photo',
+              contentType: DioMediaType.parse(p.type ?? 'image/jpeg'),
+            ),
+    }),
+  );
+  return ListingDraft.fromJson(res.data!);
+}

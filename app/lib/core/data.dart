@@ -50,17 +50,70 @@ final loginSettingsProvider = FutureProvider.autoDispose<LoginProviderSettings>(
   (ref) => ref.watch(apiProvider).auth.getLoginProvider(),
 );
 
-typedef ItemsQuery = ({ItemStatus? status, String text, String? tag});
+/// What the AI features can do here, if an admin turned them on.
+final aiFeaturesProvider = FutureProvider.autoDispose<AiFeatures>((ref) => ref.watch(apiProvider).ai.getAiFeatures());
+
+final aiSettingsProvider = FutureProvider.autoDispose<AiSettings?>(
+  (ref) async => (await ref.watch(apiProvider).ai.getAiSettings()).settings,
+);
+
+final skuSettingsProvider = FutureProvider.autoDispose<SkuSettings>(
+  (ref) => ref.watch(apiProvider).items.getSkuSettings(),
+);
+
+/// The filters behind the Filters button. Days count from when an item was first listed.
+typedef ItemFilters = ({
+  int? minPriceCents,
+  int? maxPriceCents,
+  String? marketplace,
+  int? minDays,
+  int? maxDays,
+  ItemMissing? missing,
+});
+
+const ItemFilters noFilters = (
+  minPriceCents: null,
+  maxPriceCents: null,
+  marketplace: null,
+  minDays: null,
+  maxDays: null,
+  missing: null,
+);
+
+typedef ItemsQuery = ({ItemStatus? status, String text, String? tag, ItemFilters filters, ItemSort? sort});
 
 class ItemsQueryNotifier extends Notifier<ItemsQuery> {
   @override
-  ItemsQuery build() => (status: ItemStatus.active, text: '', tag: null);
-  void setStatus(ItemStatus? status) => state = (status: status, text: state.text, tag: state.tag);
-  void setText(String text) => state = (status: state.status, text: text, tag: state.tag);
-  void setTag(String? tag) => state = (status: state.status, text: state.text, tag: tag);
+  ItemsQuery build() => (status: ItemStatus.active, text: '', tag: null, filters: noFilters, sort: null);
+
+  void _set({ItemStatus? status, String? text, String? tag, ItemFilters? filters, ItemSort? sort}) =>
+      state = (status: status, text: text ?? state.text, tag: tag, filters: filters ?? state.filters, sort: sort);
+
+  void setStatus(ItemStatus? status) => _set(status: status, tag: state.tag, sort: state.sort);
+  void setText(String text) => _set(status: state.status, text: text, tag: state.tag, sort: state.sort);
+  void setTag(String? tag) => _set(status: state.status, tag: tag, sort: state.sort);
+  void setFilters(ItemFilters filters) =>
+      _set(status: state.status, tag: state.tag, filters: filters, sort: state.sort);
+  void setSort(ItemSort? sort) => _set(status: state.status, tag: state.tag, sort: sort);
 
   /// Everything with [tag], whatever its status.
-  void showTag(String tag) => state = (status: null, text: '', tag: tag);
+  void showTag(String tag) => _set(text: '', tag: tag, filters: noFilters);
+
+  /// What the AI made of a sentence, in place of whatever was set before.
+  void apply(SmartSearchResult r) => state = (
+    status: r.status,
+    text: r.q ?? '',
+    tag: r.tag,
+    filters: (
+      minPriceCents: r.minPriceCents,
+      maxPriceCents: r.maxPriceCents,
+      marketplace: r.marketplace,
+      minDays: r.minDays,
+      maxDays: r.maxDays,
+      missing: r.missing,
+    ),
+    sort: r.sort,
+  );
 }
 
 final itemsQueryProvider = NotifierProvider<ItemsQueryNotifier, ItemsQuery>(ItemsQueryNotifier.new);
@@ -81,6 +134,13 @@ class ItemsNotifier extends AsyncNotifier<ItemPage> {
         status: query.status,
         q: query.text.isEmpty ? null : query.text,
         tag: query.tag,
+        minPriceCents: query.filters.minPriceCents,
+        maxPriceCents: query.filters.maxPriceCents,
+        marketplace: query.filters.marketplace,
+        minDays: query.filters.minDays,
+        maxDays: query.filters.maxDays,
+        missing: query.filters.missing,
+        sort: query.sort,
         offset: offset,
         limit: limit,
       );
@@ -99,7 +159,7 @@ class ItemsNotifier extends AsyncNotifier<ItemPage> {
       final seen = current.items.map((i) => i.id).toSet();
       final items = [...current.items, ...next.items.where((i) => !seen.contains(i.id))];
       _loaded = items.length;
-      state = AsyncData(ItemPage(items: items, total: next.total));
+      state = AsyncData(ItemPage(items: items, total: next.total, similar: next.similar));
     } finally {
       _loadingMore = false;
     }
@@ -116,6 +176,7 @@ void refreshInventory(void Function(ProviderOrFamily) invalidate) {
     itemsProvider,
     itemProvider,
     tagsProvider,
+    skuSettingsProvider,
     reviewProvider,
     ignoredListingsProvider,
     alertsProvider,

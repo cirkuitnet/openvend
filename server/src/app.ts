@@ -10,6 +10,8 @@ import {
   serializerCompiler,
   validatorCompiler,
 } from 'fastify-type-provider-zod';
+import { AiError } from './ai/models.js';
+import { AiService } from './ai/service.js';
 import type { Config } from './config.js';
 import type { Database } from './db/index.js';
 import { HttpError, requireSameOrigin } from './http/auth.js';
@@ -30,6 +32,7 @@ import { LoginProviders } from './login/provider.js';
 import { EbayAdapter } from './marketplaces/ebay/adapter.js';
 import { MarketplaceRegistry, facebookDescriptor } from './marketplaces/registry.js';
 import { accountRoutes } from './routes/accounts.js';
+import { aiRoutes } from './routes/ai.js';
 import { authRoutes } from './routes/auth.js';
 import { ebayRoutes } from './routes/ebay.js';
 import { itemRoutes } from './routes/items.js';
@@ -38,6 +41,7 @@ import { jobRoutes } from './routes/jobs.js';
 import { oidcRoutes } from './routes/oidc.js';
 import { liveRoutes } from './routes/live.js';
 import { listingRoutes } from './routes/listings.js';
+import { skuRoutes } from './routes/skus.js';
 import { workerRoutes } from './routes/workers.js';
 
 export interface Services {
@@ -54,6 +58,7 @@ export interface Services {
   ebay: EbayAdapter | null;
   signIns: SignInHub;
   loginProviders: LoginProviders;
+  ai: AiService;
   /** Token hash of the worker that runs beside this server, if any (see lib/bundled-worker.ts). */
   bundledWorkerHash: string | null;
   fetch: typeof fetch;
@@ -91,6 +96,7 @@ export function createServices(
     ebay,
     signIns,
     loginProviders: new LoginProviders(db, sealer, fetchImpl),
+    ai: new AiService(db, sealer, fetchImpl),
     bundledWorkerHash,
     fetch: fetchImpl,
   };
@@ -127,6 +133,12 @@ export async function buildApp(services: Services): Promise<{
     if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: 'http', message: err.message });
     if (err instanceof NotFoundError) return reply.code(404).send({ error: 'not_found', message: err.message });
     if (err instanceof ConflictError) return reply.code(409).send({ error: 'conflict', message: err.message });
+    if (err instanceof AiError) {
+      // Only the message: the error itself can hold what was sent.
+      req.log.warn({ reason: err.message }, 'AI request failed');
+      // Not 502: Cloudflare puts its own error page in place of those.
+      return reply.code(424).send({ error: 'ai', message: err.message });
+    }
     const pgCode = err.code;
     if (pgCode === '23505') return reply.code(409).send({ error: 'conflict', message: 'Already exists' });
     if (pgCode === '23503') return reply.code(409).send({ error: 'conflict', message: 'Still referenced' });
@@ -184,6 +196,8 @@ export async function buildApp(services: Services): Promise<{
   await app.register(jobRoutes(services), { prefix: '/api' });
   await app.register(workerRoutes(services), { prefix: '/api' });
   await app.register(liveRoutes(services), { prefix: '/api' });
+  await app.register(aiRoutes(services), { prefix: '/api' });
+  await app.register(skuRoutes(services), { prefix: '/api' });
   await app.register(ebayRoutes(services), { prefix: '/api' });
   if (config.WEB_DIR) await serveWebApp(app, config.WEB_DIR);
 

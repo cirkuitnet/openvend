@@ -13,6 +13,8 @@ project, control the data in it. The project operates no service and receives no
   marketplaces (Facebook, ...) keep their login in the worker's browser profile or your
   own browser, never on the server. What you type while signing in passes through the server
   to that browser and is not stored.
+- **AI features, if you turn them on:** which model you use, and its API key, encrypted at rest.
+  Suggestions are saved only as part of an item, when you save it.
 - **Users of the server:** email, name, password hash, session tokens.
 
 ## What it does not store
@@ -23,7 +25,19 @@ messages or contact details. Order data is read only for the fields above.
 ## Sharing
 
 A server sends data only to the marketplaces you connect, to do what you ask (import,
-detect sales, delist, list). Nothing is sent to the OpenVend project or third parties.
+detect sales, delist, list). Nothing is sent to the OpenVend project or third parties, with
+one exception you control: the AI features.
+
+They are off until an admin connects OpenAI, Claude or another server. Then that provider gets:
+
+- **To suggest a listing:** up to four photos of the item, what you typed in its title,
+  description, brand, size, condition and category, and your tag names. Photos are made smaller
+  and lose their hidden data, such as where they were taken.
+- **To search in your own words:** the sentence you type, the names of your marketplaces and your
+  tag names. Never the items.
+
+What the provider does with it is up to its terms. With a model on your own server, nothing
+leaves your network.
 
 ## Deletion
 

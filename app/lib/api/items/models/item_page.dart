@@ -3,11 +3,17 @@
 import 'item_summary.dart';
 
 class ItemPage {
-  const ItemPage({required this.items, required this.total, this.additionalProperties = const {}});
+  const ItemPage({
+    required this.items,
+    required this.total,
+    required this.similar,
+    this.additionalProperties = const {},
+  });
 
   factory ItemPage.fromJson(Map<String, Object?> json) => ItemPage(
     items: (json["items"] as List<Object?>).map((item) => ItemSummary.fromJson(item as Map<String, Object?>)).toList(),
     total: json["total"] as int,
+    similar: json["similar"] as bool,
     additionalProperties: {
       for (final entry in json.entries)
         if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -18,7 +24,9 @@ class ItemPage {
 
   final int total;
 
-  static const _knownKeys = <String>{"items", "total"};
+  final bool similar;
+
+  static const _knownKeys = <String>{"items", "total", "similar"};
 
   final Map<String, Object?> additionalProperties;
 
@@ -27,5 +35,6 @@ class ItemPage {
       if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
     "items": this.items.map((item) => item.toJson()).toList(),
     "total": this.total,
+    "similar": this.similar,
   };
 }

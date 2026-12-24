@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'admin/account_page.dart';
 import 'admin/activity_page.dart';
+import 'admin/ai_page.dart';
 import 'admin/marketplace_settings_page.dart';
 import 'admin/marketplaces_page.dart';
 import 'admin/users_page.dart';
@@ -19,7 +20,7 @@ import 'items/items_page.dart';
 import 'review/review_page.dart';
 import 'shell.dart';
 
-const _adminOnly = {'/workers', '/users'};
+const _adminOnly = {'/ai', '/workers', '/users'};
 
 /// Where to send someone, given who they are. Null: stay.
 String? redirectFor(SessionState? session, Uri uri) {
@@ -103,6 +104,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             ],
           ),
           tab('/activity', const ActivityPage()),
+          tab('/ai', const AiPage()),
           tab('/workers', const WorkersPage()),
           tab('/users', const UsersPage()),
           tab('/account', const AccountPage()),

@@ -331,7 +331,7 @@ class _ItemPickerState extends ConsumerState<ItemPicker> {
 
   @override
   Widget build(BuildContext context) {
-    final query = (status: null, text: _text, tag: null);
+    final query = (status: null, text: _text, tag: null, filters: noFilters, sort: null);
     return AlertDialog(
       title: const Text('Choose the item'),
       content: SizedBox(

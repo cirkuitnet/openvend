@@ -11,10 +11,14 @@ import 'models/delist_requested.dart' as models show DelistRequested;
 import 'models/item.dart' as models show Item;
 import 'models/item_detail.dart' as models show ItemDetail;
 import 'models/item_fields.dart' as models show ItemFields;
+import 'models/item_missing.dart' as models show ItemMissing;
 import 'models/item_page.dart' as models show ItemPage;
 import 'models/item_patch.dart' as models show ItemPatch;
+import 'models/item_sort.dart' as models show ItemSort;
 import 'models/item_status.dart' as models show ItemStatus;
 import 'models/mark_item_sold_request.dart' as models show MarkItemSoldRequest;
+import 'models/set_sku_settings_request.dart' as models show SetSkuSettingsRequest;
+import 'models/sku_settings.dart' as models show SkuSettings;
 import 'models/sold_result.dart' as models show SoldResult;
 import 'models/stats.dart' as models show Stats;
 
@@ -23,15 +27,33 @@ class ItemsClient {
 
   final Dio _transport;
 
+  /// Finds similar spellings when nothing matches exactly.
   Future<models.ItemPage> listItems({
     Map<String, Object?> extra = const {},
     CancelToken? cancelToken,
     Options? options,
     int? limit,
     int? offset,
-    models.ItemStatus? status,
+
+    /// Every word has to match, in any form: "boots" finds "boot". Alternatives: "dress|gown".
     String? q,
+    int? minPriceCents,
+    int? maxPriceCents,
+
+    /// Only items live there. "none": not live anywhere.
+    String? marketplace,
+
+    /// For sale at least this many days.
+    int? minDays,
+
+    /// For sale at most this many days.
+    int? maxDays,
+    models.ItemMissing? missing,
+    models.ItemStatus? status,
     String? tag,
+
+    /// Default: the best match for `q`, or else the newest.
+    models.ItemSort? sort,
   }) async {
     final _options = (options ?? Options()).copyWith(
       method: "GET",
@@ -46,9 +68,16 @@ class ItemsClient {
       queryParameters: <String, Object?>{
         if (limit != null) "limit": limit,
         if (offset != null) "offset": offset,
-        if (status != null) "status": status.toJson(),
         if (q != null) "q": q,
+        if (minPriceCents != null) "minPriceCents": minPriceCents,
+        if (maxPriceCents != null) "maxPriceCents": maxPriceCents,
+        if (marketplace != null) "marketplace": marketplace,
+        if (minDays != null) "minDays": minDays,
+        if (maxDays != null) "maxDays": maxDays,
+        if (missing != null) "missing": missing.toJson(),
+        if (status != null) "status": status.toJson(),
         if (tag != null) "tag": tag,
+        if (sort != null) "sort": sort.toJson(),
       },
       cancelToken: cancelToken,
     );
@@ -265,5 +294,53 @@ class ItemsClient {
     );
     final response = await _transport.request<dynamic>("/api/stats", options: _options, cancelToken: cancelToken);
     return models.Stats.fromJson(response.data as Map<String, Object?>);
+  }
+
+  Future<models.SkuSettings> getSkuSettings({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+  }) async {
+    final _options = (options ?? Options()).copyWith(
+      method: "GET",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      headers: {...?options?.headers, 'Accept': "application/json"},
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/sku-settings",
+      options: _options,
+      cancelToken: cancelToken,
+    );
+    return models.SkuSettings.fromJson(response.data as Map<String, Object?>);
+  }
+
+  /// How OpenVend numbers items: a prefix, then a number that counts up.
+  Future<models.SkuSettings> setSkuSettings({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+    required models.SetSkuSettingsRequest body,
+  }) async {
+    final _options = (options ?? Options()).copyWith(
+      method: "PUT",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      contentType: "application/json",
+      headers: {
+        for (final entry in (options?.headers ?? const <String, Object?>{}).entries)
+          if (entry.key.toLowerCase() != 'content-type') entry.key: entry.value,
+        'Accept': "application/json",
+      },
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/sku-settings",
+      options: _options,
+      data: convert.jsonEncode(body),
+      cancelToken: cancelToken,
+    );
+    return models.SkuSettings.fromJson(response.data as Map<String, Object?>);
   }
 }

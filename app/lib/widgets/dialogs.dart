@@ -40,11 +40,15 @@ class FormDialog<T> extends StatefulWidget {
     required this.submitLabel,
     required this.onSubmit,
     required this.children,
+    this.stayOpenOn,
   });
   final String title;
   final String submitLabel;
   final Future<T> Function() onSubmit;
   final List<Widget> children;
+
+  /// For a dialog of several steps: true when [onSubmit] only finished one of them.
+  final bool Function(T result)? stayOpenOn;
 
   @override
   State<FormDialog<T>> createState() => _FormDialogState<T>();
@@ -63,7 +67,12 @@ class _FormDialogState<T> extends State<FormDialog<T>> {
     });
     try {
       final result = await widget.onSubmit();
-      if (mounted) Navigator.pop(context, result);
+      if (!mounted) return;
+      if (widget.stayOpenOn?.call(result) ?? false) {
+        setState(() => _busy = false);
+      } else {
+        Navigator.pop(context, result);
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -136,6 +145,7 @@ class Field extends StatelessWidget {
     this.hint,
     this.prefix,
     this.suffix,
+    this.button,
     this.labelAbove = false,
     this.focusNode,
     this.formatters,
@@ -155,6 +165,9 @@ class Field extends StatelessWidget {
   final String? hint;
   final String? prefix;
   final String? suffix;
+
+  /// At the end of the field, to fill it in some other way.
+  final Widget? button;
 
   /// Keep the label above the text, so an empty field shows its hint, prefix and suffix.
   final bool labelAbove;
@@ -184,22 +197,30 @@ class Field extends StatelessWidget {
       autocorrect: keyboard != TextInputType.emailAddress && keyboard != TextInputType.url,
       decoration: InputDecoration(
         labelText: label,
-        suffixIcon: help == null ? null : InfoTip(help!),
         hintText: hint,
         prefixText: prefix,
+        suffixIcon: switch ((help, button)) {
+          (final help?, final button?) => Row(mainAxisSize: MainAxisSize.min, children: [button, InfoTip(help)]),
+          (final help?, null) => InfoTip(help),
+          (null, final button) => button,
+        },
         suffixText: suffix,
         floatingLabelBehavior: labelAbove ? FloatingLabelBehavior.always : null,
         alignLabelWithHint: lines > 1,
       ),
       validator: (value) {
         final v = value?.trim() ?? '';
-        if (required && v.isEmpty) return 'Enter ${label.toLowerCase()}';
+        if (required && v.isEmpty) return 'Enter ${_inSentence(label)}';
         return v.isEmpty ? null : validator?.call(v);
       },
       onFieldSubmitted: submit == null || lines > 1 ? null : (_) => submit(),
     );
   }
 }
+
+/// "Client ID" is "client ID" further on in a sentence, and "API key" stays as it is.
+String _inSentence(String label) =>
+    RegExp('^[A-Z][^A-Z]').hasMatch(label) ? label[0].toLowerCase() + label.substring(1) : label;
 
 String? emailValidator(String v) =>
     RegExp(r'^\S+@\S+\.\S+$').hasMatch(v) ? null : 'Enter an email address, like you@example.com';

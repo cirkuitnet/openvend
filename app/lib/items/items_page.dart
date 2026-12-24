@@ -12,6 +12,7 @@ import '../theme.dart';
 import '../widgets/photo_view.dart';
 import '../widgets/states.dart';
 import '../widgets/stickers.dart';
+import 'item_filters.dart';
 import 'tags_dialogs.dart';
 
 const _filters = <(ItemStatus?, String)>[
@@ -64,9 +65,18 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
     );
   }
 
+  Future<void> _ask() async {
+    _debounce?.cancel();
+    await showDialog<void>(
+      context: context,
+      builder: (_) => SmartSearchDialog(initial: _search.text.trim()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final query = ref.watch(itemsQueryProvider);
+    final canAsk = ref.watch(aiFeaturesProvider).value?.search ?? false;
     final items = ref.watch(itemsProvider(query));
     final counts = ref.watch(statsProvider).value?.itemsByStatus;
     final pad = context.isWide ? 32.0 : 16.0;
@@ -79,11 +89,11 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
     // A window taller than the first page has nothing to scroll: fill it.
     ref.listen(itemsProvider(query), (_, _) => WidgetsBinding.instance.addPostFrameCallback((_) => _maybeLoadMore()));
 
-    // Coming from a tag on an item: the old search text no longer applies.
+    // The search was changed from elsewhere: a tag on an item, or the AI.
     ref.listen(itemsQueryProvider, (old, query) {
-      if (query.tag == null || query.tag == old?.tag || query.text.isNotEmpty) return;
+      if (query.text == old?.text && query.tag == old?.tag || query.text == _search.text.trim()) return;
       _debounce?.cancel();
-      _search.clear();
+      _search.text = query.text;
     });
 
     final search = TextField(
@@ -96,9 +106,11 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
         isDense: true,
         suffixIcon: ListenableBuilder(
           listenable: _search,
-          builder: (_, _) => _search.text.isEmpty
-              ? const SizedBox.shrink()
-              : IconButton(
+          builder: (_, _) => Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_search.text.isNotEmpty)
+                IconButton(
                   tooltip: 'Clear search',
                   icon: const Icon(Icons.close),
                   onPressed: () {
@@ -106,6 +118,14 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
                     _onSearch('');
                   },
                 ),
+              if (canAsk)
+                IconButton(
+                  tooltip: 'Search in your own words',
+                  icon: const Icon(Icons.auto_awesome_outlined),
+                  onPressed: _ask,
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -147,6 +167,8 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
                 child: Row(
                   spacing: 8,
                   children: [
+                    const SortChip(),
+                    const FiltersChip(),
                     const _TagFilter(),
                     for (final (status, label) in _filters)
                       ChoiceChip(
@@ -158,7 +180,22 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
                 ),
               ),
             ),
+            if (query.filters != noFilters)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(pad, 10, pad, 0),
+                sliver: const SliverToBoxAdapter(child: ActiveFilters()),
+              ),
             const SliverPadding(padding: EdgeInsets.only(top: 16)),
+            if (items.value case ItemPage(similar: true))
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(pad, 0, pad, 12),
+                sliver: SliverToBoxAdapter(
+                  child: Text(
+                    'Nothing matches "${query.text}" exactly. These are close:',
+                    style: context.text.bodyMedium,
+                  ),
+                ),
+              ),
             ...switch (items) {
               AsyncValue(:final value?) when value.items.isEmpty => [
                 SliverToBoxAdapter(
@@ -235,6 +272,13 @@ class _Empty extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (query.filters != noFilters) {
+      return EmptyState(
+        icon: Icons.filter_alt_off_outlined,
+        title: 'Nothing matches these filters',
+        message: query.status == null ? 'Try fewer of them.' : 'Try fewer of them, or look under All.',
+      );
+    }
     if (query.text.isNotEmpty) {
       return EmptyState(
         icon: Icons.search_off,

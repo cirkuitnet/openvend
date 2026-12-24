@@ -6,6 +6,7 @@ import 'exports.dart'
     as clients
     show
         AccountsClient,
+        AiClient,
         AlertsClient,
         AuthClient,
         EbayClient,
@@ -32,6 +33,7 @@ final class OpenVendApi {
   final transport.Dio _client;
 
   late final clients.AccountsClient accounts = clients.AccountsClient(_client);
+  late final clients.AiClient ai = clients.AiClient(_client);
   late final clients.AlertsClient alerts = clients.AlertsClient(_client);
   late final clients.AuthClient auth = clients.AuthClient(_client);
   late final clients.EbayClient ebay = clients.EbayClient(_client);

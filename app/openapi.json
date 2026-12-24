@@ -71,6 +71,32 @@
           "never"
         ]
       },
+      "ItemMissing": {
+        "type": "string",
+        "enum": [
+          "photos",
+          "price",
+          "description",
+          "sku"
+        ]
+      },
+      "ItemSort": {
+        "type": "string",
+        "enum": [
+          "newest",
+          "oldest",
+          "price_low",
+          "price_high"
+        ]
+      },
+      "AiProvider": {
+        "type": "string",
+        "enum": [
+          "openai",
+          "claude",
+          "custom"
+        ]
+      },
       "MarketplaceChoice": {
         "type": "object",
         "properties": {
@@ -1259,6 +1285,94 @@
           "createdAt"
         ]
       },
+      "AiSettings": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/AiProvider"
+          },
+          "baseUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "hasKey": {
+            "type": "boolean"
+          },
+          "readsPhotos": {
+            "nullable": true,
+            "type": "boolean"
+          },
+          "autoDraft": {
+            "type": "boolean"
+          },
+          "smartSearch": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "provider",
+          "baseUrl",
+          "model",
+          "hasKey",
+          "readsPhotos",
+          "autoDraft",
+          "smartSearch"
+        ]
+      },
+      "ListingDraft": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "nullable": true,
+            "type": "string"
+          },
+          "description": {
+            "nullable": true,
+            "type": "string"
+          },
+          "brand": {
+            "nullable": true,
+            "type": "string"
+          },
+          "size": {
+            "nullable": true,
+            "type": "string"
+          },
+          "condition": {
+            "nullable": true,
+            "type": "string"
+          },
+          "category": {
+            "nullable": true,
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "check": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "title",
+          "description",
+          "brand",
+          "size",
+          "condition",
+          "category",
+          "tags",
+          "check"
+        ]
+      },
       "User": {
         "type": "object",
         "properties": {
@@ -1449,6 +1563,30 @@
           "updatedAt",
           "coverPhotoUrl",
           "listings"
+        ]
+      },
+      "ItemPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemSummary"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "similar": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "similar"
         ]
       },
       "ItemDetail": {
@@ -1798,6 +1936,25 @@
           "candidates"
         ]
       },
+      "SkuSettings": {
+        "type": "object",
+        "properties": {
+          "prefix": {
+            "type": "string"
+          },
+          "automatic": {
+            "type": "boolean"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "prefix",
+          "automatic",
+          "next"
+        ]
+      },
       "AuthStatus": {
         "type": "object",
         "properties": {
@@ -1828,26 +1985,6 @@
         },
         "required": [
           "setupRequired"
-        ]
-      },
-      "ItemPage": {
-        "type": "object",
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ItemSummary"
-            }
-          },
-          "total": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
-          }
-        },
-        "required": [
-          "items",
-          "total"
         ]
       },
       "SoldResult": {
@@ -2028,6 +2165,143 @@
           "worker",
           "token"
         ]
+      },
+      "AiFeatures": {
+        "type": "object",
+        "properties": {
+          "draft": {
+            "type": "boolean"
+          },
+          "autoDraft": {
+            "type": "boolean"
+          },
+          "search": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "draft",
+          "autoDraft",
+          "search"
+        ]
+      },
+      "AiSettingsState": {
+        "type": "object",
+        "properties": {
+          "settings": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiSettings"
+              }
+            ]
+          }
+        }
+      },
+      "AiModel": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "AiModels": {
+        "type": "object",
+        "properties": {
+          "baseUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiModel"
+            }
+          }
+        },
+        "required": [
+          "baseUrl",
+          "models"
+        ]
+      },
+      "AiCheck": {
+        "type": "object",
+        "properties": {
+          "readsPhotos": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "readsPhotos"
+        ]
+      },
+      "SmartSearchResult": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "description": "Every word has to match, in any form: \"boots\" finds \"boot\". Alternatives: \"dress|gown\".",
+            "type": "string",
+            "maxLength": 200
+          },
+          "minPriceCents": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "maxPriceCents": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "marketplace": {
+            "description": "Only items live there. \"none\": not live anywhere.",
+            "type": "string",
+            "maxLength": 50
+          },
+          "minDays": {
+            "description": "For sale at least this many days.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "maxDays": {
+            "description": "For sale at most this many days.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "missing": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ItemMissing"
+              }
+            ]
+          },
+          "status": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ItemStatus"
+              }
+            ]
+          },
+          "tag": {
+            "type": "string"
+          },
+          "sort": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ItemSort"
+              }
+            ]
+          }
+        }
       },
       "EbayConnect": {
         "type": "object",
@@ -2586,6 +2860,7 @@
         "tags": [
           "items"
         ],
+        "description": "Finds similar spellings when nothing matches exactly.",
         "parameters": [
           {
             "schema": {
@@ -2611,6 +2886,80 @@
           },
           {
             "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "description": "Every word has to match, in any form: \"boots\" finds \"boot\". Alternatives: \"dress|gown\"."
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "minPriceCents",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "maxPriceCents",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 50
+            },
+            "in": "query",
+            "name": "marketplace",
+            "required": false,
+            "description": "Only items live there. \"none\": not live anywhere."
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "minDays",
+            "required": false,
+            "description": "For sale at least this many days."
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "maxDays",
+            "required": false,
+            "description": "For sale at most this many days."
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ItemMissing"
+                }
+              ]
+            },
+            "in": "query",
+            "name": "missing",
+            "required": false
+          },
+          {
+            "schema": {
               "allOf": [
                 {
                   "$ref": "#/components/schemas/ItemStatus"
@@ -2624,21 +2973,25 @@
           {
             "schema": {
               "type": "string",
-              "maxLength": 200
-            },
-            "in": "query",
-            "name": "q",
-            "required": false
-          },
-          {
-            "schema": {
-              "type": "string",
               "minLength": 1,
               "maxLength": 50
             },
             "in": "query",
             "name": "tag",
             "required": false
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ItemSort"
+                }
+              ]
+            },
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "description": "Default: the best match for `q`, or else the newest."
           }
         ],
         "responses": {
@@ -4727,6 +5080,322 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai": {
+      "get": {
+        "operationId": "getAiFeatures",
+        "tags": [
+          "ai"
+        ],
+        "description": "Which AI features the app can offer.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiFeatures"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/settings": {
+      "get": {
+        "operationId": "getAiSettings",
+        "tags": [
+          "ai"
+        ],
+        "description": "No `settings`: the AI features are off.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSettingsState"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "setAiSettings",
+        "tags": [
+          "ai"
+        ],
+        "description": "Turn the AI features on with this model. Check it with /ai/check afterwards.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "$ref": "#/components/schemas/AiProvider"
+                  },
+                  "baseUrl": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "format": "uri"
+                  },
+                  "apiKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                  },
+                  "model": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "autoDraft": {
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "smartSearch": {
+                    "default": true,
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "provider",
+                  "model"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSettings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeAi",
+        "tags": [
+          "ai"
+        ],
+        "description": "Turn the AI features off and forget the key.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/models": {
+      "post": {
+        "operationId": "findAiModels",
+        "tags": [
+          "ai"
+        ],
+        "description": "Try an address and key, and list the models there, the suggested one first. Saves nothing.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "$ref": "#/components/schemas/AiProvider"
+                  },
+                  "baseUrl": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "format": "uri"
+                  },
+                  "apiKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                  }
+                },
+                "required": [
+                  "provider"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiModels"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/check": {
+      "post": {
+        "operationId": "checkAi",
+        "tags": [
+          "ai"
+        ],
+        "description": "Ask the model something about a small test picture: does it answer, and does it see photos?",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiCheck"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/draft": {
+      "post": {
+        "operationId": "draftListing",
+        "tags": [
+          "ai"
+        ],
+        "description": "Suggest an item's details from its photos. Saves nothing. multipart/form-data: `photo1` (the cover) to `photo4`, each a new file or the id of a photo that is already here, and optionally a `note` with what the seller knows.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingDraft"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/search": {
+      "post": {
+        "operationId": "smartSearch",
+        "tags": [
+          "ai"
+        ],
+        "description": "Turn a sentence into filters for GET /items. The model gets the sentence and your tag names, no items.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                },
+                "required": [
+                  "text"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmartSearchResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sku-settings": {
+      "get": {
+        "operationId": "getSkuSettings",
+        "tags": [
+          "items"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkuSettings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "setSkuSettings",
+        "tags": [
+          "items"
+        ],
+        "description": "How OpenVend numbers items: a prefix, then a number that counts up.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "prefix": {
+                    "type": "string",
+                    "maxLength": 20
+                  },
+                  "automatic": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "prefix",
+                  "automatic"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkuSettings"
                 }
               }
             }

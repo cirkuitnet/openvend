@@ -51,6 +51,8 @@
 | `import_run` | Stats of each import. |
 | `alert` | Things a human should see: `auth_required`, `checkpoint`, `import_review`, `delist_failed`, `manual_delist`, `double_sale`, `unmatched_sale`, `sale_cancelled`, ... The hook for push notifications. |
 | `worker` | Registered workers: hashed token, optional account scope, last seen. |
+| `ai_settings` | At most one row: provider, address, model, sealed API key, and which AI features are on. No row means off. |
+| `sku_settings` | Prefix for SKUs, and whether new items get one by themselves. |
 | `app_user`, `session` | Household users; everyone shares one inventory. |
 
 ## The core loop
@@ -170,6 +172,25 @@ phone app ─▶ the same, in a browser window ─▶ code to the app ─▶ POS
 - The phone app sends the hash of a secret along, and needs the secret to redeem the code. The
   session token never passes through the browser or another app.
 - Users are matched by issuer and subject, and the first time by verified email address.
+
+## Search and AI features
+
+`server/src/inventory/search.ts` finds items without any AI: every word has to match the start of a
+word in the title, description, brand, category, notes, SKU or tags (`item.search`, a Postgres
+`tsvector`), best match first. If nothing does, titles and brands with similar spelling are shown
+(`pg_trgm`), marked as such.
+
+The AI features are optional ([ai.md](ai.md)). Code: `server/src/ai/`.
+
+- `models.ts` talks to the provider through its own SDK, or to any OpenAI-compatible server. Answers
+  have to fit a schema. Home servers differ in what they support, so it asks for less and less
+  before giving up.
+- The model only suggests. A draft goes back to the form, and nothing is saved until a person does.
+- "Search in your own words" doesn't show the model any items. It turns the sentence into the same
+  filters the app has, which stay visible and can be changed. So it costs the same with ten items
+  or ten thousand, and can't make up results.
+- Photos are shrunk and re-encoded, which drops their location, before they leave the server.
+- A saved key is only used for the provider and address it was saved with.
 
 ## Adapters
 

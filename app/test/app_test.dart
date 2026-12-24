@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart' show FormData;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -405,6 +406,198 @@ void main() {
       expect(settings, containsPair('postHours', {'from': 9, 'to': 21}));
       expect(find.text('Settings saved.'), findsOneWidget);
     });
+  });
+
+  group('AI features', () {
+    const photoId = '00000000-0000-4000-8000-0000000000e1';
+    const draft = {
+      'title': 'Pendleton Wool Blanket Striped',
+      'description': 'Striped wool blanket.',
+      'brand': 'Pendleton',
+      'size': null,
+      'condition': null,
+      'category': 'Home > Blankets',
+      'tags': ['wool', 'winter'],
+      'check': ['How large is it?'],
+    };
+    const on = {'draft': true, 'autoDraft': true, 'search': true};
+    Map<String, Object?> settings([Map<String, Object?> changes = const {}]) => {
+      'provider': 'custom',
+      'baseUrl': 'http://192.168.1.60:11434/v1',
+      'model': 'qwen',
+      'hasKey': false,
+      'autoDraft': true,
+      'smartSearch': true,
+      'readsPhotos': true,
+      ...changes,
+    };
+
+    Future<void> editItem(WidgetTester t) async {
+      server.on('GET /api/items/$itemId', {
+        ...itemJson({'brand': null}),
+        'photos': [
+          {
+            'id': photoId,
+            'url': '/api/photos/$photoId/file',
+            'sourceUrl': null,
+            'position': 0,
+            'itemId': itemId,
+            'contentType': 'image/jpeg',
+            'bytes': 1,
+          },
+        ],
+        'listings': <Object?>[],
+        'sales': <Object?>[],
+        'marketplaces': <Object?>[],
+      });
+      await t.pumpApp(server);
+      await t.tap(find.text('Wool blanket'));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(OutlinedButton, 'Edit'));
+      await t.pumpAndSettle();
+    }
+
+    String field(WidgetTester t, String label) =>
+        t.widget<TextFormField>(find.widgetWithText(TextFormField, label)).controller!.text;
+
+    testWidgets('are out of sight until an admin connects a model', (t) async {
+      await editItem(t);
+      expect(find.text('Suggest details from the photos'), findsNothing);
+    });
+
+    testWidgets('fill in what is empty and leave what was typed', (t) async {
+      server
+        ..on('GET /api/ai', on)
+        ..on('POST /api/ai/draft', draft);
+      await editItem(t);
+      await t.enterText(find.widgetWithText(TextField, 'Tags'), 'shelf');
+      await t.tap(find.text('Suggest details from the photos'));
+      await t.pumpAndSettle();
+
+      final form = server.calls.lastWhere((c) => c.path == '/api/ai/draft').data as FormData;
+      expect(Map.fromEntries(form.fields), {'photo1': photoId, 'note': 'title: Wool blanket'});
+      expect(field(t, 'Title'), 'Wool blanket');
+      expect(field(t, 'Description'), 'Striped wool blanket.');
+      expect(field(t, 'Brand'), 'Pendleton');
+      expect(find.text('wool'), findsOneWidget);
+      expect(find.text('shelf'), findsWidgets);
+      expect(find.text('How large is it?'), findsOneWidget);
+
+      await t.tap(find.text('Use'));
+      await t.pumpAndSettle();
+      expect(field(t, 'Title'), 'Pendleton Wool Blanket Striped');
+
+      await enter(t, 'Brand', 'Faribault');
+      await t.tap(find.text('Remove suggestions'));
+      await t.pumpAndSettle();
+      expect(field(t, 'Description'), '');
+      expect(field(t, 'Title'), 'Wool blanket');
+      expect(field(t, 'Brand'), 'Faribault');
+      expect(find.text('wool'), findsNothing);
+    });
+
+    testWidgets('say what went wrong, and the form still works', (t) async {
+      server
+        ..on('GET /api/ai', on)
+        ..on('POST /api/ai/draft', {'error': 'ai', 'message': "The AI server didn't answer."}, status: 424);
+      await editItem(t);
+      await t.tap(find.text('Suggest details from the photos'));
+      await t.pumpAndSettle();
+      expect(find.text("The AI server didn't answer."), findsOneWidget);
+      expect(field(t, 'Title'), 'Wool blanket');
+    });
+
+    testWidgets('turn a sentence into filters you can see and remove', (t) async {
+      server
+        ..on('GET /api/ai', on)
+        ..on('POST /api/ai/search', {
+          'q': 'coat|jacket',
+          'status': 'active',
+          'maxPriceCents': 5000,
+          'marketplace': 'none',
+          'minDays': 45,
+          'sort': 'price_low',
+        });
+      await t.pumpApp(server);
+      await t.tap(find.byTooltip('Search in your own words'));
+      await t.pumpAndSettle();
+      await enter(t, 'What you are looking for', 'old coats under 50');
+      await t.tap(find.text('Search'));
+      await t.pumpAndSettle();
+      Map<String, Object?> asked() => server.calls.lastWhere((c) => c.path == '/api/items').queryParameters;
+      expect(asked(), containsPair('maxPriceCents', 5000));
+      expect(asked(), containsPair('marketplace', 'none'));
+      expect(asked(), containsPair('q', 'coat|jacket'));
+      expect(find.text('coat|jacket'), findsOneWidget);
+      expect(find.text('Lowest price'), findsOneWidget);
+      expect(find.text('For sale 45 days or more'), findsOneWidget);
+
+      await t.tap(find.text('Filters'));
+      await t.pumpAndSettle();
+      expect(find.text('45 days or more'), findsOneWidget);
+      await t.tap(find.text('Show items'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Clear filters'));
+      await t.pumpAndSettle();
+      expect(asked()['maxPriceCents'], isNull);
+      expect(asked(), containsPair('q', 'coat|jacket'));
+    });
+
+    testWidgets('connect to a server at home', (t) async {
+      server
+        ..on('GET /api/ai/settings', <String, Object?>{})
+        ..on('POST /api/ai/models', {
+          'baseUrl': 'http://192.168.1.60:11434/v1',
+          'models': [
+            {'id': 'qwen', 'name': 'qwen'},
+            {'id': 'other', 'name': 'other'},
+          ],
+        });
+      await t.pumpApp(server);
+      await t.tap(find.text('AI features'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Connect'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Next'));
+      await t.pumpAndSettle();
+      expect(find.text('Enter API key'), findsOneWidget);
+
+      await t.tap(find.text('Your own server'));
+      await t.pumpAndSettle();
+      await enter(t, 'Address', '192.168.1.60:11434');
+      await t.tap(find.text('Next'));
+      await t.pumpAndSettle();
+      expect(find.text('Start with http:// or https://'), findsOneWidget);
+      await enter(t, 'Address', 'http://192.168.1.60:11434');
+      await t.tap(find.text('Next'));
+      await t.pumpAndSettle();
+      expect(find.text('Pick a model'), findsOneWidget);
+      server
+        ..on('PUT /api/ai/settings', settings({'readsPhotos': null}))
+        ..on('GET /api/ai/settings', {'settings': settings()})
+        ..on('POST /api/ai/check', {'readsPhotos': true});
+      await t.tap(find.text('Save'));
+      await t.pumpAndSettle();
+      expect(server.sent('PUT /api/ai/settings'), {
+        'provider': 'custom',
+        'baseUrl': 'http://192.168.1.60:11434/v1',
+        'model': 'qwen',
+        'autoDraft': true,
+        'smartSearch': true,
+      });
+      expect(find.textContaining('go to http://192.168.1.60:11434/v1'), findsOneWidget);
+    });
+  });
+
+  testWidgets('new items can number themselves, without AI', (t) async {
+    server.on('GET /api/sku-settings', {'prefix': 'OV-', 'automatic': true, 'next': 'OV-0002'});
+    await t.pumpApp(server);
+    await t.tap(find.text('Add item'));
+    await t.pumpAndSettle();
+    expect(find.text('OV-0002'), findsOneWidget);
+    await t.tap(find.byTooltip('Use the next number, OV-0002'));
+    await t.pumpAndSettle();
+    expect(find.byWidgetPredicate((w) => w is EditableText && w.controller.text == 'OV-0002'), findsOneWidget);
   });
 
   testWidgets('marking an item sold says how many listings come down', (t) async {

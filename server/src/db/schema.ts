@@ -45,6 +45,30 @@ export interface LoginProviderTable {
   updated_at: UpdatedAt;
 }
 
+/** At most one row. None: the AI features are off. */
+export interface AiSettingsTable {
+  id: Generated<boolean>;
+  provider: 'openai' | 'claude' | 'custom';
+  /** Only for a custom server. */
+  base_url: string | null;
+  model: string;
+  /** Sealed. */
+  api_key: Buffer | null;
+  /** Null: not checked. */
+  reads_photos: boolean | null;
+  auto_draft: Generated<boolean>;
+  smart_search: Generated<boolean>;
+  updated_at: UpdatedAt;
+}
+
+/** At most one row. */
+export interface SkuSettingsTable {
+  id: Generated<boolean>;
+  prefix: string;
+  automatic: boolean;
+  updated_at: UpdatedAt;
+}
+
 export interface SessionTable {
   id: Generated<string>;
   user_id: string;
@@ -72,6 +96,8 @@ export interface ItemTable {
   sold_at: Timestamp | null;
   created_at: CreatedAt;
   updated_at: UpdatedAt;
+  /** Kept up to date by Postgres. */
+  search: ColumnType<string, undefined, never>;
 }
 
 export interface TagTable {
@@ -262,6 +288,8 @@ export interface OauthStateTable {
 export interface DB {
   app_user: AppUserTable;
   login_provider: LoginProviderTable;
+  ai_settings: AiSettingsTable;
+  sku_settings: SkuSettingsTable;
   session: SessionTable;
   item: ItemTable;
   tag: TagTable;
@@ -289,4 +317,5 @@ export type Worker = Selectable<WorkerTable>;
 export type SaleEvent = Selectable<SaleEventTable>;
 export type Alert = Selectable<AlertTable>;
 export type AppUser = Selectable<AppUserTable>;
+export type AiSettings = Selectable<AiSettingsTable>;
 export type LoginProvider = Selectable<LoginProviderTable>;

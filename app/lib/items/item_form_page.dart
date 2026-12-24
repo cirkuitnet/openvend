@@ -17,6 +17,7 @@ import '../widgets/page.dart';
 import '../widgets/photo_view.dart';
 import '../widgets/states.dart';
 import '../widgets/tags_field.dart';
+import 'draft_section.dart';
 import 'marketplace_choices.dart';
 
 class ItemEditLoader extends ConsumerWidget {
@@ -299,6 +300,8 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
     final isNew = _item == null;
     final isDraft = isNew || _item.status == ItemStatus.draft;
     final busy = _progress != null;
+    final skus = ref.watch(skuSettingsProvider).value;
+    final numbered = isNew && (skus?.automatic ?? false);
 
     Widget pair(Widget a, Widget b) => LayoutBuilder(
       builder: (_, box) => box.maxWidth < 420
@@ -333,6 +336,24 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
                 onMakeCover: (i) => _editPhotos(() => _photos.insert(0, _photos.removeAt(i))),
                 onMove: (from, to) => _editPhotos(() => _photos.insert(to, _photos.removeAt(from))),
               ),
+              DraftSection(
+                isNew: isNew,
+                photos: [
+                  for (final p in _photos)
+                    ...switch (p) {
+                      // No address: a marketplace photo the server hasn't downloaded yet.
+                      _SavedPhoto(:final photo) => [if (photo.url != null) (id: photo.id, bytes: null, type: null)],
+                      _NewPhoto(:final bytes, :final type) => [(id: null, bytes: bytes, type: type)],
+                    },
+                ],
+                title: _title,
+                description: _description,
+                brand: _brand,
+                size: _size,
+                condition: _condition,
+                category: _category,
+                tags: _tags,
+              ),
               Field(_title, 'Title', required: true, capitalization: TextCapitalization.sentences),
               pair(
                 MoneyField(_price, 'Price', currency: _currency),
@@ -356,7 +377,23 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
               ),
               Field(_description, 'Description', lines: 5, capitalization: TextCapitalization.sentences),
               pair(
-                Field(_sku, 'SKU', help: 'Matching SKUs link marketplace listings to this item automatically'),
+                Field(
+                  _sku,
+                  'SKU',
+                  help: numbered
+                      ? 'Leave it empty to use the next number, ${skus!.next}. Matching SKUs link marketplace listings '
+                            'to this item automatically.'
+                      : 'Matching SKUs link marketplace listings to this item automatically',
+                  hint: numbered ? skus!.next : null,
+                  labelAbove: numbered,
+                  button: skus == null
+                      ? null
+                      : IconButton(
+                          tooltip: 'Use the next number, ${skus.next}',
+                          icon: const Icon(Icons.pin_outlined),
+                          onPressed: () => _sku.text = skus.next,
+                        ),
+                ),
                 Field(
                   _quantity,
                   'Quantity',

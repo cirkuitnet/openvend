@@ -69,7 +69,8 @@ src/
   main.ts              entrypoint: migrate, serve, run jobs
   config.ts
   db/                  Kysely, schema types, migrations
-  inventory/           matcher, importer, sales/delist rules, photos, alerts
+  ai/                  optional AI features: providers, prompts, photos made ready to send
+  inventory/           matcher, importer, search, SKUs, sales/delist rules, photos, alerts
   jobs/                queue, job service (apply results/failures), runner, scheduler
   marketplaces/
     registry.ts        descriptors and server adapters

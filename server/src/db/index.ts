@@ -8,6 +8,7 @@ import * as m0004 from './migrations/0004_import_progress.js';
 import * as m0005 from './migrations/0005_login_provider.js';
 import * as m0006 from './migrations/0006_tags.js';
 import * as m0007 from './migrations/0007_marketplace_choices.js';
+import * as m0008 from './migrations/0008_ai_and_search.js';
 import * as m0009 from './migrations/0009_taken_down.js';
 import type { DB } from './schema.js';
 
@@ -27,6 +28,7 @@ const migrations: Record<string, Migration> = {
   '0005_login_provider': m0005,
   '0006_tags': m0006,
   '0007_marketplace_choices': m0007,
+  '0008_ai_and_search': m0008,
   '0009_taken_down': m0009,
 };
 

@@ -25,7 +25,9 @@ import {
   toSaleDto,
 } from '../http/dto.js';
 import { isSupportedImageType } from '../inventory/photos.js';
+import { ItemFilter, ItemSort, findItems, itemOrder } from '../inventory/search.js';
 import { NotFoundError } from '../inventory/service.js';
+import { automaticSku } from '../inventory/skus.js';
 import { setItemTags, tagsOf } from '../inventory/tags.js';
 
 const ItemInput = z.object({
@@ -68,6 +70,15 @@ const ItemSummary = ItemDto.extend({
   ),
 }).meta({ id: 'ItemSummary' });
 
+const ItemPage = z
+  .object({
+    items: z.array(ItemSummary),
+    total: z.number().int(),
+    /** Nothing matched the search exactly: these are spelled alike. */
+    similar: z.boolean(),
+  })
+  .meta({ id: 'ItemPage' });
+
 const ItemDetail = ItemDto.extend({
   photos: z.array(PhotoDto),
   listings: z.array(ListingDto),
@@ -105,35 +116,34 @@ export const itemRoutes =
         schema: {
           operationId: 'listItems',
           tags: ['items'],
+          description: 'Finds similar spellings when nothing matches exactly.',
           querystring: Paging.extend({
+            ...ItemFilter.shape,
             status: ItemStatusDto.optional(),
-            q: z.string().max(200).optional(),
             tag: TagName.optional(),
+            sort: ItemSort.optional().describe('Default: the best match for `q`, or else the newest.'),
           }),
-          response: { 200: z.object({ items: z.array(ItemSummary), total: z.number().int() }).meta({ id: 'ItemPage' }) },
+          response: { 200: ItemPage },
         },
       },
       async (req) => {
-        const { status, q, tag, limit, offset } = req.query;
-        let base = db.selectFrom('item');
-        const tagged = db.selectFrom('item_tag').innerJoin('tag', 'tag.id', 'item_tag.tag_id').select('item_tag.item_id');
-        if (status) base = base.where('status', '=', status);
-        if (q) {
-          const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-          base = base.where((eb) =>
-            eb.or([
-              eb('title', 'ilike', like),
-              eb('sku', 'ilike', like),
-              eb('brand', 'ilike', like),
-              eb('id', 'in', tagged.where('tag.name', 'ilike', like)),
-            ]),
-          );
-        }
-        if (tag) base = base.where('id', 'in', tagged.where(sql`lower(tag.name)`, '=', sql`lower(${tag})`));
-        const [rows, count] = await Promise.all([
-          base.selectAll().orderBy('created_at', 'desc').limit(limit).offset(offset).execute(),
-          base.select((eb) => eb.fn.countAll<string>().as('n')).executeTakeFirstOrThrow(),
-        ]);
+        const { status, tag, sort, limit, offset, ...filter } = req.query;
+        const find = async (alike: boolean) => {
+          let base = findItems(db, filter, alike);
+          if (status) base = base.where('item.status', '=', status);
+          if (tag) {
+            const tagged = db.selectFrom('item_tag').innerJoin('tag', 'tag.id', 'item_tag.tag_id').select('item_tag.item_id');
+            base = base.where('item.id', 'in', tagged.where(sql`lower(tag.name)`, '=', sql`lower(${tag})`));
+          }
+          const [rows, count] = await Promise.all([
+            base.selectAll('item').orderBy(itemOrder(sort, filter.q)).limit(limit).offset(offset).execute(),
+            base.select((eb) => eb.fn.countAll<string>().as('n')).executeTakeFirstOrThrow(),
+          ]);
+          return { rows, total: Number(count.n) };
+        };
+        let { rows, total } = await find(false);
+        const similar = !total && Boolean(filter.q);
+        if (similar) ({ rows, total } = await find(true));
         const ids = rows.map((r) => r.id);
         const [covers, listings, tags] = ids.length
           ? await Promise.all([
@@ -151,7 +161,8 @@ export const itemRoutes =
             ])
           : [[], [], new Map<string, string[]>()];
         return {
-          total: Number(count.n),
+          total,
+          similar: similar && total > 0,
           items: rows.map((r) => ({
             ...toItemDto(r, tags.get(r.id) ?? []),
             coverPhotoUrl: (() => {
@@ -175,6 +186,7 @@ export const itemRoutes =
       async (req) => {
         const row = toRow(req.body);
         return db.transaction().execute(async (trx) => {
+          row.sku ??= await automaticSku(trx);
           const item = await trx
             .insertInto('item')
             .values({ ...row, title: req.body.title } as NewItem)

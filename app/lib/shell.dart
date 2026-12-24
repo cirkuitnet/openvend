@@ -20,6 +20,7 @@ const _selling = <Destination>[
 List<Destination> _setup(bool isAdmin) => [
   (path: '/marketplaces', label: 'Marketplaces', icon: Icons.storefront_outlined, selectedIcon: Icons.storefront),
   (path: '/activity', label: 'Activity', icon: Icons.history, selectedIcon: Icons.history),
+  if (isAdmin) (path: '/ai', label: 'AI features', icon: Icons.auto_awesome_outlined, selectedIcon: Icons.auto_awesome),
   if (isAdmin) (path: '/workers', label: 'Workers', icon: Icons.dns_outlined, selectedIcon: Icons.dns),
   if (isAdmin) (path: '/users', label: 'Users', icon: Icons.group_outlined, selectedIcon: Icons.group),
 ];
