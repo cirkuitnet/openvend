@@ -50,6 +50,7 @@ export class LiveSignIn {
     this.page = context.pages()[0] ?? (await context.newPage());
     // "Continue in a new window": show the newest one, and go back when it closes.
     context.on('page', (p) => this.do(() => this.show(p)));
+    await declinePasskeys(this.page);
     await this.page.goto(this.adapter.signInUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 });
     await this.do(() => this.show(this.page));
     this.events.live();
@@ -126,6 +127,7 @@ export class LiveSignIn {
   private async show(page: Page): Promise<void> {
     await this.cdp?.detach().catch(() => {});
     this.page = page;
+    await declinePasskeys(page).catch((err: unknown) => log(`couldn't turn passkeys off: ${errorText(err)}`));
     page.once('close', () => {
       const previous = page.context().pages().at(-1);
       if (this.page === page && previous) void this.do(() => this.show(previous));
@@ -160,4 +162,23 @@ export class LiveSignIn {
       bounds: { width: clamp(this.size.width * grow + chrome.w, 1920), height: clamp(this.size.height * grow + chrome.h, 1080) },
     });
   }
+}
+
+const declining = new WeakSet<Page>();
+
+/**
+ * Passkeys can't work here: they are on the person's own devices, and Chrome asks for them in a
+ * window the pictures don't show. The page would wait for one forever. An authenticator that has
+ * no passkeys and can't verify anyone makes the request fail at once, so the marketplace offers
+ * a code instead. It can't save a new passkey either, which would be lost with this browser.
+ */
+async function declinePasskeys(page: Page): Promise<void> {
+  if (declining.has(page)) return;
+  declining.add(page);
+  // Not the session the pictures use: this lasts only as long as its session does.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable', { enableUI: false });
+  await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'internal', hasUserVerification: true, isUserVerified: false },
+  });
 }

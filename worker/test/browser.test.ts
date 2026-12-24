@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, symlink } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { Browsers } from '../src/browsers.js';
+import type { BrowserAdapter } from '../src/marketplaces/adapter.js';
 import { FacebookAdapter } from '../src/marketplaces/facebook/index.js';
 import { LiveSignIn } from '../src/sign-in.js';
 import { type FakeFacebook, fakeFacebook } from './fake-facebook.js';
@@ -142,4 +145,46 @@ it('stops when aborted', async () => {
   await until(() => p.seen.live);
   p.signIn.abort();
   expect(await done).toBeNull();
+});
+
+it('turns passkeys down at once, so the page can offer something else', async () => {
+  // Signing in starts on one site and asks for the passkey on another, and then in a new window.
+  const server = createServer((req, res) => {
+    const { port } = server.address() as AddressInfo;
+    res.setHeader('content-type', 'text/html');
+    if (req.url === '/') return res.end(`<script>location = 'http://localhost:${port}/ask'</script>`);
+    res.end(`<title>asking</title><script>
+      const challenge = new Uint8Array(32);
+      const outcome = (p) => p.then(() => 'worked', (e) => e.name);
+      (async () => {
+        const saved = { type: 'public-key', id: new Uint8Array(32), transports: ['hybrid', 'internal'] };
+        const used = await outcome(navigator.credentials.get({ publicKey: { challenge, rpId: 'localhost', allowCredentials: [saved] } }));
+        const added = await outcome(navigator.credentials.create({ publicKey: { challenge, rp: { name: 'x' },
+          user: { id: challenge, name: 'x', displayName: 'x' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }] } }));
+        document.title = used + ' ' + added;
+      })();
+    </script>`);
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  const { port } = server.address() as AddressInfo;
+  const titles: string[] = [];
+  const stub: BrowserAdapter = {
+    id: 'stub',
+    jobTypes: [],
+    signInUrl: `http://127.0.0.1:${port}/`,
+    async signedInUser({ page }) {
+      titles.push(await page.title());
+      if (titles.at(-1) !== 'NotAllowedError NotAllowedError') return null;
+      if (page.context().pages().length > 1) return '1';
+      await page.context().newPage().then((p) => p.goto(`http://localhost:${port}/ask`));
+      return null;
+    },
+  };
+  const signIn: LiveSignIn = new LiveSignIn(stub, { live() {}, notice() {}, picture: () => signIn.ack() }, null, { width: 900, height: 640 });
+  const giveUp = setTimeout(() => signIn.abort(), 12_000);
+  const user = await browsers.use(randomUUID(), (c) => signIn.run(c));
+  clearTimeout(giveUp);
+  server.closeAllConnections();
+  server.close();
+  expect({ user, last: titles.at(-1) }).toEqual({ user: '1', last: 'NotAllowedError NotAllowedError' });
 });

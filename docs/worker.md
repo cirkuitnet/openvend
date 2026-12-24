@@ -14,6 +14,9 @@ real browser that is signed in as you. That browser runs in the `worker` contain
 If Facebook signs you out later, the account shows **Sign in again**. If it wants a security
 check, the account pauses and shows **Open Facebook**. Both open the same window.
 
+Passkeys don't work in that browser: they stay on your own devices. If Facebook asks for one, choose
+**Try another way** and use a code.
+
 On a phone you can switch to another app for a login code. The sign-in stays open for five minutes.
 
 ## What it does
