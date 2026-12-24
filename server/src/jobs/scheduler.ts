@@ -1,7 +1,11 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type { Database } from '../db/index.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
+import { nextBatchAt } from './pacing.js';
 import type { JobService } from './service.js';
+
+/** A first import whose batch failed for good tries again after this long. */
+const BATCH_RETRY_MS = 20 * 3600_000;
 
 /**
  * Periodic work: sale checks and imports per connected account at each marketplace's own
@@ -35,7 +39,7 @@ export class Scheduler {
     let enqueued = 0;
     const accounts = await this.db
       .selectFrom('marketplace_account')
-      .select(['id', 'marketplace', 'sales_checked_until', 'last_import_at', 'settings'])
+      .selectAll()
       .where('status', '=', 'connected')
       .execute();
     for (const a of accounts) {
@@ -57,8 +61,12 @@ export class Scheduler {
           if ((await this.jobs.enqueueForAccount(a.id, 'check_sales'))?.created) enqueued++;
         }
       }
-      if (importEvery > 0 && d.jobTypes.includes('import_listings')) {
-        if (due(a.last_import_at, last.import_listings, importEvery)) {
+      if (d.jobTypes.includes('import_listings')) {
+        // A first import in daily batches keeps going, however rarely regular imports run.
+        const batches = d.pacing && a.import_started_at && !a.import_finished_at;
+        const every = batches ? BATCH_RETRY_MS : importEvery;
+        if (batches && nextBatchAt(a, now)) continue;
+        if (every > 0 && due(a.last_import_at, last.import_listings, every)) {
           if ((await this.jobs.enqueueForAccount(a.id, 'import_listings', { priority: -1 }))?.created) enqueued++;
         }
       }

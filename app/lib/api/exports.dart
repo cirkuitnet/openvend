@@ -2,6 +2,7 @@
 
 export 'accounts/accounts_client.dart';
 export 'accounts/models/account.dart';
+export 'accounts/models/account_import_progress.dart';
 export 'accounts/models/account_status.dart';
 export 'accounts/models/create_account_request.dart';
 export 'accounts/models/executor.dart';
@@ -12,6 +13,7 @@ export 'accounts/models/marketplace.dart';
 export 'accounts/models/marketplace_auth.dart';
 export 'accounts/models/update_account_request.dart';
 export 'accounts/models/update_account_request_settings.dart';
+export 'accounts/models/update_account_request_settings_quiet_hours.dart';
 export 'accounts/models/update_account_request_status.dart';
 export 'alerts/alerts_client.dart';
 export 'alerts/models/alert.dart';

@@ -1,6 +1,9 @@
 import type { ExternalListingInput, ListingStatus, Money } from '@openvend/contract';
 import type { Page } from 'playwright';
 
+/** Facebook's error code for "Rate limit exceeded", inside a response that says 200. */
+const RATE_LIMITED = 1675004;
+
 type Json = Record<string, unknown>;
 
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -12,10 +15,15 @@ const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null 
  */
 export class ListingCollector {
   private readonly found = new Map<string, ExternalListingInput>();
+  /** Listings that changed since they were last taken, and when. */
+  private readonly changed = new Map<string, number>();
+  /** Set when Facebook refuses to go on. */
+  objection: string | null = null;
 
   listen(page: Page): void {
     page.on('response', (res) => {
       if (!res.url().includes('/api/graphql')) return;
+      if (res.status() === 429) this.objection = 'too many requests';
       void res.text().then(
         (t) => this.addGraphql(t),
         () => {},
@@ -42,6 +50,30 @@ export class ListingCollector {
     }
   }
 
+  get size(): number {
+    return this.found.size;
+  }
+
+  has(externalId: string): boolean {
+    return this.found.has(externalId);
+  }
+
+  /**
+   * Listings found or changed since the last call. Leaves out those from the last `settleMs`:
+   * a listing arrives in pieces, and the rest may be on its way.
+   */
+  take(settleMs = 0): ExternalListingInput[] {
+    const before = Date.now() - settleMs;
+    const ids = [...this.changed].filter(([, at]) => at <= before).map(([id]) => id);
+    for (const id of ids) this.changed.delete(id);
+    return ids.map((id) => this.found.get(id)!);
+  }
+
+  /** `take` again what couldn't be saved. */
+  putBack(listings: ExternalListingInput[]): void {
+    for (const l of listings) if (!this.changed.has(l.externalId)) this.changed.set(l.externalId, 0);
+  }
+
   get listings(): ExternalListingInput[] {
     return [...this.found.values()];
   }
@@ -52,6 +84,7 @@ export class ListingCollector {
       return;
     }
     if (!isObject(node)) return;
+    if (node.code === RATE_LIMITED || node.error === RATE_LIMITED) this.objection = 'too many requests';
     this.add(node);
     for (const v of Object.values(node)) this.walk(v);
   }
@@ -66,14 +99,17 @@ export class ListingCollector {
     const status = statusOf(o);
     const price = priceOf(o) ?? prev?.price;
     const photo = photoOf(o);
-    this.found.set(o.id, {
+    const next: ExternalListingInput = {
       externalId: o.id,
       url: `https://www.facebook.com/marketplace/item/${o.id}/`,
       status: status !== 'unknown' ? status : (prev?.status ?? 'unknown'),
       title: title.slice(0, 500),
       ...(price ? { price } : {}),
       photoUrls: photo ? [photo] : (prev?.photoUrls ?? []),
-    });
+    };
+    if (prev && JSON.stringify(prev) === JSON.stringify(next)) return;
+    this.found.set(o.id, next);
+    this.changed.set(o.id, Date.now());
   }
 }
 

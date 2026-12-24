@@ -4,7 +4,13 @@ import 'update_account_request_settings.dart';
 import 'update_account_request_status.dart';
 
 class UpdateAccountRequest {
-  const UpdateAccountRequest({this.label, this.status, this.settings, this.additionalProperties = const {}});
+  const UpdateAccountRequest({
+    this.label,
+    this.status,
+    this.settings,
+    this.listingEstimate,
+    this.additionalProperties = const {},
+  });
 
   factory UpdateAccountRequest.fromJson(Map<String, Object?> json) => UpdateAccountRequest(
     label: json.containsKey("label") ? json["label"] as String : null,
@@ -12,6 +18,7 @@ class UpdateAccountRequest {
     settings: json.containsKey("settings")
         ? UpdateAccountRequestSettings.fromJson(json["settings"] as Map<String, Object?>)
         : null,
+    listingEstimate: json.containsKey("listingEstimate") ? (value: json["listingEstimate"] as int?) : null,
     additionalProperties: {
       for (final entry in json.entries)
         if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -24,7 +31,9 @@ class UpdateAccountRequest {
 
   final UpdateAccountRequestSettings? settings;
 
-  static const _knownKeys = <String>{"label", "status", "settings"};
+  final ({int? value})? listingEstimate;
+
+  static const _knownKeys = <String>{"label", "status", "settings", "listingEstimate"};
 
   final Map<String, Object?> additionalProperties;
 
@@ -34,5 +43,6 @@ class UpdateAccountRequest {
     if (this.label != null) "label": this.label,
     if (this.status != null) "status": this.status?.toJson(),
     if (this.settings != null) "settings": this.settings?.toJson(),
+    if (this.listingEstimate case final record?) "listingEstimate": record.value,
   };
 }

@@ -5,6 +5,9 @@ import type { Config } from './config.js';
 import { errorText, log } from './log.js';
 import type { BrowserAdapter, PageContext } from './marketplaces/adapter.js';
 
+/** The server took the job back: it was cancelled, or its account paused. */
+class CalledOff extends Error {}
+
 const HEARTBEAT_MS = 60_000;
 /** The server normally holds an idle claim open; if it doesn't, still ask no more often than this. */
 const MIN_IDLE_MS = 1000;
@@ -12,6 +15,7 @@ const MIN_IDLE_MS = 1000;
 /** Claims jobs from the server's queue and runs them, one at a time. */
 export class JobLoop {
   private readonly stopping = new AbortController();
+  private visit: AbortController | null = null;
 
   constructor(
     private readonly config: Config,
@@ -23,6 +27,12 @@ export class JobLoop {
 
   stop(): void {
     this.stopping.abort();
+    this.visit?.abort(new AdapterError('transient', 'The worker was stopped.'));
+  }
+
+  /** End the current job early, and take it up again later. */
+  makeWay(): void {
+    this.visit?.abort(new AdapterError('transient', 'Interrupted by a sign-in.', { retryAfterSeconds: 600 }));
   }
 
   async start(): Promise<void> {
@@ -55,22 +65,45 @@ export class JobLoop {
 
   private async run(job: ClaimedJob): Promise<void> {
     const started = Date.now();
+    const visit = new AbortController();
+    this.visit = visit;
+    // Claimed just before the worker was stopped: hand it back.
+    if (this.stopping.signal.aborted) this.stop();
+    const callOff = (err: unknown) => {
+      if (err instanceof HttpError && err.status === 409) visit.abort(new CalledOff('called off'));
+    };
     const heartbeat = setInterval(() => {
-      this.post(`/${job.id}/heartbeat`, { extendSeconds: 300 }).catch(() => {});
+      this.post(`/${job.id}/heartbeat`, { extendSeconds: 300 }).catch(callOff);
     }, HEARTBEAT_MS);
+    const report: PageContext['report'] = async (listings, scanned) => {
+      try {
+        await this.post(`/${job.id}/progress`, { listings, scanned });
+        return true;
+      } catch (err) {
+        callOff(err);
+        log(`couldn't save progress: ${errorText(err)}`);
+        return false;
+      }
+    };
     try {
       const adapter = this.adapters.get(job.marketplace)!;
-      const result = await this.browsers.use(job.accountId, async (context) =>
-        perform(adapter, job, { context, page: context.pages()[0] ?? (await context.newPage()) }),
-      );
+      const result = await this.browsers.use(job.accountId, async (context) => {
+        visit.signal.throwIfAborted();
+        const page = context.pages()[0] ?? (await context.newPage());
+        return perform(adapter, job, { context, page, signal: visit.signal, report });
+      });
       await this.post(`/${job.id}/complete`, { result });
       log(`${job.type} on ${job.marketplace} done in ${Math.round((Date.now() - started) / 1000)}s`);
-    } catch (err) {
+    } catch (thrown) {
+      // Whatever broke when the visit was cut short, the reason is what cut it.
+      const err: unknown = visit.signal.aborted ? visit.signal.reason : thrown;
+      if (err instanceof CalledOff) return log(`${job.type} on ${job.marketplace} was called off`);
       const error = toJobError(err);
       log(`${job.type} on ${job.marketplace} failed: ${error.code}: ${error.message}`);
       await this.post(`/${job.id}/fail`, { error });
     } finally {
       clearInterval(heartbeat);
+      this.visit = null;
     }
   }
 
@@ -81,7 +114,7 @@ export class JobLoop {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(60_000),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 300)}`);
+    if (!res.ok) throw new HttpError(res.status, (await res.text()).slice(0, 300));
     return res;
   }
 
@@ -96,6 +129,15 @@ export class JobLoop {
       const timer = setTimeout(done, ms);
       signal.addEventListener('abort', done, { once: true });
     });
+  }
+}
+
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    text: string,
+  ) {
+    super(`HTTP ${status} ${text}`);
   }
 }
 

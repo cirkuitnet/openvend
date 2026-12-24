@@ -2,10 +2,12 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Services } from '../app.js';
 import { json } from '../db/index.js';
+import type { Account } from '../db/schema.js';
 import { HttpError, requireUser } from '../http/auth.js';
-import { AccountDto, ExecutorDto, IdParams, JobDto, Ok, toAccountDto, toJobDto } from '../http/dto.js';
+import { AccountDto, ExecutorDto, IdParams, type ImportProgress, JobDto, Ok, toAccountDto, toJobDto } from '../http/dto.js';
 import { resolveAlerts } from '../inventory/alerts.js';
 import { NotFoundError } from '../inventory/service.js';
+import { ASKED_FOR, afterQuiet, finishDate, nextBatchAt, pacingOf } from '../jobs/pacing.js';
 
 const MarketplaceDto = z.object({
   id: z.string(),
@@ -28,6 +30,10 @@ const ImportRunDto = z.object({
 const AccountSettings = z.object({
   salesPollMinutes: z.number().int().min(5).max(10_080).optional(),
   importPollMinutes: z.number().int().min(0).max(10_080).optional(),
+  /** Browser marketplaces: how many more listings the first import reads each day. */
+  listingsPerDay: z.number().int().min(50).max(2000).optional(),
+  /** Browser marketplaces: hours, server time, without visits. Null: none. */
+  quietHours: z.object({ from: z.number().int().min(0).max(23), to: z.number().int().min(0).max(23) }).nullable().optional(),
 });
 
 export const accountRoutes =
@@ -35,6 +41,51 @@ export const accountRoutes =
   async (app) => {
     const { db, registry, jobs } = s;
     app.addHook('preHandler', requireUser(db));
+
+    async function importProgress(a: Account): Promise<ImportProgress | null> {
+      const pacing = pacingOf(registry.get(a.marketplace), a);
+      if (!pacing || (!a.last_import_at && !a.import_started_at)) return null;
+      const now = new Date();
+      const { left } = await db
+        .selectFrom('job')
+        .select((eb) => eb.fn.countAll<string>().as('left'))
+        .where('type', '=', 'fetch_photo')
+        .where('marketplace', '=', a.marketplace)
+        .where('account_id', '=', a.id)
+        .where('status', 'in', ['queued', 'running'])
+        .executeTakeFirstOrThrow();
+      const photosLeft = Number(left);
+      const importing = !a.import_finished_at;
+      if (!importing && !photosLeft) return null;
+      const connected = a.status === 'connected';
+      const progress: ImportProgress = {
+        importing,
+        running: false,
+        scanned: a.import_scanned,
+        listingsPerDay: pacing.listingsPerDay,
+        nextAt: null,
+        finishAt: null,
+        photosLeft,
+        photosDoneAt:
+          photosLeft && connected ? new Date(now.getTime() + photosLeft * pacing.photoSeconds * 1000).toISOString() : null,
+      };
+      if (!importing || !connected) return progress;
+      const job = await db
+        .selectFrom('job')
+        .select(['status', 'run_after', 'payload', 'priority'])
+        .where('account_id', '=', a.id)
+        .where('type', '=', 'import_listings')
+        .where('status', 'in', ['queued', 'running'])
+        .executeTakeFirst();
+      progress.running = job?.status === 'running';
+      const due = job ? new Date(Math.max(job.run_after.getTime(), now.getTime())) : (nextBatchAt(a, now) ?? now);
+      const next = progress.running ? now : job && job.priority >= ASKED_FOR ? due : afterQuiet(pacing.quietHours, due);
+      const target = Number(job?.payload.maxListings ?? a.import_scanned + pacing.listingsPerDay);
+      if (!progress.running) progress.nextAt = next.toISOString();
+      progress.finishAt = finishDate(a, pacing.listingsPerDay, next, target)?.toISOString() ?? null;
+      return progress;
+    }
+    const accountDto = async (a: Account) => toAccountDto(a, await importProgress(a));
 
     app.get(
       '/marketplaces',
@@ -61,7 +112,7 @@ export const accountRoutes =
     app.get(
       '/accounts',
       { schema: { operationId: 'listAccounts', tags: ['accounts'], response: { 200: z.array(AccountDto) } } },
-      async () => (await db.selectFrom('marketplace_account').selectAll().orderBy('created_at').execute()).map(toAccountDto),
+      async () => Promise.all((await db.selectFrom('marketplace_account').selectAll().orderBy('created_at').execute()).map(accountDto)),
     );
 
     app.post(
@@ -101,6 +152,7 @@ export const accountRoutes =
             label: z.string().min(1).max(100).optional(),
             status: z.enum(['connected', 'paused']).optional(),
             settings: AccountSettings.optional(),
+            listingEstimate: z.number().int().positive().max(1_000_000).nullable().optional(),
           }),
           response: { 200: AccountDto },
         },
@@ -116,6 +168,7 @@ export const accountRoutes =
           .set({
             ...(req.body.label ? { label: req.body.label } : {}),
             ...(req.body.status ? { status: req.body.status, status_reason: null } : {}),
+            ...(req.body.listingEstimate !== undefined ? { listing_estimate: req.body.listingEstimate } : {}),
             ...(req.body.settings ? { settings: json({ ...current.settings, ...req.body.settings }) } : {}),
             updated_at: new Date(),
           })
@@ -124,8 +177,11 @@ export const accountRoutes =
           .executeTakeFirstOrThrow();
         if (req.body.status === 'connected') {
           await resolveAlerts(db, { kinds: ['auth_required', 'checkpoint'], accountId: a.id });
+        } else if (req.body.status === 'paused') {
+          // A visit that is under way stops within a minute, and picks up again on resume.
+          await s.queue.releaseAccount(a.id);
         }
-        return toAccountDto(a);
+        return accountDto(a);
       },
     );
 
@@ -167,7 +223,11 @@ export const accountRoutes =
           },
         },
         async (req) => {
-          const r = await jobs.enqueueForAccount(req.params.id, type, { priority: 5 });
+          const wait = type === 'import_listings' ? await jobs.importWaitsUntil(req.params.id) : null;
+          if (wait) {
+            throw new HttpError(409, "Today's part of the first import is done. The next one starts by itself tomorrow.");
+          }
+          const r = await jobs.enqueueForAccount(req.params.id, type, { priority: ASKED_FOR });
           if (!r) throw new HttpError(404, 'Account not found or marketplace cannot do this');
           return toJobDto(r.job);
         },

@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -16,6 +17,7 @@ import '../widgets/states.dart';
 import '../widgets/stickers.dart';
 import 'browser_connect.dart';
 import 'ebay_connect.dart';
+import 'import_progress.dart';
 
 class MarketplacesPage extends ConsumerWidget {
   const MarketplacesPage({super.key});
@@ -228,6 +230,7 @@ class _AccountCard extends ConsumerWidget {
                           : "Paused. OpenVend isn't watching this account for sales."),
                 ),
               ),
+            if (account.importProgress case final progress?) ImportProgressView(account, progress),
             const SizedBox(height: 14),
             Wrap(
               spacing: 8,
@@ -254,16 +257,18 @@ class _AccountCard extends ConsumerWidget {
                         _update(ref, const UpdateAccountRequest(status: UpdateAccountRequestStatus.connected)),
                   ),
                 if (connected) ...[
-                  AsyncButton(
-                    label: 'Import listings',
-                    kind: ButtonKind.outlined,
-                    onPressed: () => _queue(
-                      context,
-                      ref,
-                      () => api.importNow(id: account.id),
-                      'Import queued for ${account.label}.',
+                  // The first import goes on by itself, one part a day.
+                  if (!(account.importProgress?.importing ?? false))
+                    AsyncButton(
+                      label: 'Import listings',
+                      kind: ButtonKind.outlined,
+                      onPressed: () => _queue(
+                        context,
+                        ref,
+                        () => api.importNow(id: account.id),
+                        'Import queued for ${account.label}.',
+                      ),
                     ),
-                  ),
                   AsyncButton(
                     label: 'Check for sales',
                     kind: ButtonKind.outlined,
@@ -330,6 +335,18 @@ class _AccountSettingsDialogState extends ConsumerState<_AccountSettingsDialog> 
   late int _sales = _setting('salesPollMinutes') ?? widget.marketplace?.salesPollMinutes.toInt() ?? 10;
   late int _import = _setting('importPollMinutes') ?? widget.marketplace?.importPollMinutes.toInt() ?? 360;
 
+  late int _perDay = _setting('listingsPerDay') ?? 500;
+  late bool _quiet =
+      !widget.account.settings.containsKey('quietHours') || widget.account.settings['quietHours'] != null;
+
+  late final bool _wasQuiet = _quiet;
+
+  String get _quietHours {
+    final set = widget.account.settings['quietHours'] as Map?;
+    String clock(Object? hour) => DateFormat.j().format(DateTime(2000, 1, 1, hour! as int));
+    return 'No visits from ${clock(set?['from'] ?? 23)} to ${clock(set?['to'] ?? 7)}, except when you ask';
+  }
+
   int? _setting(String key) => (widget.account.settings[key] as num?)?.toInt();
 
   @override
@@ -346,15 +363,20 @@ class _AccountSettingsDialogState extends ConsumerState<_AccountSettingsDialog> 
       ? 'Every ${minutes == 60 ? 'hour' : '${minutes ~/ 60} hours'}'
       : 'Every $minutes minutes';
 
-  Widget _interval(String label, int value, List<int> options, void Function(int) onChanged) =>
-      DropdownButtonFormField<int>(
-        initialValue: value,
-        decoration: InputDecoration(labelText: label),
-        items: [
-          for (final m in ({...options, value}.toList()..sort())) DropdownMenuItem(value: m, child: Text(_every(m))),
-        ],
-        onChanged: (v) => setState(() => onChanged(v!)),
-      );
+  Widget _interval(
+    String label,
+    int value,
+    List<int> options,
+    void Function(int) onChanged, [
+    String Function(int) describe = _every,
+  ]) => DropdownButtonFormField<int>(
+    initialValue: value,
+    decoration: InputDecoration(labelText: label),
+    items: [
+      for (final m in ({...options, value}.toList()..sort())) DropdownMenuItem(value: m, child: Text(describe(m))),
+    ],
+    onChanged: (v) => setState(() => onChanged(v!)),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -371,7 +393,15 @@ class _AccountSettingsDialogState extends ConsumerState<_AccountSettingsDialog> 
               id: widget.account.id,
               body: UpdateAccountRequest(
                 label: _label.text.trim(),
-                settings: UpdateAccountRequestSettings(salesPollMinutes: _sales, importPollMinutes: _import),
+                settings: UpdateAccountRequestSettings(
+                  salesPollMinutes: _sales,
+                  importPollMinutes: _import,
+                  listingsPerDay: api ? null : _perDay,
+                  // Only when switched: someone may have set other hours through the API.
+                  quietHours: api || _quiet == _wasQuiet
+                      ? null
+                      : (value: _quiet ? const UpdateAccountRequestSettingsQuietHours(from: 23, to: 7) : null),
+                ),
               ),
             );
         ref.invalidate(accountsProvider);
@@ -380,6 +410,23 @@ class _AccountSettingsDialogState extends ConsumerState<_AccountSettingsDialog> 
         Field(_label, 'Name', required: true),
         _interval('Check for sales', _sales, api ? [5, 10, 30, 60] : [120, 240, 480, 1440], (v) => _sales = v),
         _interval('Import new listings', _import, [0, 360, 720, 1440, 10080], (v) => _import = v),
+        if (!api) ...[
+          if (widget.account.importProgress?.importing ?? false)
+            _interval(
+              'First import',
+              _perDay,
+              [250, 500, 1000],
+              (v) => _perDay = v,
+              (n) => 'Up to $n more listings a day',
+            ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Pause overnight'),
+            subtitle: Text(_quietHours),
+            value: _quiet,
+            onChanged: (v) => setState(() => _quiet = v),
+          ),
+        ],
       ],
     );
   }

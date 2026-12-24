@@ -11,8 +11,8 @@ export function startWorker(
 ): { stop(): Promise<void> } {
   const byId = new Map(adapters.map((a) => [a.id, a]));
   const browsers = new Browsers(config.profileDir, launch);
-  const live = new LiveLink(config, browsers, byId);
-  const jobs = new JobLoop(config, browsers, byId, () => live.busy);
+  const live = new LiveLink(config, browsers, byId, () => jobs.makeWay());
+  const jobs: JobLoop = new JobLoop(config, browsers, byId, () => live.busy);
   void live.start();
   void jobs.start();
   return {

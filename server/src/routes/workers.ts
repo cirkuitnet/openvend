@@ -1,4 +1,4 @@
-import { ClaimRequest, ClaimedJob, CompleteRequest, FailRequest, HeartbeatRequest } from '@openvend/contract';
+import { ClaimRequest, ClaimedJob, CompleteRequest, FailRequest, HeartbeatRequest, ProgressRequest } from '@openvend/contract';
 import type { FastifyPluginAsyncZod, ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Services } from '../app.js';
@@ -9,6 +9,7 @@ import { IdParams, Ok, WorkerDto, WorkerKindDto, toWorkerDto } from '../http/dto
 import { hashToken, newToken } from '../lib/crypto.js';
 import { raiseAlert } from '../inventory/alerts.js';
 import { NotFoundError } from '../inventory/service.js';
+import { isQuiet, pacingOf } from '../jobs/pacing.js';
 import { InvalidResultError } from '../jobs/service.js';
 
 const LEASE_SECONDS = 300;
@@ -112,6 +113,12 @@ export const workerRoutes =
         async (req) => toWorkerDto(req.worker!),
       );
 
+      async function quietAccounts(): Promise<string[]> {
+        const accounts = await db.selectFrom('marketplace_account').select(['id', 'marketplace', 'settings']).execute();
+        const now = new Date();
+        return accounts.filter((a) => isQuiet(pacingOf(registry.get(a.marketplace), a)?.quietHours ?? null, now)).map((a) => a.id);
+      }
+
       // Waiting workers would hold up a shutdown, so send them away; they ask again once the server is back.
       let closing = false;
       app.addHook('preClose', async () => {
@@ -150,6 +157,7 @@ export const workerRoutes =
               capabilities,
               accountIds: worker.account_ids,
               workerId: worker.id,
+              quietAccountIds: await quietAccounts(),
             });
             if (job) {
               const payload = await jobs.hydratePayload(job);
@@ -187,6 +195,26 @@ export const workerRoutes =
           const job = await queue.heartbeat(req.params.id, owner(req.worker!.id), req.body.extendSeconds);
           if (!job) throw new HttpError(409, 'Lease lost');
           return { leaseExpiresAt: job.lease_expires_at!.toISOString() };
+        },
+      );
+
+      w.post(
+        '/worker/jobs/:id/progress',
+        {
+          schema: {
+            operationId: 'workerJobProgress',
+            tags: ['worker protocol'],
+            description:
+              'Save part of a running import. 409 when the job was cancelled or its account paused: stop, and report nothing more.',
+            params: IdParams,
+            body: ProgressRequest,
+            response: { 200: Ok },
+          },
+        },
+        async (req) => {
+          const job = await ownedRunningJob(req.params.id, req.worker!.id);
+          if (!(await jobs.progress(job, owner(req.worker!.id), req.body))) throw new HttpError(409, 'Lease lost');
+          return { ok: true as const };
         },
       );
 

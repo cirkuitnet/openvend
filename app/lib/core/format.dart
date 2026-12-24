@@ -1,4 +1,5 @@
 import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart' show DateUtils;
 
 import 'api.dart';
 
@@ -23,6 +24,14 @@ String shortDate(DateTime d) {
 }
 
 String dateTime(DateTime d) => DateFormat.MMMd().add_jm().format(d.toLocal());
+
+/// "today", "tomorrow", "around Jan 4".
+String dayFromNow(DateTime d) {
+  final day = DateUtils.dateOnly(d.toLocal());
+  final days = DateUtils.dateOnly(DateTime.now()).difference(day).inHours;
+  if (days >= 0) return 'today';
+  return -days <= 25 ? 'tomorrow' : 'around ${shortDate(d)}';
+}
 
 String ago(DateTime d) {
   final diff = DateTime.now().difference(d);

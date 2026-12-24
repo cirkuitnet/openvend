@@ -11,6 +11,7 @@ import type { WebSocket } from 'ws';
 import type { Database } from '../db/index.js';
 import type { Account, Worker } from '../db/schema.js';
 import { resolveAlerts } from '../inventory/alerts.js';
+import { ASKED_FOR } from '../jobs/pacing.js';
 import type { JobService } from '../jobs/service.js';
 
 /** Long enough to switch apps on a phone for a login code, which drops the connection. */
@@ -223,7 +224,9 @@ export class SignInHub {
         .execute();
       await resolveAlerts(trx, { kinds: ['auth_required', 'checkpoint'], accountId: s.account.id });
     });
-    await this.jobs.enqueueForAccount(s.account.id, 'import_listings', { priority: 5 });
+    if (!(await this.jobs.importWaitsUntil(s.account.id))) {
+      await this.jobs.enqueueForAccount(s.account.id, 'import_listings', { priority: ASKED_FOR });
+    }
   }
 
   /** Browser profiles of accounts that are gone, or that moved to another worker. */

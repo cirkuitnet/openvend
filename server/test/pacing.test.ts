@@ -1,0 +1,189 @@
+import type { FastifyInstance } from 'fastify';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Services } from '../src/app.js';
+import { hashToken } from '../src/lib/crypto.js';
+import { afterQuiet, isQuiet } from '../src/jobs/pacing.js';
+import type { ServerJobRunner } from '../src/jobs/runner.js';
+import type { Scheduler } from '../src/jobs/scheduler.js';
+import { FetchMock, type TestDb, createTestDb, seedFacebookAccount, testApp, testServices } from './helpers.js';
+
+const HOUR = 3600_000;
+const night = { from: 23, to: 7 };
+let t: TestDb;
+let s: Services;
+let f: FetchMock;
+let app: FastifyInstance;
+let runner: ServerJobRunner;
+let scheduler: Scheduler;
+let accountId: string;
+const user = { authorization: 'Bearer ovs_user' };
+const worker = { authorization: 'Bearer ovw_worker' };
+
+beforeAll(async () => {
+  t = await createTestDb();
+  f = new FetchMock();
+  s = await testServices(t.db, f.fetch);
+  ({ app, runner, scheduler } = await testApp(s));
+  const u = await t.db.insertInto('app_user').values({ email: 'robin@example.com', name: 'Robin', password_hash: 'x' }).returning('id').executeTakeFirstOrThrow();
+  await t.db.insertInto('session').values({ user_id: u.id, token_hash: hashToken('ovs_user'), expires_at: new Date(Date.now() + HOUR * 1000) }).execute();
+  await t.db.insertInto('worker').values({ name: 'w', kind: 'browser', token_hash: hashToken('ovw_worker') }).execute();
+});
+afterAll(async () => {
+  await app.close();
+  await t.drop();
+});
+beforeEach(async () => {
+  for (const table of ['alert', 'import_run', 'job', 'listing', 'photo', 'item', 'marketplace_account'] as const) await t.db.deleteFrom(table).execute();
+  accountId = (await seedFacebookAccount(s)).id;
+  await set({ settings: JSON.stringify({ quietHours: null }) });
+});
+afterEach(() => vi.useRealTimers());
+
+const set = (values: object) => t.db.updateTable('marketplace_account').set(values).where('id', '=', accountId).execute();
+const account = () => t.db.selectFrom('marketplace_account').selectAll().where('id', '=', accountId).executeTakeFirstOrThrow();
+const listings = (from: number, to: number) =>
+  Array.from({ length: to - from }, (_, i) => ({ externalId: `L${from + i}`, status: 'active', title: `Nike shirt size M, number ${from + i}`, photoUrls: [`https://photos.example/${from + i}.jpg`] }));
+const post = async (path: string, payload: object = {}, headers = worker) => {
+  const res = await app.inject({ method: 'POST', url: `/api${path}`, headers, payload });
+  return { status: res.statusCode, body: res.body ? res.json() : null };
+};
+const claim = (type = 'import_listings') => post('/worker/jobs/claim', { capabilities: [{ marketplace: 'facebook', jobTypes: [type] }] });
+const shown = async () => (await app.inject({ url: '/api/accounts', headers: user })).json()[0];
+
+describe('quiet hours', () => {
+  it('span midnight', () => {
+    const at = (h: number, m = 0) => new Date(2026, 11, 24, h, m);
+    expect([22, 23, 0, 6, 7, 12].map((h) => isQuiet(night, at(h)))).toEqual([false, true, true, true, false, false]);
+    expect(isQuiet({ from: 1, to: 5 }, at(3))).toBe(true);
+    expect(isQuiet({ from: 1, to: 5 }, at(5))).toBe(false);
+    expect(isQuiet(null, at(3))).toBe(false);
+    expect(afterQuiet(night, at(23, 30))).toEqual(new Date(2026, 11, 25, 7));
+    expect(afterQuiet(night, at(2))).toEqual(at(7));
+    expect(afterQuiet(night, at(8))).toEqual(at(8));
+  });
+
+  it('hold back scheduled work, but not what a person asks for', async () => {
+    const h = new Date().getHours();
+    await set({ settings: JSON.stringify({ quietHours: { from: h, to: (h + 2) % 24 } }) });
+    await scheduler.tick();
+    expect((await claim()).status).toBe(204);
+    expect((await claim('check_sales')).status).toBe(204);
+    // The waiting job is moved up rather than doubled.
+    expect((await post(`/accounts/${accountId}/import`, {}, user)).status).toBe(200);
+    expect((await claim()).status).toBe(200);
+  });
+});
+
+describe('the first import', () => {
+  it('goes a batch further each day, shows when it will be done, and then reads everything', async () => {
+    await scheduler.tick();
+    await app.inject({ method: 'PATCH', url: `/api/accounts/${accountId}`, headers: user, payload: { listingEstimate: 1200 } });
+    const job = (await claim()).body;
+    expect(job.payload.maxListings).toBe(500);
+
+    // Saved on the way: items exist before the visit is over.
+    expect((await post(`/worker/jobs/${job.id}/progress`, { listings: listings(0, 100), scanned: 120 })).status).toBe(200);
+    expect(await t.db.selectFrom('item').select('id').execute()).toHaveLength(100);
+    const progress = (await shown()).importProgress;
+    expect(progress).toMatchObject({ importing: true, running: true, scanned: 120, listingsPerDay: 500, nextAt: null, photosLeft: 100 });
+    // This batch reads to 500, two more to go.
+    expect(Math.round((Date.parse(progress.finishAt) - Date.now()) / HOUR)).toBe(48);
+
+    expect((await post(`/worker/jobs/${job.id}/complete`, { result: { listings: listings(100, 101), scanned: 505, reachedEnd: false, complete: false } })).status).toBe(200);
+    const runs = await t.db.selectFrom('import_run').selectAll().execute();
+    expect(runs).toMatchObject([{ complete: false, stats: { seen: 505, createdItems: 101 } }]);
+
+    // Nobody gets a second batch today.
+    expect(await post(`/accounts/${accountId}/import`, {}, user)).toMatchObject({ status: 409, body: { message: expect.stringContaining('tomorrow') } });
+    await t.db.deleteFrom('job').where('type', '=', 'check_sales').execute();
+    await scheduler.tick(new Date(Date.now() + 10 * HOUR));
+    expect((await claim()).status).toBe(204);
+
+    // Tomorrow, even if regular imports are off.
+    await set({ last_import_at: new Date(Date.now() - 21 * HOUR), settings: JSON.stringify({ quietHours: null, importPollMinutes: 0 }) });
+    await t.db.updateTable('job').set({ created_at: new Date(Date.now() - 21 * HOUR) } as object).where('type', '=', 'import_listings').execute();
+    await scheduler.tick();
+    const second = (await claim()).body;
+    expect(second.payload.maxListings).toBe(1005);
+    await post(`/worker/jobs/${second.id}/complete`, { result: { listings: [], scanned: 700, reachedEnd: true, complete: false } });
+    const done = await account();
+    expect(done.import_finished_at).not.toBeNull();
+    // A full read is a sales check too.
+    expect(done.sales_checked_until).not.toBeNull();
+    expect((await shown()).importProgress).toMatchObject({ importing: false, photosLeft: 101 });
+
+    expect((await post(`/accounts/${accountId}/import`, {}, user)).status).toBe(200);
+    expect((await claim()).body.payload.maxListings).toBeUndefined();
+  });
+
+  it('keeps what it has when Facebook objects, and finishes the same batch after someone resumes', async () => {
+    await scheduler.tick();
+    const job = (await claim()).body;
+    await post(`/worker/jobs/${job.id}/progress`, { listings: listings(0, 50), scanned: 300 });
+    await post(`/worker/jobs/${job.id}/fail`, { error: { code: 'checkpoint', message: 'Facebook asked to slow down.' } });
+    expect(await account()).toMatchObject({ status: 'paused', import_scanned: 300 });
+    expect((await claim()).status).toBe(204);
+    // Photos wait too.
+    expect(await s.queue.claim({ executor: 'server', owner: 'x' })).toBeNull();
+    expect(await t.db.selectFrom('import_run').select('stats').execute()).toMatchObject([{ stats: { seen: 300, createdItems: 50 } }]);
+
+    await app.inject({ method: 'PATCH', url: `/api/accounts/${accountId}`, headers: user, payload: { status: 'connected' } });
+    expect((await claim()).body).toMatchObject({ id: job.id, payload: { maxListings: 500 } });
+  });
+
+  it('is called off by a pause', async () => {
+    await scheduler.tick();
+    const job = (await claim()).body;
+    await app.inject({ method: 'PATCH', url: `/api/accounts/${accountId}`, headers: user, payload: { status: 'paused' } });
+    expect((await post(`/worker/jobs/${job.id}/progress`, { listings: listings(0, 1), scanned: 1 })).status).toBe(409);
+    expect((await post(`/worker/jobs/${job.id}/heartbeat`, { extendSeconds: 60 })).status).toBe(409);
+    expect((await claim()).status).toBe(204);
+    expect(await t.db.selectFrom('item').select('id').execute()).toHaveLength(0);
+  });
+
+  it('still notices the same item listed twice when the two arrive in different batches', async () => {
+    await scheduler.tick();
+    const job = (await claim()).body;
+    const coat = (externalId: string) => ({ externalId, status: 'active', title: 'Pendleton red wool coat size L' });
+    await post(`/worker/jobs/${job.id}/progress`, { listings: [coat('a')], scanned: 1 });
+    await post(`/worker/jobs/${job.id}/progress`, { listings: [coat('b')], scanned: 2 });
+    expect(await t.db.selectFrom('listing').select(['external_id', 'link_state']).orderBy('external_id').execute()).toEqual([
+      { external_id: 'a', link_state: 'linked' },
+      { external_id: 'b', link_state: 'review' },
+    ]);
+  });
+});
+
+it('sales checks read only the top of the list', async () => {
+  await scheduler.tick();
+  expect((await claim('check_sales')).body.payload.maxListings).toBe(250);
+});
+
+it('downloads one photo at a time, spaced out, and takes a break when told to slow down', async () => {
+  await scheduler.tick();
+  const job = (await claim()).body;
+  await post(`/worker/jobs/${job.id}/progress`, { listings: listings(0, 5), scanned: 5 });
+  let status = 200;
+  f.on((r) => r.url.host === 'photos.example', () => new Response('jpeg', { status, headers: { 'content-type': 'image/jpeg' } }));
+  const asked = () => f.calls.filter((c) => c.url.host === 'photos.example').length;
+  // Let the runner's loop turn a few times.
+  const work = async () => {
+    runner.start();
+    await new Promise((r) => setTimeout(r, 500));
+    await runner.stop();
+  };
+  const later = (ms: number) => t.db.updateTable('job').set({ updated_at: new Date(Date.now() - ms) }).where('type', '=', 'fetch_photo').execute();
+  await work();
+  expect(asked()).toBe(1);
+  status = 429;
+  await later(16_000);
+  await work();
+  expect(asked()).toBe(2);
+  await later(60_000);
+  await work();
+  expect(asked()).toBe(2);
+  status = 200;
+  await later(61 * 60_000);
+  await work();
+  expect(asked()).toBe(3);
+});

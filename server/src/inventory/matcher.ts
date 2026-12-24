@@ -9,6 +9,11 @@ export interface MatchableItem {
   brand: string | null;
   size: string | null;
   price_cents: number | null;
+  /**
+   * Made from another listing in the same import. A shop is full of similar things ("Nike shirt
+   * M"), so only the same title suggests that one item was listed twice.
+   */
+  sameImport?: boolean;
 }
 
 export type MatchDecision =
@@ -113,7 +118,9 @@ export function decideMatch(listing: ExternalListing, items: readonly MatchableI
     const hit = items.find((i) => i.sku && i.sku.trim().toLowerCase() === sku);
     if (hit) return { kind: 'link', itemId: hit.id, reason: 'sku' };
   }
+  const title = normalizeText(listing.title);
   const candidates = items
+    .filter((i) => !i.sameImport || normalizeText(i.title) === title)
     .map((i) => scoreCandidate(listing, i))
     .filter((c) => c.score >= REVIEW_THRESHOLD)
     .sort((a, b) => b.score - a.score)

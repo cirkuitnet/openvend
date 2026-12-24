@@ -4,15 +4,17 @@ import {
   ImportListingsResult,
   type JobError,
   type MarketplaceJobType,
+  type ProgressRequest,
   MarketplaceJobType as JobTypeSchema,
 } from '@openvend/contract';
 import { z } from 'zod';
 import { type Database, json } from '../db/index.js';
-import type { Job } from '../db/schema.js';
+import type { ImportStats, Job } from '../db/schema.js';
 import { raiseAlert } from '../inventory/alerts.js';
 import type { Importer } from '../inventory/importer.js';
 import type { InventoryService } from '../inventory/service.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
+import { nextBatchAt, pacingOf } from './pacing.js';
 import type { JobQueue } from './queue.js';
 
 /** Re-read window for sale checks, so a sale reported slightly late isn't skipped. */
@@ -47,19 +49,29 @@ export class JobService {
   async hydratePayload(job: Job): Promise<Record<string, unknown>> {
     if (!job.account_id) return job.payload;
     let payload = job.payload;
+    const account = await this.db
+      .selectFrom('marketplace_account')
+      .selectAll()
+      .where('id', '=', job.account_id)
+      .executeTakeFirstOrThrow();
+    const pacing = pacingOf(this.registry.get(account.marketplace), account);
     if (job.type === 'import_listings') {
+      // The last attempt stopped halfway without saying so (a crash).
+      await this.closePartialRun(this.db, job);
       const known = await this.db
         .selectFrom('listing')
         .select('external_id')
         .where('account_id', '=', job.account_id)
         .execute();
       payload = { ...payload, accountId: job.account_id, knownExternalIds: known.map((k) => k.external_id) };
+      if (pacing && !account.import_finished_at) {
+        // A retry keeps its limit: it finishes today's batch rather than starting another.
+        payload = { ...payload, maxListings: job.payload.maxListings ?? account.import_scanned + pacing.listingsPerDay };
+        if (!account.import_started_at) {
+          await this.db.updateTable('marketplace_account').set({ import_started_at: new Date() }).where('id', '=', account.id).execute();
+        }
+      }
     } else if (job.type === 'check_sales') {
-      const account = await this.db
-        .selectFrom('marketplace_account')
-        .select('sales_checked_until')
-        .where('id', '=', job.account_id)
-        .executeTakeFirstOrThrow();
       const since = account.sales_checked_until
         ? new Date(account.sales_checked_until.getTime() - SALES_OVERLAP_MS)
         : new Date(Date.now() - INITIAL_SALES_LOOKBACK_MS);
@@ -74,12 +86,45 @@ export class JobService {
         accountId: job.account_id,
         since: since.toISOString(),
         activeExternalIds: active.map((a) => a.external_id),
+        ...(pacing ? { maxListings: pacing.salesCheckListings } : {}),
       };
     } else {
       return payload;
     }
     await this.db.updateTable('job').set({ payload: json(payload) }).where('id', '=', job.id).execute();
     return payload;
+  }
+
+  /** Save part of an import that is still running. Returns false if the caller lost its lease. */
+  async progress(job: Job, owner: string, part: ProgressRequest): Promise<boolean> {
+    return this.db.transaction().execute(async (trx) => {
+      const held = await trx
+        .selectFrom('job')
+        .selectAll()
+        .where('id', '=', job.id)
+        .where('type', '=', 'import_listings')
+        .where('status', '=', 'running')
+        .where('lease_owner', '=', owner)
+        .forUpdate()
+        .executeTakeFirst();
+      if (!held?.account_id) return false;
+      const stats = await this.importer.apply(
+        trx,
+        held.account_id,
+        { ...part, complete: false, reachedEnd: false },
+        { jobId: job.id, source: 'worker', partial: true, before: partialStats(held) },
+      );
+      await trx.updateTable('job').set({ result: json({ stats }), updated_at: new Date() }).where('id', '=', job.id).execute();
+      return true;
+    });
+  }
+
+  /** Put what an interrupted visit did in the import history. */
+  private async closePartialRun(db: Database, job: Job): Promise<void> {
+    const stats = partialStats(job);
+    if (job.type !== 'import_listings' || !job.account_id || !stats) return;
+    await this.importer.recordRun(db, job.account_id, job.id, false, stats);
+    await db.updateTable('job').set({ result: null }).where('id', '=', job.id).execute();
   }
 
   /** Validate and apply a result, then mark the job succeeded, all in one transaction. */
@@ -89,7 +134,7 @@ export class JobService {
       // Hold the job row first: a caller that lost its lease must not apply anything.
       const held = await trx
         .selectFrom('job')
-        .select('id')
+        .select(['id', 'result'])
         .where('id', '=', job.id)
         .where('status', '=', 'running')
         .where('lease_owner', '=', owner)
@@ -98,7 +143,7 @@ export class JobService {
       if (!held) return null;
       let stored: Record<string, unknown> = (rawResult ?? {}) as Record<string, unknown>;
       if (type.success && job.account_id) {
-        stored = await this.applyMarketplaceResult(trx, job, type.data, rawResult, source);
+        stored = await this.applyMarketplaceResult(trx, { ...job, result: held.result }, type.data, rawResult, source);
       }
       return this.queue.complete(job.id, owner, stored, trx);
     });
@@ -115,9 +160,9 @@ export class JobService {
     switch (type) {
       case 'import_listings': {
         const result = parse(ImportListingsResult, raw);
-        const stats = await this.importer.apply(trx, accountId, result, { jobId: job.id, source });
+        const stats = await this.importer.apply(trx, accountId, result, { jobId: job.id, source, before: partialStats(job) });
         // Keep the job row small: store the stats, not every listing.
-        return { complete: result.complete, count: result.listings.length, stats };
+        return { complete: result.complete, reachedEnd: result.reachedEnd, count: result.scanned ?? result.listings.length, stats };
       }
       case 'check_sales': {
         const result = parse(CheckSalesResult, raw);
@@ -161,6 +206,7 @@ export class JobService {
     return this.db.transaction().execute(async (trx) => {
       const failed = await this.queue.fail(job.id, owner, error, trx);
       if (!failed) return null;
+      await this.closePartialRun(trx, failed.job);
       await this.onFailure(trx, failed.job, error, failed.final);
       return failed.job;
     });
@@ -223,6 +269,15 @@ export class JobService {
     return reaped.length;
   }
 
+  /**
+   * When someone may ask for an import again. Null: any time. The first import of a paced
+   * marketplace does one batch a day, whoever asks.
+   */
+  async importWaitsUntil(accountId: string): Promise<Date | null> {
+    const account = await this.db.selectFrom('marketplace_account').selectAll().where('id', '=', accountId).executeTakeFirst();
+    return account && this.registry.get(account.marketplace)?.pacing ? nextBatchAt(account) : null;
+  }
+
   /** Queue a marketplace job for an account, routed to the right executor. */
   async enqueueForAccount(
     accountId: string,
@@ -247,6 +302,11 @@ export class JobService {
       dedupeKey: `${type === 'import_listings' ? 'import' : 'sales'}:${accountId}`,
     });
   }
+}
+
+/** What the parts of a running import have done so far. */
+function partialStats(job: Pick<Job, 'result'>): ImportStats | undefined {
+  return job.result?.stats as ImportStats | undefined;
 }
 
 function parse<S extends z.ZodType>(schema: S, raw: unknown): z.infer<S> {

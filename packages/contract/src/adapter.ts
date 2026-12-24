@@ -15,6 +15,18 @@ import type {
  */
 export type AdapterExecutor = 'server' | 'worker';
 
+/** Limits for marketplaces used through a browser, to keep the load on them small. */
+export interface Pacing {
+  /** The first import reads this many more listings each day until it has them all. */
+  listingsPerDay: number;
+  /** A sales check reads this many listings from the top. The regular import reads them all. */
+  salesCheckListings: number;
+  /** Wait this long between photo downloads. */
+  photoSeconds: number;
+  /** Hours of the day, server time, without visits. Work a person asks for still runs. */
+  quietHours: { from: number; to: number };
+}
+
 /** Static description of a marketplace. The server registers one per supported marketplace. */
 export interface MarketplaceDescriptor {
   id: string;
@@ -22,12 +34,14 @@ export interface MarketplaceDescriptor {
   executor: AdapterExecutor;
   /** Job types the adapter implements. */
   jobTypes: readonly MarketplaceJobType[];
-  /** How often to check for sales. Browser adapters should be slow to stay under the radar. */
+  /** How often to check for sales. Browser adapters should be slow: every check loads pages. */
   salesPollMinutes: number;
   /** How often to run a full import. 0 = only on demand. */
   importPollMinutes: number;
   /** Login model, shown in the UI: OAuth (connect button) or a browser session (worker/extension). */
   auth: 'oauth' | 'browser_session';
+  /** Set for browser marketplaces. */
+  pacing?: Pacing;
 }
 
 /**

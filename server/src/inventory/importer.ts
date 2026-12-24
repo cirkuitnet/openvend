@@ -22,17 +22,18 @@ export class Importer {
     trx: Database,
     accountId: string,
     result: ImportListingsResult,
-    opts: { jobId?: string | null; source: 'api' | 'worker' },
+    opts: {
+      jobId?: string | null;
+      source: 'api' | 'worker';
+      /** Totals of the parts of this run that were applied before. */
+      before?: ImportStats;
+      /** More of this run is to come. */
+      partial?: boolean;
+    },
   ): Promise<ImportStats> {
-    const stats: ImportStats = {
-      seen: 0,
-      updated: 0,
-      linkedBySku: 0,
-      createdItems: 0,
-      needsReview: 0,
-      ended: 0,
-      sold: 0,
-    };
+    const stats: ImportStats = opts.before
+      ? { ...opts.before }
+      : { seen: 0, updated: 0, linkedBySku: 0, createdItems: 0, needsReview: 0, ended: 0, sold: 0 };
     const account = await trx
       .selectFrom('marketplace_account')
       .selectAll()
@@ -45,7 +46,9 @@ export class Importer {
       existing.set(l.external_id, l);
     }
 
-    // Fuzzy candidates: unsold items without a live listing on this same account.
+    // Fuzzy candidates: unsold items without a live listing on this same account. A first import
+    // that takes days still compares with what it created itself: the same item may be listed twice.
+    const importingSince = account.import_finished_at ? null : account.import_started_at;
     const busy = new Set(
       [...existing.values()]
         .filter((l) => l.item_id && (l.status === 'active' || l.status === 'draft'))
@@ -54,10 +57,12 @@ export class Importer {
     const candidates: MatchableItem[] = (
       await trx
         .selectFrom('item')
-        .select(['id', 'sku', 'title', 'brand', 'size', 'price_cents'])
+        .select(['id', 'sku', 'title', 'brand', 'size', 'price_cents', 'created_at'])
         .where('status', 'in', ['active', 'draft'])
         .execute()
-    ).filter((i) => !busy.has(i.id));
+    )
+      .map((i) => ({ ...i, sameImport: busy.has(i.id) }))
+      .filter((i) => !i.sameImport || (importingSince && i.created_at >= importingSince));
 
     const seen = new Set<string>();
     for (const ext of result.listings) {
@@ -88,15 +93,21 @@ export class Importer {
       }
     }
 
+    const now = new Date();
+    if (result.scanned !== undefined) stats.seen = result.scanned;
     await trx
       .updateTable('marketplace_account')
-      .set({ last_import_at: new Date(), updated_at: new Date() })
+      .set({
+        updated_at: now,
+        import_scanned: Math.max(account.import_scanned, result.scanned ?? 0),
+        ...(opts.partial ? {} : { last_import_at: now }),
+        ...(!opts.partial && result.reachedEnd ? { import_finished_at: account.import_finished_at ?? now } : {}),
+        // Where a sale is a listing that turned "sold", reading every listing was a sales check too.
+        ...(!opts.partial && result.reachedEnd && opts.source === 'worker' ? { sales_checked_until: now } : {}),
+      })
       .where('id', '=', accountId)
       .execute();
-    await trx
-      .insertInto('import_run')
-      .values({ account_id: accountId, job_id: opts.jobId ?? null, complete: result.complete, stats: json(stats) })
-      .execute();
+    if (!opts.partial) await this.recordRun(trx, accountId, opts.jobId ?? null, result.complete, stats);
 
     if (stats.needsReview > 0) {
       await raiseAlert(trx, {
@@ -106,6 +117,10 @@ export class Importer {
       });
     }
     return stats;
+  }
+
+  async recordRun(trx: Database, accountId: string, jobId: string | null, complete: boolean, stats: ImportStats): Promise<void> {
+    await trx.insertInto('import_run').values({ account_id: accountId, job_id: jobId, complete, stats: json(stats) }).execute();
   }
 
   private async refresh(
@@ -181,7 +196,7 @@ export class Importer {
           .returning('id')
           .executeTakeFirstOrThrow();
         stats.linkedBySku++;
-        await this.inventory.fillMissingFromListing(trx, bySku.id, ext);
+        await this.inventory.fillMissingFromListing(trx, bySku.id, ext, base);
         if (bySku.status === 'sold' && ext.status === 'active') {
           await raiseAlert(trx, {
             kind: 'listing_for_sold_item',
@@ -207,10 +222,10 @@ export class Importer {
     if (decision.kind === 'link') {
       await trx.insertInto('listing').values({ ...base, item_id: decision.itemId, link_state: 'linked' }).execute();
       stats.linkedBySku++;
-      await this.inventory.fillMissingFromListing(trx, decision.itemId, ext);
+      await this.inventory.fillMissingFromListing(trx, decision.itemId, ext, base);
       return;
     }
-    const item = await this.inventory.createItem(trx, ext, ext.status);
+    const item = await this.inventory.createItem(trx, ext, ext.status, base);
     await trx.insertInto('listing').values({ ...base, item_id: item.id, link_state: 'linked' }).execute();
     stats.createdItems++;
     // Later listings in the same import may be the same item cross-posted twice.
@@ -221,6 +236,7 @@ export class Importer {
       brand: item.brand,
       size: item.size,
       price_cents: item.price_cents,
+      sameImport: true,
     });
   }
 }

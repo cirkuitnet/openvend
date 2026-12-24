@@ -160,6 +160,25 @@ export const toSaleDto = (s: SaleEvent): z.infer<typeof SaleDto> => ({
   cancelledAt: s.cancelled_at?.toISOString() ?? null,
 });
 
+// No id: the app's generator takes a nullable reference to a named schema for one that is never null.
+export const ImportProgressDto = z.object({
+  /** False once a visit has reached the end of the account's listings. */
+  importing: z.boolean(),
+  /** A visit is under way right now. */
+  running: z.boolean(),
+  /** Listings read so far, sold ones included. */
+  scanned: z.number().int(),
+  listingsPerDay: z.number().int(),
+  /** When the next visit starts, unless one is running. */
+  nextAt: nullableDate,
+  /** The day the last listing should be read. Null without an estimate of how many there are. */
+  finishAt: nullableDate,
+  /** Photos still to download, and when the last should be done. */
+  photosLeft: z.number().int(),
+  photosDoneAt: nullableDate,
+});
+export type ImportProgress = z.infer<typeof ImportProgressDto>;
+
 export const AccountDto = z.object({
   id: z.uuid(),
   marketplace: z.string(),
@@ -172,9 +191,13 @@ export const AccountDto = z.object({
   settings: z.record(z.string(), z.unknown()),
   salesCheckedUntil: nullableDate,
   lastImportAt: nullableDate,
+  /** About how many listings the account has, as told by a person. */
+  listingEstimate: z.number().int().nullable(),
+  /** The first import on a marketplace that is read slowly. Null when there is none, or it is done. */
+  importProgress: ImportProgressDto.nullable(),
   createdAt: date,
 }).meta({ id: 'Account' });
-export const toAccountDto = (a: Account): z.infer<typeof AccountDto> => ({
+export const toAccountDto = (a: Account, importProgress: ImportProgress | null = null): z.infer<typeof AccountDto> => ({
   id: a.id,
   marketplace: a.marketplace,
   label: a.label,
@@ -185,6 +208,8 @@ export const toAccountDto = (a: Account): z.infer<typeof AccountDto> => ({
   settings: a.settings,
   salesCheckedUntil: iso(a.sales_checked_until),
   lastImportAt: iso(a.last_import_at),
+  listingEstimate: a.listing_estimate,
+  importProgress,
   createdAt: a.created_at.toISOString(),
 });
 

@@ -2,6 +2,7 @@ import { type JobError, defaultRetryable } from '@openvend/contract';
 import { sql } from 'kysely';
 import { type Database, json } from '../db/index.js';
 import type { Executor, Job } from '../db/schema.js';
+import { ASKED_FOR } from './pacing.js';
 
 export interface EnqueueSpec {
   type: string;
@@ -30,6 +31,10 @@ export interface ClaimFilter {
   accountIds?: readonly string[] | null;
   /** The claiming worker: skips accounts whose login another worker holds. */
   workerId?: string;
+  /** Accounts in their quiet hours: only jobs a person asked for. */
+  quietAccountIds?: readonly string[];
+  /** Marketplaces whose last photo download was too recent for another. */
+  photosWaitFor?: readonly string[];
 }
 
 /** Backoff for retryable failures: 30s, 2m, 8m, 32m, ... capped at 6h. */
@@ -75,7 +80,13 @@ export class JobQueue {
       .where('dedupe_key', '=', spec.dedupeKey!)
       .where('status', 'in', ['queued', 'running'])
       .executeTakeFirst();
-    if (existing) return { job: existing, created: false };
+    if (existing) {
+      // Someone asks for what was already waiting its turn.
+      if (existing.status === 'queued' && (spec.priority ?? 0) > existing.priority) {
+        await db.updateTable('job').set({ priority: spec.priority! }).where('id', '=', existing.id).execute();
+      }
+      return { job: existing, created: false };
+    }
     // The other job finished between our insert and select; try once more.
     return this.enqueue(spec, db);
   }
@@ -111,6 +122,8 @@ export class JobQueue {
           ${filter.types ? sql`AND j.type = ANY(${[...filter.types]}::text[])` : sql``}
           ${filter.accountIds ? sql`AND j.account_id = ANY(${[...filter.accountIds]}::uuid[])` : sql``}
           ${filter.workerId ? sql`AND (a.worker_id IS NULL OR a.worker_id = ${filter.workerId})` : sql``}
+          ${filter.quietAccountIds?.length ? sql`AND (j.priority >= ${ASKED_FOR} OR j.account_id <> ALL(${[...filter.quietAccountIds]}::uuid[]))` : sql``}
+          ${filter.photosWaitFor?.length ? sql`AND NOT (j.type = 'fetch_photo' AND j.marketplace IS NOT NULL AND j.marketplace = ANY(${[...filter.photosWaitFor]}::text[]))` : sql``}
           ${
             filter.executor === 'worker'
               ? sql`AND NOT EXISTS (
@@ -224,6 +237,29 @@ export class JobQueue {
       RETURNING *
     `.execute(this.db);
     return result.rows;
+  }
+
+  /** Take running worker jobs of an account back, to run once it is resumed. The worker notices at its next call. */
+  async releaseAccount(accountId: string, db: Database = this.db): Promise<void> {
+    await db
+      .updateTable('job')
+      .set({ status: 'queued', attempts: sql`greatest(attempts - 1, 0)`, lease_owner: null, lease_expires_at: null, updated_at: new Date() })
+      .where('account_id', '=', accountId)
+      .where('executor', '=', 'worker')
+      .where('status', '=', 'running')
+      .execute();
+  }
+
+  /** Is it too soon for another photo from this marketplace? An hour's break when it asked us to slow down. */
+  async photosTooSoon(marketplace: string, everySeconds: number): Promise<boolean> {
+    const recent = await sql`
+      SELECT 1 FROM job
+      WHERE type = 'fetch_photo' AND marketplace = ${marketplace} AND attempts > 0
+        AND (updated_at > now() - make_interval(secs => ${everySeconds})
+          OR (updated_at > now() - interval '1 hour' AND error->>'code' = 'rate_limited'))
+      LIMIT 1
+    `.execute(this.db);
+    return recent.rows.length > 0;
   }
 
   async cancel(jobId: string): Promise<Job | null> {

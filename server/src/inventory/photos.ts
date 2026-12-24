@@ -71,7 +71,10 @@ export class PhotoStore {
       throw new AdapterError('transient', `Photo download failed: ${String(cause)}`, { cause });
     }
     if (res.status === 404 || res.status === 410) throw new AdapterError('not_found', `Photo is gone (${res.status})`);
-    if (res.status >= 500 || res.status === 429) throw new AdapterError('transient', `Photo host answered ${res.status}`);
+    if (res.status === 429) {
+      throw new AdapterError('rate_limited', 'The photo host asked to slow down', { retryAfterSeconds: 3600 });
+    }
+    if (res.status >= 500) throw new AdapterError('transient', `Photo host answered ${res.status}`);
     if (!res.ok) throw new AdapterError('error', `Photo host answered ${res.status}`);
     const type = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
     if (!isSupportedImageType(type)) throw new AdapterError('error', `Not an image: ${type || 'no content type'}`);

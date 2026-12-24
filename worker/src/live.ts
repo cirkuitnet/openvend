@@ -20,6 +20,8 @@ export class LiveLink {
     private readonly config: Config,
     private readonly browsers: Browsers,
     private readonly adapters: ReadonlyMap<string, BrowserAdapter>,
+    /** Someone is waiting to sign in, and there is one browser: a job in progress should make way. */
+    private readonly makeWay: () => void = () => {},
   ) {}
 
   /** Someone is signing in, or waiting for a browser to do so. */
@@ -134,6 +136,7 @@ export class LiveLink {
     );
     const active = { session, signIn };
     this.active = active;
+    this.makeWay();
     try {
       const user = await this.browsers.use(msg.accountId, (context) => signIn.run(context));
       // Only now, with the browser closed and the session on disk, can jobs use it.

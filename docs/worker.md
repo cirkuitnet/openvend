@@ -26,10 +26,35 @@ On a phone you can switch to another app for a login code. The sign-in stays ope
 | Import listings, detect sales | Yes. Opens "Your listings", scrolls, reads. Clicks nothing. |
 | Take a listing down | Not yet. When an item sells elsewhere, OpenVend raises an alert asking you to do it. |
 
-It checks for sales every 4 hours and imports once a day; change that per account under
-**Name and schedule**. Checking more often looks less like a person.
+Marketplaces may restrict accounts that use automation, and Facebook's terms don't allow it. The
+limits below keep the load small and stop when Facebook objects. They don't make it allowed. That
+risk is yours to weigh.
 
-Marketplaces may restrict accounts that use automation. That risk is yours to weigh.
+## Going easy on Facebook
+
+| | Default |
+|---|---|
+| First import | 500 more listings a day, until the end of the list. Each visit is saved as it goes. |
+| Sales check | Every 4 hours, the first 250 listings of the list |
+| Import after that | Once a day, the whole list. This also finds sales further down. |
+| Photos | One every 15 seconds, one at a time |
+| Quiet hours | 11 PM to 7 AM (time zone: `TZ` in `.env`). What you ask for yourself still runs. |
+
+Change the pace per account under **Name and schedule**.
+
+**The first import** shows its progress under the account. Facebook doesn't tell OpenVend how many
+listings there are, so enter a rough number to get a finish date. The page can only be read from
+the top: each day's visit scrolls past what it read before, and then goes further. Asking for
+another import the same day is refused.
+
+**A sale** of something below the first 250 listings is found by the daily import, so up to a day
+later. If you make imports rarer, those sales take longer to notice.
+
+**It stops** when Facebook shows a warning or a security check, says there were too many requests, or
+signs the account out. The account pauses, photo downloads included, and an alert asks you to look.
+Nothing runs until someone resumes it. Pausing an account by hand ends a visit within a minute.
+
+A visit makes way when someone needs the browser to sign in, and continues ten minutes later.
 
 ## Security
 

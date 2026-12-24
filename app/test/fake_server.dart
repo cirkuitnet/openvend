@@ -82,6 +82,8 @@ Map<String, Object?> accountJson([Map<String, Object?> changes = const {}]) => {
   'settings': <String, Object?>{},
   'salesCheckedUntil': null,
   'lastImportAt': null,
+  'listingEstimate': null,
+  'importProgress': null,
   'createdAt': _now,
   ...changes,
 };

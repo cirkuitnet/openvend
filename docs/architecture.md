@@ -69,8 +69,8 @@ lease. Marketplace job types, identical for every adapter:
 
 | Type | Payload | Result |
 |---|---|---|
-| `import_listings` | `accountId`, `knownExternalIds` | `listings: ExternalListing[]`, `complete` |
-| `check_sales` | `accountId`, `since`, `activeExternalIds` | `sales: ExternalSale[]`, `statusUpdates[]`, `checkedUntil` |
+| `import_listings` | `accountId`, `knownExternalIds`, `maxListings?` | `listings: ExternalListing[]`, `complete`, `scanned?`, `reachedEnd` |
+| `check_sales` | `accountId`, `since`, `activeExternalIds`, `maxListings?` | `sales: ExternalSale[]`, `statusUpdates[]`, `checkedUntil` |
 | `delist` | `accountId`, `listingId`, `externalId`, `url`, `reason`, `extra` | `outcome: ended / already_ended / sold` |
 
 Payload fields that must be fresh (known listing ids, the sales window) are filled in when
@@ -86,6 +86,20 @@ The scheduler queues `check_sales` and `import_listings` per connected account a
 marketplace's pace (eBay: sales 10 min, import 6 h; Facebook: 4 h and 24 h), overridable
 per account. Everything is deduplicated, so several server instances are safe.
 
+### Pacing
+
+A descriptor with `pacing` (Facebook) gets limits. `server/src/jobs/pacing.ts` holds the rules:
+
+- Until `import_finished_at` is set, an import may read `import_scanned + listingsPerDay` listings
+  from the top, and there is one a day whoever asks. A retry keeps its limit. The first visit that
+  reaches the end sets `import_finished_at`; later imports have no limit.
+- `/progress` applies part of an import at once, so an interrupted visit loses nothing.
+- In quiet hours, only jobs with priority 5 or more are handed out: a person asked for them.
+- Photo jobs carry their marketplace and account. The runner starts one only when the last was
+  `photoSeconds` ago, or an hour ago if the photo host answered 429.
+- Pausing an account takes its running worker jobs back. The worker gets a 409 at its next call and
+  closes the browser.
+
 ## Worker protocol
 
 Workers authenticate with a token from `POST /api/workers` (`ovw_...`), optionally limited
@@ -95,6 +109,7 @@ to certain accounts.
 POST /api/worker/jobs/claim      { capabilities: [{ marketplace, jobTypes }], waitSeconds }
                                  → 200 ClaimedJob | 204
 POST /api/worker/jobs/:id/heartbeat  { extendSeconds }
+POST /api/worker/jobs/:id/progress   { listings, scanned }   (imports: saves a part)
 POST /api/worker/jobs/:id/complete   { result }     (validated against the job type's schema)
 POST /api/worker/jobs/:id/fail       { error: { code, message, retryable?, retryAfterSeconds? } }
 ```
@@ -134,6 +149,7 @@ interface MarketplaceDescriptor {
   jobTypes: MarketplaceJobType[];
   salesPollMinutes: number; importPollMinutes: number;
   auth: 'oauth' | 'browser_session';
+  pacing?: Pacing;
 }
 
 interface MarketplaceActions<Ctx> {
@@ -159,4 +175,5 @@ the server doesn't care who did the work, and a marketplace can move from worker
 links automatically. Otherwise items are scored on title token overlap (Sørensen-Dice,
 reseller filler words like *NWT*, *EUC*, *vintage* dropped), brand, size and price. Scores
 ≥ 0.5 go to review with the top three candidates; below that, a new item is created.
+Listings from the same import are only compared by exact title: a shop is full of similar things.
 Fuzzy matches never link on their own, because a wrong link turns into a wrong delist.

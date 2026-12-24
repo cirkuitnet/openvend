@@ -19,6 +19,8 @@ export const ImportListingsPayload = z.object({
    * fetches for these and return summary fields only.
    */
   knownExternalIds: z.array(z.string()).default([]),
+  /** Stop after reading this many listings from the top of the list. Absent: read to the end. */
+  maxListings: z.number().int().positive().optional(),
 });
 export type ImportListingsPayload = z.infer<typeof ImportListingsPayload>;
 
@@ -28,6 +30,8 @@ export const CheckSalesPayload = z.object({
   since: z.iso.datetime({ offset: true }),
   /** Listings currently believed active, for adapters that detect sales by listing status. */
   activeExternalIds: z.array(z.string()).default([]),
+  /** Stop after reading this many listings from the top of the list. Absent: read to the end. */
+  maxListings: z.number().int().positive().optional(),
 });
 export type CheckSalesPayload = z.infer<typeof CheckSalesPayload>;
 
@@ -61,6 +65,13 @@ export const ImportListingsResult = z.object({
    * treat a known active listing that is missing from the result as ended.
    */
   complete: z.boolean(),
+  /** How many listings this visit read, counting those already sent with `/progress`. */
+  scanned: z.number().int().nonnegative().optional(),
+  /**
+   * False when the visit stopped before the end of the list: more listings are waiting for the
+   * next one. Weaker than `complete`, which also vouches that none were missed on the way.
+   */
+  reachedEnd: z.boolean().default(true),
 });
 export type ImportListingsResult = z.infer<typeof ImportListingsResult>;
 export type ImportListingsResultInput = z.input<typeof ImportListingsResult>;
@@ -183,6 +194,15 @@ export type ClaimedJob = z.infer<typeof ClaimedJob>;
 export const CompleteRequest = z.object({ result: z.record(z.string(), z.unknown()) });
 /** POST /api/worker/jobs/:id/fail */
 export const FailRequest = z.object({ error: JobError });
+/**
+ * POST /api/worker/jobs/:id/progress. Saves part of a long import, so an interrupted visit loses
+ * nothing and people can watch it move. Listings sent here can be left out of the result.
+ */
+export const ProgressRequest = z.object({
+  listings: z.array(ExternalListing).max(500),
+  scanned: z.number().int().nonnegative(),
+});
+export type ProgressRequest = z.infer<typeof ProgressRequest>;
 /** POST /api/worker/jobs/:id/heartbeat */
 export const HeartbeatRequest = z.object({
   /** Extend the lease by this many seconds from now. */

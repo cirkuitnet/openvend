@@ -84,6 +84,13 @@ export interface MarketplaceAccountTable {
   settings: JsonDefault<Record<string, unknown>>;
   sales_checked_until: Timestamp | null;
   last_import_at: Timestamp | null;
+  /** When the first import began, and when it first reached the end of the list. */
+  import_started_at: Timestamp | null;
+  import_finished_at: Timestamp | null;
+  /** The most listings a visit has read, sold ones included. The next one goes further. */
+  import_scanned: Generated<number>;
+  /** How many listings a person says there are, for the time estimate. */
+  listing_estimate: number | null;
   created_at: CreatedAt;
   updated_at: UpdatedAt;
 }

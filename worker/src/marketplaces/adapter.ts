@@ -1,9 +1,13 @@
-import type { MarketplaceActions, MarketplaceJobType } from '@openvend/contract';
+import type { ExternalListingInput, MarketplaceActions, MarketplaceJobType } from '@openvend/contract';
 import type { BrowserContext, Page } from 'playwright';
 
 export interface PageContext {
   context: BrowserContext;
   page: Page;
+  /** Aborted with an error to throw when the visit must stop: someone wants the browser, or the job was called off. */
+  signal?: AbortSignal;
+  /** Save part of an import. Resolves to false if that didn't work: send those listings again. */
+  report?(listings: ExternalListingInput[], scanned: number): Promise<boolean>;
 }
 
 /** A marketplace this worker can use through a browser. */

@@ -4,9 +4,9 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Browsers } from '../src/browsers.js';
-import type { BrowserAdapter } from '../src/marketplaces/adapter.js';
+import type { BrowserAdapter, PageContext } from '../src/marketplaces/adapter.js';
 import { FacebookAdapter } from '../src/marketplaces/facebook/index.js';
 import { LiveSignIn } from '../src/sign-in.js';
 import { type FakeFacebook, fakeFacebook } from './fake-facebook.js';
@@ -32,6 +32,8 @@ beforeEach(() => {
   fb.listings = [];
   fb.emptyText = true;
   fb.user = '1000123';
+  fb.onMore = null;
+  fb.asked.length = 0;
 });
 
 const until = async (ok: () => boolean) => {
@@ -119,13 +121,89 @@ it('shows the login page, passes input on, and notices the sign-in; jobs then re
 
   // No listings is an answer; a page we can't read is not.
   fb.listings = [];
-  expect(await run((ctx) => adapter.importListings(ctx, { accountId: account, knownExternalIds: [] }))).toEqual({ listings: [], complete: true });
+  expect(await run((ctx) => adapter.importListings(ctx, { accountId: account, knownExternalIds: [] }))).toEqual({ listings: [], scanned: 0, reachedEnd: true, complete: true });
   fb.emptyText = false;
   await expect(run((ctx) => adapter.importListings(ctx, { accountId: account, knownExternalIds: [] }))).rejects.toMatchObject({ code: 'error' });
 
   await browsers.forget(account);
   expect(await browsers.profiles()).toEqual([]);
   await expect(run((ctx) => adapter.importListings(ctx, { accountId: account, knownExternalIds: [] }))).rejects.toMatchObject({ code: 'auth_required' });
+});
+
+describe('an account with many listings', () => {
+  const account = randomUUID();
+  const titles = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => String(from + i + 1));
+  const run = <T>(f: (ctx: PageContext) => Promise<T>) =>
+    browsers.use(account, async (context) => {
+      await context.addCookies([
+        { name: 'c_user', value: '1000123', url: fb.origin },
+        { name: 'xs', value: 'secret', url: fb.origin },
+      ]);
+      return f({ context, page: context.pages()[0]! });
+    });
+  const importing = (extra: Partial<PageContext>, maxListings?: number) =>
+    run((ctx) => adapter.importListings({ ...ctx, ...extra }, { accountId: account, knownExternalIds: [], ...(maxListings ? { maxListings } : {}) }));
+
+  beforeEach(() => {
+    fb.listings = titles(0, 400).map((id) => ({ id, marketplace_listing_title: `Thing ${id}`, is_sold: id === '390', is_live: true }));
+  });
+
+  it('stops at the limit, saving on the way, and reads to the end without one', async () => {
+    const saved = new Set<string>();
+    let refuse = true;
+    const report: PageContext['report'] = async (part) => {
+      // A save that fails is made up for by the next one.
+      if (refuse) return (refuse = false);
+      for (const l of part) saved.add(l.externalId);
+      return true;
+    };
+    const part = await importing({ report }, 300);
+    expect(part).toMatchObject({ reachedEnd: false, complete: false });
+    expect(part.scanned).toBeGreaterThanOrEqual(300);
+    expect(part.scanned).toBeLessThanOrEqual(340);
+    expect(saved.size).toBeGreaterThan(0);
+    for (const l of part.listings) saved.add(l.externalId);
+    expect([...saved].sort()).toEqual(titles(0, part.scanned!).sort());
+
+    const all = await importing({});
+    expect(all).toMatchObject({ scanned: 400, reachedEnd: true, complete: false });
+  });
+
+  it('reads no further than a sales check needs', async () => {
+    const check = (activeExternalIds: string[], maxListings: number) =>
+      run((ctx) => adapter.checkSales(ctx, { accountId: account, since: new Date().toISOString(), activeExternalIds, maxListings }));
+    expect((await check(['5'], 250)).statusUpdates).toEqual([]);
+    expect(fb.asked).toEqual([]);
+    expect((await check(['5', '390'], 100)).statusUpdates).toEqual([]);
+    expect(Math.max(...fb.asked)).toBeLessThan(140);
+    expect((await check(['5', '390'], 1000)).statusUpdates).toEqual([{ externalId: '390', status: 'sold' }]);
+  });
+
+  it.each([
+    ['a refusal', 429],
+    ['an error in the data', JSON.stringify({ errors: [{ message: 'Rate limit exceeded', code: 1675004 }] })],
+  ])('stops for good at %s, keeping what it has', async (_, answer) => {
+    fb.onMore = (from) => (from >= 200 ? answer : undefined);
+    const saved = new Set<string>();
+    const report: PageContext['report'] = async (part) => {
+      for (const l of part) saved.add(l.externalId);
+      return true;
+    };
+    await expect(importing({ report })).rejects.toMatchObject({ code: 'checkpoint' });
+    expect(saved.size).toBeGreaterThanOrEqual(100);
+    // It doesn't ask again.
+    expect(fb.asked.filter((from) => from >= 200).length).toBeLessThanOrEqual(2);
+  });
+
+  it('makes way when told to', async () => {
+    const stop = new AbortController();
+    fb.onMore = (from) => {
+      if (from === 100) stop.abort(new Error('sign-in'));
+      return undefined;
+    };
+    await expect(importing({ signal: stop.signal })).rejects.toThrow('sign-in');
+    expect(Math.max(...fb.asked)).toBeLessThanOrEqual(140);
+  });
 });
 
 it('turns away a different user and lets the person try again', async () => {

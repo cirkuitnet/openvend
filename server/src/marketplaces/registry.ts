@@ -61,4 +61,5 @@ export const facebookDescriptor = {
   salesPollMinutes: 240,
   importPollMinutes: 1440,
   auth: 'browser_session',
+  pacing: { listingsPerDay: 500, salesCheckListings: 250, photoSeconds: 15, quietHours: { from: 23, to: 7 } },
 } as const satisfies MarketplaceDescriptor;

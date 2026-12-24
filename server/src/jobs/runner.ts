@@ -61,7 +61,11 @@ export class ServerJobRunner {
   private async tick(): Promise<void> {
     try {
       while (!this.stopped && this.running < this.concurrency) {
-        const job = await this.jobs.queue.claim({ executor: 'server', owner: this.owner, leaseSeconds: 600 });
+        const photosWaitFor: string[] = [];
+        for (const d of this.registry.list()) {
+          if (d.pacing && (await this.jobs.queue.photosTooSoon(d.id, d.pacing.photoSeconds))) photosWaitFor.push(d.id);
+        }
+        const job = await this.jobs.queue.claim({ executor: 'server', owner: this.owner, leaseSeconds: 600, photosWaitFor });
         if (!job) break;
         this.running++;
         const p = this.execute(job).finally(() => {

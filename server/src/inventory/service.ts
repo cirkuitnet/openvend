@@ -55,6 +55,9 @@ export interface CancelOutcome {
   relistOn: RelistTarget[];
 }
 
+/** Where a listing came from. */
+type ListingSource = Pick<Listing, 'marketplace' | 'account_id'>;
+
 /**
  * Inventory rules: what a sale does to an item and its other listings.
  *
@@ -539,7 +542,7 @@ export class InventoryService {
         .returningAll()
         .executeTakeFirst();
       if (!listing) throw new NotFoundError('listing');
-      await this.fillMissingFromListing(trx, itemId, listing.data as Partial<ExternalListing>);
+      await this.fillMissingFromListing(trx, itemId, listing.data as Partial<ExternalListing>, listing);
       await this.afterLink(trx, listing, item.status);
       await listingReviewed(trx, listing);
       return listing;
@@ -552,7 +555,7 @@ export class InventoryService {
       const listing = await trx.selectFrom('listing').selectAll().where('id', '=', listingId).forUpdate().executeTakeFirst();
       if (!listing) throw new NotFoundError('listing');
       if (listing.item_id) throw new ConflictError('Listing is already linked to an item');
-      const item = await this.createItem(trx, listing.data as unknown as ExternalListing, listing.status);
+      const item = await this.createItem(trx, listing.data as unknown as ExternalListing, listing.status, listing);
       const linked = await trx
         .updateTable('listing')
         .set({ item_id: item.id, link_state: 'linked', match_candidates: json([]), updated_at: new Date() })
@@ -598,7 +601,7 @@ export class InventoryService {
   }
 
   /** Create an item (and its photo records) from a marketplace listing. */
-  async createItem(trx: Database, ext: ExternalListing, status: ListingStatus): Promise<Item> {
+  async createItem(trx: Database, ext: ExternalListing, status: ListingStatus, from: ListingSource): Promise<Item> {
     const item = await trx
       .insertInto('item')
       .values({
@@ -616,12 +619,14 @@ export class InventoryService {
       })
       .returningAll()
       .executeTakeFirstOrThrow();
-    await this.addPhotosFromUrls(trx, item.id, ext.photoUrls ?? []);
+    await this.addPhotosFromUrls(trx, item.id, ext.photoUrls ?? [], from);
     return item;
   }
 
   /** Photo records (downloaded later by `fetch_photo` jobs) for a marketplace's photo URLs. */
-  private async addPhotosFromUrls(trx: Database, itemId: string, urls: readonly string[]): Promise<void> {
+  private async addPhotosFromUrls(trx: Database, itemId: string, urls: readonly string[], from: ListingSource): Promise<void> {
+    // Paced marketplaces: spaced out by the runner, and none while the account is paused.
+    const paced = this.registry.get(from.marketplace)?.pacing;
     for (const [position, url] of urls.entries()) {
       const photo = await trx
         .insertInto('photo')
@@ -633,6 +638,7 @@ export class InventoryService {
           type: 'fetch_photo',
           executor: 'server',
           payload: { photoId: photo.id },
+          ...(paced ? { marketplace: from.marketplace, accountId: from.account_id } : {}),
           itemId,
           priority: -5,
           dedupeKey: `photo:${photo.id}`,
@@ -646,7 +652,7 @@ export class InventoryService {
    * When a listing links to an existing item, fill in what the item is missing from the
    * listing: photos if it has none, and empty detail fields. Never overwrites anything.
    */
-  async fillMissingFromListing(trx: Database, itemId: string, ext: Partial<ExternalListing>): Promise<void> {
+  async fillMissingFromListing(trx: Database, itemId: string, ext: Partial<ExternalListing>, from: ListingSource): Promise<void> {
     const item = await trx.selectFrom('item').selectAll().where('id', '=', itemId).executeTakeFirst();
     if (!item) return;
     const set: ItemUpdate = {};
@@ -663,7 +669,7 @@ export class InventoryService {
       await trx.updateTable('item').set({ ...set, updated_at: new Date() }).where('id', '=', itemId).execute();
     }
     const hasPhoto = await trx.selectFrom('photo').select('id').where('item_id', '=', itemId).limit(1).executeTakeFirst();
-    if (!hasPhoto && ext.photoUrls?.length) await this.addPhotosFromUrls(trx, itemId, ext.photoUrls);
+    if (!hasPhoto && ext.photoUrls?.length) await this.addPhotosFromUrls(trx, itemId, ext.photoUrls, from);
   }
 
   async enqueueImport(trx: Database, accountId: string): Promise<void> {
