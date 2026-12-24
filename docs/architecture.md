@@ -52,7 +52,7 @@
 | `alert` | Things a human should see: `auth_required`, `checkpoint`, `import_review`, `delist_failed`, `manual_delist`, `double_sale`, `unmatched_sale`, `sale_cancelled`, ... The hook for push notifications. |
 | `worker` | Registered workers: hashed token, optional account scope, last seen. |
 | `ai_settings` | At most one row: provider, address, model, sealed API key, and which AI features are on. No row means off. |
-| `sku_settings` | Prefix for SKUs, and whether new items get one by themselves. |
+| `sku_settings` | Prefix for SKUs, and whether new items get one by themselves (no row: yes, with `OV-`). |
 | `app_user`, `session` | Household users; everyone shares one inventory. |
 
 ## The core loop

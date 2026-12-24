@@ -519,10 +519,10 @@ void main() {
           'sort': 'price_low',
         });
       await t.pumpApp(server);
-      await t.tap(find.byTooltip('Search in your own words'));
+      await t.tap(find.byTooltip('Search'));
       await t.pumpAndSettle();
       await enter(t, 'What you are looking for', 'old coats under 50');
-      await t.tap(find.text('Search'));
+      await t.tap(find.widgetWithText(FilledButton, 'Search'));
       await t.pumpAndSettle();
       Map<String, Object?> asked() => server.calls.lastWhere((c) => c.path == '/api/items').queryParameters;
       expect(asked(), containsPair('maxPriceCents', 5000));

@@ -113,13 +113,11 @@ describe('SKUs', () => {
     (await app.inject({ method: 'POST', url: '/api/items', headers: auth, payload: { title: 'New', sku } })).json().sku;
   const set = (payload: object, headers = auth) => app.inject({ method: 'PUT', url: '/api/sku-settings', headers, payload });
 
-  it('counts on from the highest number with the prefix, once switched on', async () => {
-    expect(await add()).toBeNull();
+  it('counts on from the highest number with the prefix, unless switched off', async () => {
     expect((await app.inject({ method: 'GET', url: '/api/sku-settings', headers: robin })).json()).toEqual({
-      prefix: 'OV-', automatic: false, next: 'OV-0013',
+      prefix: 'OV-', automatic: true, next: 'OV-0013',
     });
     expect((await set({ prefix: 'OV-', automatic: true }, robin)).statusCode).toBe(403);
-    await set({ prefix: 'OV-', automatic: true });
     expect(await add()).toBe('OV-0013');
     expect(await add('OV-mine')).toBe('OV-mine');
     // Saved at the same moment, they still get different numbers.
@@ -133,5 +131,6 @@ describe('SKUs', () => {
     // A barcode isn't a count.
     await add('B12345678901234567890');
     expect((await set({ prefix: 'B', automatic: false })).json().next).toBe('B0008');
+    expect(await add()).toBeNull();
   });
 });

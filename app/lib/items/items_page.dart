@@ -118,12 +118,7 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
                     _onSearch('');
                   },
                 ),
-              if (canAsk)
-                IconButton(
-                  tooltip: 'Search in your own words',
-                  icon: const Icon(Icons.auto_awesome_outlined),
-                  onPressed: _ask,
-                ),
+              if (canAsk) IconButton(tooltip: 'Search', icon: const Icon(Icons.auto_awesome_outlined), onPressed: _ask),
             ],
           ),
         ),

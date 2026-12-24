@@ -255,7 +255,7 @@ class _SmartSearchDialogState extends ConsumerState<SmartSearchDialog> {
 
   @override
   Widget build(BuildContext context) => FormDialog<void>(
-    title: 'Search in your own words',
+    title: 'Search',
     submitLabel: 'Search',
     onSubmit: () async {
       final found = await ref.read(apiProvider).ai.smartSearch(body: SmartSearchRequest(text: _text.text.trim()));

@@ -13,7 +13,7 @@ export interface SkuSettings {
 
 export async function skuSettings(db: Database): Promise<SkuSettings> {
   const row = await db.selectFrom('sku_settings').select(['prefix', 'automatic']).executeTakeFirst();
-  return row ?? { prefix: 'OV-', automatic: false };
+  return row ?? { prefix: 'OV-', automatic: true };
 }
 
 /** One above the highest number in use with this prefix. Starts at OV-0001. */
@@ -28,7 +28,7 @@ export async function nextSku(db: Database, prefix: string): Promise<string> {
   return prefix + String(BigInt(row?.n ?? 0) + 1n).padStart(DIGITS, '0');
 }
 
-/** The SKU for an item being created without one, if that is switched on. Items saved at once wait for each other. */
+/** The SKU for an item being created without one, unless that is switched off. Items saved at once wait for each other. */
 export async function automaticSku(trx: Database): Promise<string | null> {
   const { prefix, automatic } = await skuSettings(trx);
   if (!automatic) return null;
