@@ -30,6 +30,8 @@ docker compose logs server
 
 API docs: <http://localhost:2290/api/docs>.
 
+HTTPS and access from outside your home: [docs/remote-access.md](../docs/remote-access.md).
+
 ## Develop
 
 Needs Node 22+ and a Postgres you can create databases on.

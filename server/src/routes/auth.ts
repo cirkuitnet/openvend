@@ -1,4 +1,4 @@
-import type { FastifyReply } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { sql } from 'kysely';
 import { z } from 'zod';
@@ -6,6 +6,7 @@ import type { Services } from '../app.js';
 import type { Database } from '../db/index.js';
 import { HttpError, SESSION_COOKIE, bearerToken, requireAdmin, requireUser } from '../http/auth.js';
 import type { AppUser } from '../db/schema.js';
+import { LoginLimiter } from '../http/login-limiter.js';
 import { IdParams, Ok } from '../http/dto.js';
 import { NotFoundError } from '../inventory/service.js';
 import { setupCodeMatches } from '../lib/setup-code.js';
@@ -27,6 +28,8 @@ export const authRoutes =
   (s: Services): FastifyPluginAsyncZod =>
   async (app) => {
     const { db } = s;
+    const limiter = new LoginLimiter();
+    const publicUrl = s.config.PUBLIC_URL ? new URL(s.config.PUBLIC_URL) : null;
 
     async function requireAnotherAdmin(trx: Database, exceptId: string): Promise<void> {
       const other = await trx
@@ -39,7 +42,7 @@ export const authRoutes =
       if (!other) throw new HttpError(409, 'OpenVend needs at least one admin');
     }
 
-    async function startSession(userId: string, reply: FastifyReply): Promise<string> {
+    async function startSession(userId: string, req: FastifyRequest, reply: FastifyReply): Promise<string> {
       const token = newToken('ovs');
       await db
         .insertInto('session')
@@ -49,7 +52,10 @@ export const authRoutes =
           expires_at: new Date(Date.now() + s.config.SESSION_TTL_DAYS * 86_400_000),
         })
         .execute();
-      const secure = s.config.PUBLIC_URL?.startsWith('https://') ? '; Secure' : '';
+      // By request, not by PUBLIC_URL alone: browsers drop Secure cookies on http://, and the same
+      // server may also be opened by its address on the home network.
+      const https = req.protocol === 'https' || (publicUrl?.protocol === 'https:' && publicUrl.host === req.host);
+      const secure = https ? '; Secure' : '';
       reply.header(
         'set-cookie',
         `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${s.config.SESSION_TTL_DAYS * 86_400}${secure}`,
@@ -84,6 +90,7 @@ export const authRoutes =
         },
       },
       async (req, reply) => {
+        const succeeded = limiter.attempt(req.ip);
         const user = await db.transaction().execute(async (trx) => {
           // Serialize concurrent setup attempts.
           await sql`LOCK TABLE app_user IN EXCLUSIVE MODE`.execute(trx);
@@ -103,7 +110,8 @@ export const authRoutes =
             .returning(['id', 'email', 'name', 'is_admin'])
             .executeTakeFirstOrThrow();
         });
-        const token = await startSession(user.id, reply);
+        succeeded();
+        const token = await startSession(user.id, req, reply);
         return { token, user: toUserDto(user) };
       },
     );
@@ -119,6 +127,7 @@ export const authRoutes =
         },
       },
       async (req, reply) => {
+        const succeeded = limiter.attempt(req.ip, req.body.email);
         const user = await db
           .selectFrom('app_user')
           .selectAll()
@@ -130,7 +139,8 @@ export const authRoutes =
           user?.password_hash ?? 'scrypt$32768$8$1$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
         );
         if (!user || !ok) throw new HttpError(401, 'Wrong email or password');
-        const token = await startSession(user.id, reply);
+        succeeded();
+        const token = await startSession(user.id, req, reply);
         return { token, user: toUserDto(user) };
       },
     );
@@ -168,10 +178,12 @@ export const authRoutes =
       },
       async (req) => {
         const userId = req.user!.id;
+        const succeeded = limiter.attempt(req.ip, req.user!.email);
         const user = await db.selectFrom('app_user').select('password_hash').where('id', '=', userId).executeTakeFirstOrThrow();
         if (!(await verifyPassword(req.body.currentPassword, user.password_hash))) {
           throw new HttpError(403, 'Your current password is wrong');
         }
+        succeeded();
         const passwordHash = await hashPassword(req.body.newPassword);
         await db.transaction().execute(async (trx) => {
           await trx.updateTable('app_user').set({ password_hash: passwordHash }).where('id', '=', userId).execute();

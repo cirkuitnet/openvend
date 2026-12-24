@@ -36,8 +36,7 @@ Marketplaces may restrict accounts that use automation. That risk is yours to we
 - You type your password into the marketplace's own page. It passes through your OpenVend server
   to the worker, and neither stores or logs it. OpenVend never fills in a login form.
 - Over plain `http://`, what you type can be read by others on the same network, as with
-  OpenVend's own login. Use HTTPS (a reverse proxy that passes WebSockets) unless you trust
-  everyone on it.
+  OpenVend's own login. Use [HTTPS](remote-access.md) unless you trust everyone on it.
 - The signed-in session lives in the `worker-profiles` volume. Treat the volume like a password,
   and leave it out of backups you share. Disconnecting an account deletes its profile.
 - Everyone with a login on your OpenVend can start a sign-in. Nobody can open the browser of an

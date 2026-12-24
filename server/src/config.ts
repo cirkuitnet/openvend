@@ -9,8 +9,14 @@ const EnvSchema = z.object({
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   HOST: z.string().default('0.0.0.0'),
   PORT: z.coerce.number().int().positive().default(8080),
-  /** Base URL the browser uses to reach this server, e.g. https://openvend.home.lan. */
+  /** Base URL the browser uses to reach this server, e.g. https://openvend.example.com. */
   PUBLIC_URL: z.url().optional(),
+  /**
+   * Which peers may say who the client is (X-Forwarded-For, -Proto, -Host): addresses, CIDR ranges
+   * or loopback, linklocal, uniquelocal, separated by commas. The default covers a proxy on the
+   * same machine, Docker network or LAN. Everyone else's headers are ignored.
+   */
+  TRUSTED_PROXIES: z.string().min(1).default('loopback,linklocal,uniquelocal'),
 
   DATABASE_URL: z.string().min(1),
   /** Encrypts marketplace tokens at rest. Any string of 32+ characters; keep it stable. */

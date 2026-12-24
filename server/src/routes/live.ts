@@ -1,8 +1,7 @@
 import type { FastifyPluginAsyncZod, ZodTypeProvider } from 'fastify-type-provider-zod';
-import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { Services } from '../app.js';
-import { HttpError, requireUser, requireWorker } from '../http/auth.js';
+import { HttpError, requireSameOrigin, requireUser, requireWorker } from '../http/auth.js';
 import { IdParams } from '../http/dto.js';
 import { NotFoundError } from '../inventory/service.js';
 
@@ -11,17 +10,6 @@ export const liveRoutes =
   (s: Services): FastifyPluginAsyncZod =>
   async (plain) => {
     const app = plain.withTypeProvider<ZodTypeProvider>();
-
-    /**
-     * Browsers send cookies with cross-site WebSockets and apply no CORS to them, so another
-     * site could otherwise ride on the session.
-     */
-    const sameOrigin = async (req: FastifyRequest) => {
-      const origin = req.headers.origin;
-      if (!origin || s.config.NODE_ENV === 'development') return;
-      const allowed = [req.host, ...(s.config.PUBLIC_URL ? [new URL(s.config.PUBLIC_URL).host] : [])];
-      if (!URL.canParse(origin) || !allowed.includes(new URL(origin).host)) throw new HttpError(403, 'Wrong origin');
-    };
 
     app.get(
       '/accounts/:id/sign-in',
@@ -36,7 +24,7 @@ export const liveRoutes =
           }),
         },
         preHandler: [
-          sameOrigin,
+          requireSameOrigin(s.config),
           requireUser(s.db),
           async (req) => {
             const account = await s.db

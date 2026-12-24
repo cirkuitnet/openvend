@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { Config } from '../config.js';
 import type { Database } from '../db/index.js';
 import type { Account, AppUser, Worker } from '../db/schema.js';
 import { hashToken } from '../lib/crypto.js';
@@ -34,6 +35,23 @@ export function bearerToken(req: FastifyRequest): string | null {
     }
   }
   return null;
+}
+
+/**
+ * Refuse requests another website makes from the user's browser. SameSite cookies don't cover
+ * this alone: other subdomains count as the same site, and WebSockets get no CORS check.
+ */
+export function requireSameOrigin(config: Pick<Config, 'NODE_ENV' | 'PUBLIC_URL'>) {
+  const publicHost = config.PUBLIC_URL ? new URL(config.PUBLIC_URL).host : null;
+  return async (req: FastifyRequest): Promise<void> => {
+    const origin = req.headers.origin;
+    // Only browsers send it. In development the app runs on another port.
+    if (origin === undefined || config.NODE_ENV === 'development') return;
+    const host = URL.canParse(origin) ? new URL(origin).host : null;
+    if (!host || (host !== req.host && host !== publicHost)) {
+      throw new HttpError(403, 'Wrong origin. If OpenVend is behind a proxy, set PUBLIC_URL to the address you open.');
+    }
+  };
 }
 
 /** preHandler: an app user (session token in the Authorization header or the cookie). */

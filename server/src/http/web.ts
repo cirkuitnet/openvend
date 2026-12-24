@@ -19,8 +19,6 @@ export async function serveWebApp(app: FastifyInstance, webDir: string): Promise
     cacheControl: false,
     setHeaders(reply) {
       reply.header('cache-control', 'no-cache');
-      reply.header('x-content-type-options', 'nosniff');
-      reply.header('content-security-policy', "frame-ancestors 'none'");
     },
   });
   app.setNotFoundHandler((req, reply) => {

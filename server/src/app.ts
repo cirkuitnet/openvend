@@ -12,7 +12,7 @@ import {
 } from 'fastify-type-provider-zod';
 import type { Config } from './config.js';
 import type { Database } from './db/index.js';
-import { HttpError } from './http/auth.js';
+import { HttpError, requireSameOrigin } from './http/auth.js';
 import { openApiTransformObject } from './http/openapi.js';
 import { serveWebApp } from './http/web.js';
 import { Importer } from './inventory/importer.js';
@@ -95,7 +95,7 @@ export async function buildApp(services: Services): Promise<{
   const { config } = services;
   const app = Fastify({
     logger: config.LOG_LEVEL === 'silent' ? false : { level: config.LOG_LEVEL },
-    trustProxy: true,
+    trustProxy: config.TRUSTED_PROXIES,
     bodyLimit: 5 * 1024 * 1024,
   }).withTypeProvider<ZodTypeProvider>();
 
@@ -124,6 +124,18 @@ export async function buildApp(services: Services): Promise<{
     if (status && status < 500) return reply.code(status).send({ error: 'http', message: err.message });
     req.log.error({ err }, 'request failed');
     return reply.code(500).send({ error: 'internal', message: 'Internal error' });
+  });
+
+  const sameOrigin = requireSameOrigin(config);
+  app.addHook('onRequest', async (req, reply) => {
+    reply.headers({
+      'x-content-type-options': 'nosniff',
+      'x-robots-tag': 'noindex',
+      'referrer-policy': 'same-origin',
+      'content-security-policy': "frame-ancestors 'none'",
+    });
+    // A token in the header can't come from a tricked browser.
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !req.headers.authorization) await sameOrigin(req);
   });
 
   await app.register(multipart, { limits: { fileSize: MAX_PHOTO_BYTES, files: 20 } });

@@ -20,7 +20,7 @@ services:
       - uploads:/data/uploads
       - worker-token:/data/worker
     ports:
-      # LAN only by default. Put a reverse proxy with HTTPS in front for anything wider.
+      # This machine only by default. For access from outside, see docs/remote-access.md.
       - "${BIND_ADDRESS:-127.0.0.1}:${OPENVEND_PORT:-2290}:8080"
     depends_on:
       db:
@@ -71,6 +71,17 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    restart: unless-stopped
+
+  # HTTPS and access from outside through a Cloudflare Tunnel, without opening ports on the router.
+  # Off unless COMPOSE_PROFILES=tunnel is in .env. See docs/remote-access.md.
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: [tunnel]
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    mem_limit: 256m
     restart: unless-stopped
 
 volumes:
