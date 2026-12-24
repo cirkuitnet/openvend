@@ -18,7 +18,7 @@ List an item once and track it across eBay, Facebook Marketplace, Poshmark, Vint
 | Server: inventory, job queue, worker protocol, REST API | Working, tested |
 | eBay (official API): import, sale detection, delist | Working against mocks; sandbox testing next. Setup: [docs/ebay.md](docs/ebay.md) |
 | Import from marketplaces, with matching to existing items | Working |
-| Facebook Marketplace (browser worker) | Feasibility spike running (`spike/facebook`) |
+| Facebook Marketplace (browser worker) | Sign-in inside the web app, import and sale detection built, tested against a stand-in only. Can't delist yet. Setup: [docs/worker.md](docs/worker.md) |
 | Web app (Flutter): first-run setup, inventory, import review, alerts, marketplaces, workers, users | Working |
 | iPhone and Android app (same code) | Not started |
 | Poshmark, Vinted, ... | Not started |
@@ -28,9 +28,10 @@ List an item once and track it across eBay, Facebook Marketplace, Poshmark, Vint
 ```
 app/                 Flutter app; the server serves its web build at /
 server/              REST API, inventory, job queue, API-based adapters (eBay)
+worker/              browser worker for marketplaces without an API (Facebook)
 packages/contract/   job contract + adapter interface shared with workers and the extension
-docs/                architecture.md, ebay.md
-compose.yaml         app, server and Postgres
+docs/                architecture.md, ebay.md, worker.md
+compose.yaml         app, server, worker and Postgres
 ```
 
 Run it: [server/README.md](server/README.md). How it fits together: [docs/architecture.md](docs/architecture.md).

@@ -7,6 +7,7 @@ import type { Job } from '../db/schema.js';
 import { HttpError, requireAdmin, requireWorker } from '../http/auth.js';
 import { IdParams, Ok, WorkerDto, WorkerKindDto, toWorkerDto } from '../http/dto.js';
 import { hashToken, newToken } from '../lib/crypto.js';
+import { raiseAlert } from '../inventory/alerts.js';
 import { NotFoundError } from '../inventory/service.js';
 import { InvalidResultError } from '../jobs/service.js';
 
@@ -69,6 +70,22 @@ export const workerRoutes =
           .where('revoked_at', 'is', null)
           .executeTakeFirst();
         if (!r.numUpdatedRows) throw new NotFoundError('worker');
+        s.signIns.workerRevoked(req.params.id);
+        // The logins it held went with it.
+        const orphans = await db
+          .updateTable('marketplace_account')
+          .set({
+            worker_id: null,
+            status: 'needs_auth',
+            status_reason: 'The worker that was signed in to this account was removed. Sign in again to use another one.',
+            updated_at: new Date(),
+          })
+          .where('worker_id', '=', req.params.id)
+          .returning(['id', 'label'])
+          .execute();
+        for (const a of orphans) {
+          await raiseAlert(db, { kind: 'auth_required', message: `${a.label} needs you to sign in again.`, accountId: a.id });
+        }
         return { ok: true as const };
       },
     );
@@ -77,7 +94,7 @@ export const workerRoutes =
 
     await app.register(async (plain) => {
       const w = plain.withTypeProvider<ZodTypeProvider>();
-      w.addHook('preHandler', requireWorker(db));
+      w.addHook('preHandler', requireWorker(db, s.bundledWorkerHash));
       const owner = (id: string) => `worker:${id}`;
 
       async function ownedRunningJob(jobId: string, workerId: string): Promise<Job> {
@@ -126,6 +143,7 @@ export const workerRoutes =
               leaseSeconds: LEASE_SECONDS,
               capabilities,
               accountIds: worker.account_ids,
+              workerId: worker.id,
             });
             if (job) {
               const payload = await jobs.hydratePayload(job);

@@ -1,5 +1,10 @@
+import 'dart:ui' show PointerDeviceKind;
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:openvend/admin/live_sign_in.dart';
+import 'package:openvend/core/api.dart';
 
 import 'fake_server.dart';
 
@@ -131,9 +136,12 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Add worker'));
     await t.pumpAndSettle();
-    await enter(t, 'Name', 'laptop');
-    await t.tap(find.text('Browser extension'));
+    expect(find.widgetWithText(TextFormField, 'Browser worker'), findsOneWidget);
+    await t.tap(find.widgetWithText(RadioListTile<WorkerKind>, 'Browser extension'));
     await t.pumpAndSettle();
+    // The suggested name follows the kind.
+    expect(find.widgetWithText(TextFormField, 'Browser extension'), findsOneWidget);
+    await enter(t, 'Name', 'laptop');
     server.on('POST /api/workers', {
       'token': 'ovw_secret',
       'worker': {
@@ -151,6 +159,114 @@ void main() {
     await t.pumpAndSettle();
     expect(server.sent('POST /api/workers'), containsPair('kind', 'extension'));
     expect(find.text('ovw_secret'), findsOneWidget);
+  });
+
+  group('connecting Facebook', () {
+    const facebook = {
+      'id': 'facebook',
+      'displayName': 'Facebook Marketplace',
+      'executor': 'worker',
+      'auth': 'browser_session',
+      'jobTypes': <Object?>['import_listings'],
+      'salesPollMinutes': 240,
+      'importPollMinutes': 1440,
+    };
+    final pending = accountJson({
+      'marketplace': 'facebook',
+      'label': "Sam's Facebook",
+      'externalUserId': null,
+      'status': 'needs_auth',
+    });
+    late FakeLive live;
+
+    Future<void> connect(WidgetTester t) async {
+      live = FakeLive();
+      server
+        ..on('GET /api/marketplaces', [facebook])
+        ..on('GET /api/accounts', <Object?>[])
+        ..on('GET /api/workers', <Object?>[])
+        ..on('POST /api/accounts', pending);
+      await t.pumpApp(server, live: live);
+      await t.tap(find.text('Marketplaces'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Connect'));
+      await t.pumpAndSettle();
+      expect(find.widgetWithText(TextFormField, "Sam's Facebook"), findsOneWidget);
+      await t.tap(find.text('Continue'));
+      for (var i = 0; i < 4; i++) {
+        await t.pump(const Duration(milliseconds: 500));
+      }
+      expect(server.sent('POST /api/accounts'), {'marketplace': 'facebook', 'label': "Sam's Facebook"});
+      expect(live.uris.single.path, '/api/accounts/$accountId/sign-in');
+      expect(int.parse(live.uris.single.queryParameters['width']!), greaterThan(800));
+    }
+
+    testWidgets('fills in the name and signs in inside the app', (t) async {
+      await connect(t);
+      live.tell({'type': 'status', 'status': 'waiting_for_worker'});
+      await t.pump();
+      await t.pump();
+      expect(find.text('docker compose up -d worker'), findsOneWidget);
+
+      live.tell({'type': 'status', 'status': 'live'});
+      final jpeg = await t.runAsync(() => picture(1000, 600));
+      live.toApp.add(jpeg);
+      // Decoding the picture takes real time.
+      for (var i = 0; i < 40 && live.sent.isEmpty; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await t.pump();
+      }
+      expect(live.sent, [
+        {'type': 'ack'},
+      ]);
+      live.sent.clear();
+
+      // The page is centered in the view. A click in its middle is a click in the page's middle.
+      await t.tapAt(t.getCenter(find.bySemanticsLabel('Facebook sign-in page')), kind: PointerDeviceKind.mouse);
+      await t.pump();
+      final down = live.sent.map((m) => m['input']! as Map).firstWhere((i) => i['action'] == 'down');
+      expect(down['x'], closeTo(500, 1));
+      expect(down['y'], closeTo(300, 1));
+      live.sent.clear();
+
+      // Typing, a correction, and keys that aren't text.
+      final field = find.descendant(of: find.byType(LiveBrowserView), matching: find.byType(TextField));
+      final before = t.widget<TextField>(field).controller!.text;
+      t.testTextInput.updateEditingValue(TextEditingValue(text: '${before}sam!'));
+      t.testTextInput.updateEditingValue(TextEditingValue(text: '${before}sa'));
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(live.sent.map((m) => m['input']), [
+        {'type': 'text', 'text': 'sam!'},
+        {'type': 'key', 'key': 'Backspace', 'modifiers': <Object?>[]},
+        {'type': 'key', 'key': 'Backspace', 'modifiers': <Object?>[]},
+        {'type': 'key', 'key': 'Enter', 'modifiers': <Object?>[]},
+      ]);
+
+      // A dropped connection picks up where it was.
+      await live.drop();
+      await t.pump(const Duration(seconds: 2));
+      expect(live.uris, hasLength(2));
+
+      server.on('GET /api/accounts', [
+        {...pending, 'status': 'connected', 'externalUserId': '1000123'},
+      ]);
+      live.tell({'type': 'signed_in'});
+      await t.pumpAndSettle();
+      expect(find.byType(LiveBrowserView), findsNothing);
+      expect(find.text("Sam's Facebook is connected. Importing its listings."), findsOneWidget);
+      expect(find.text('Connected'), findsOneWidget);
+    });
+
+    testWidgets('leaves nothing behind when cancelled', (t) async {
+      await connect(t);
+      server.on('DELETE /api/accounts/$accountId', {'ok': true});
+      await t.tap(find.text('Cancel'));
+      await t.pumpAndSettle();
+      expect(live.sent, [
+        {'type': 'cancel'},
+      ]);
+      expect(server.calls.map((c) => '${c.method} ${c.path}'), contains('DELETE /api/accounts/$accountId'));
+    });
   });
 
   testWidgets('a phone gets the bottom bar, and only admins see users and workers', (t) async {

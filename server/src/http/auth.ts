@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Database } from '../db/index.js';
-import type { AppUser, Worker } from '../db/schema.js';
+import type { Account, AppUser, Worker } from '../db/schema.js';
 import { hashToken } from '../lib/crypto.js';
 
 export const SESSION_COOKIE = 'ov_session';
@@ -9,6 +9,8 @@ declare module 'fastify' {
   interface FastifyRequest {
     user: Pick<AppUser, 'id' | 'email' | 'name' | 'is_admin'> | null;
     worker: Worker | null;
+    /** Loaded by the sign-in route before it upgrades to a WebSocket. */
+    account: Account | null;
   }
 }
 
@@ -64,17 +66,22 @@ export function requireAdmin(db: Database) {
 }
 
 /** preHandler: a browser worker or extension (worker token). */
-export function requireWorker(db: Database) {
+export function requireWorker(db: Database, bundledHash: string | null) {
   return async (req: FastifyRequest, _reply: FastifyReply): Promise<void> => {
     const token = bearerToken(req);
     if (!token || !token.startsWith('ovw_')) throw new HttpError(401, 'Worker token required');
-    const worker = await db
-      .selectFrom('worker')
-      .selectAll()
-      .where('token_hash', '=', hashToken(token))
-      .where('revoked_at', 'is', null)
-      .executeTakeFirst();
-    if (!worker) throw new HttpError(401, 'Unknown or revoked worker token');
+    const hash = hashToken(token);
+    const find = () => db.selectFrom('worker').selectAll().where('token_hash', '=', hash).executeTakeFirst();
+    let worker = await find();
+    if (!worker && hash === bundledHash) {
+      await db
+        .insertInto('worker')
+        .values({ name: 'Built-in worker', kind: 'browser', token_hash: hash })
+        .onConflict((oc) => oc.column('token_hash').doNothing())
+        .execute();
+      worker = await find();
+    }
+    if (!worker || worker.revoked_at) throw new HttpError(401, 'Unknown or revoked worker token');
     req.worker = worker;
   };
 }

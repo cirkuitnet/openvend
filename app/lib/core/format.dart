@@ -35,6 +35,15 @@ String ago(DateTime d) {
 
 String plural(int n, String one, [String? many]) => '$n ${n == 1 ? one : many ?? '${one}s'}';
 
+/// [base], or "[base] 2", "[base] 3"... when it is taken.
+String uniqueName(String base, Iterable<String> taken) {
+  final used = {for (final t in taken) t.toLowerCase()};
+  for (var n = 1; ; n++) {
+    final name = n == 1 ? base : '$base $n';
+    if (!used.contains(name.toLowerCase())) return name;
+  }
+}
+
 String marketplaceName(String? id) => switch (id) {
   'ebay' => 'eBay',
   'facebook' => 'Facebook',

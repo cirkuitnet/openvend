@@ -1,6 +1,7 @@
 import multipart from '@fastify/multipart';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
+import websocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
   type ZodTypeProvider,
@@ -21,6 +22,7 @@ import { JobQueue } from './jobs/queue.js';
 import { ServerJobRunner } from './jobs/runner.js';
 import { Scheduler } from './jobs/scheduler.js';
 import { JobService } from './jobs/service.js';
+import { SignInHub } from './live/hub.js';
 import { Sealer } from './lib/crypto.js';
 import { EbayAdapter } from './marketplaces/ebay/adapter.js';
 import { MarketplaceRegistry, facebookDescriptor } from './marketplaces/registry.js';
@@ -29,6 +31,7 @@ import { authRoutes } from './routes/auth.js';
 import { ebayRoutes } from './routes/ebay.js';
 import { itemRoutes } from './routes/items.js';
 import { jobRoutes } from './routes/jobs.js';
+import { liveRoutes } from './routes/live.js';
 import { listingRoutes } from './routes/listings.js';
 import { workerRoutes } from './routes/workers.js';
 
@@ -43,10 +46,18 @@ export interface Services {
   jobs: JobService;
   photos: PhotoStore;
   ebay: EbayAdapter | null;
+  signIns: SignInHub;
+  /** Token hash of the worker that runs beside this server, if any (see lib/bundled-worker.ts). */
+  bundledWorkerHash: string | null;
   fetch: typeof fetch;
 }
 
-export function createServices(config: Config, db: Database, fetchImpl: typeof fetch = fetch): Services {
+export function createServices(
+  config: Config,
+  db: Database,
+  fetchImpl: typeof fetch = fetch,
+  bundledWorkerHash: string | null = null,
+): Services {
   const sealer = new Sealer(config.SECRET_KEY);
   const queue = new JobQueue(db);
   const registry = new MarketplaceRegistry();
@@ -57,7 +68,22 @@ export function createServices(config: Config, db: Database, fetchImpl: typeof f
   const importer = new Importer(inventory);
   const jobs = new JobService(db, queue, registry, inventory, importer);
   const photos = new PhotoStore(db, config.UPLOAD_DIR, fetchImpl);
-  return { config, db, sealer, queue, registry, inventory, importer, jobs, photos, ebay, fetch: fetchImpl };
+  const signIns = new SignInHub(db, jobs);
+  return {
+    config,
+    db,
+    sealer,
+    queue,
+    registry,
+    inventory,
+    importer,
+    jobs,
+    photos,
+    ebay,
+    signIns,
+    bundledWorkerHash,
+    fetch: fetchImpl,
+  };
 }
 
 
@@ -77,6 +103,7 @@ export async function buildApp(services: Services): Promise<{
   app.setSerializerCompiler(serializerCompiler);
   app.decorateRequest('user', null);
   app.decorateRequest('worker', null);
+  app.decorateRequest('account', null);
 
   app.setErrorHandler((error, req, reply) => {
     const err = error as Error & { statusCode?: number; code?: string };
@@ -100,6 +127,9 @@ export async function buildApp(services: Services): Promise<{
   });
 
   await app.register(multipart, { limits: { fileSize: MAX_PHOTO_BYTES, files: 20 } });
+  // Before the plugin's own hook, which cuts the sockets.
+  app.addHook('preClose', async () => services.signIns.close());
+  await app.register(websocket, { options: { maxPayload: 8 * 1024 * 1024 } });
   await app.register(swagger, {
     openapi: {
       info: {
@@ -128,6 +158,7 @@ export async function buildApp(services: Services): Promise<{
   await app.register(accountRoutes(services), { prefix: '/api' });
   await app.register(jobRoutes(services), { prefix: '/api' });
   await app.register(workerRoutes(services), { prefix: '/api' });
+  await app.register(liveRoutes(services), { prefix: '/api' });
   await app.register(ebayRoutes(services), { prefix: '/api' });
   if (config.WEB_DIR) await serveWebApp(app, config.WEB_DIR);
 

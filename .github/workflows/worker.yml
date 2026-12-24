@@ -1,0 +1,73 @@
+name: worker
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - 'worker/**'
+      - 'server/**'
+      - 'packages/**'
+      - 'compose.yaml'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.base.json'
+      - '.dockerignore'
+      - '.github/workflows/worker.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build -w @openvend/contract -w @openvend/worker
+      - run: npm run typecheck -w @openvend/worker
+      - run: sudo apt-get update && sudo apt-get install -y xvfb
+      - run: npx playwright install --with-deps chromium
+      - run: npm test -w @openvend/worker
+
+  # Pushes to main publish it once it has passed.
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/cirkuitnet/openvend-worker
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build
+        run: |
+          docker build -f worker/Dockerfile -t openvend-worker \
+            --label org.opencontainers.image.source=https://github.com/${{ github.repository }} \
+            --label org.opencontainers.image.revision=${{ github.sha }} \
+            --label org.opencontainers.image.licenses=AGPL-3.0-only .
+      - name: Its Chrome starts, sandboxed, on the virtual display
+        run: |
+          docker run --rm --init --shm-size 512m --security-opt seccomp=worker/seccomp_profile.json openvend-worker \
+            node -e "
+              import('/app/worker/dist/browsers.js').then(async ({ Browsers }) => {
+                const id = '00000000-0000-4000-8000-000000000000';
+                const v = await new Browsers('/profiles').use(id, async (c) => {
+                  await c.pages()[0].goto('data:text/html,<title>ok</title>');
+                  return [await c.pages()[0].title(), c.browser()?.version()];
+                });
+                console.log(v);
+                process.exit(v[0] === 'ok' ? 0 : 1);
+              });"
+      - name: Publish
+        if: github.event_name == 'push' && github.repository == 'cirkuitnet/openvend'
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for tag in latest "sha-${GITHUB_SHA::7}"; do
+            docker tag openvend-worker "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done

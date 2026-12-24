@@ -1,0 +1,82 @@
+# The browser worker
+
+Some marketplaces (Facebook) have no API for sellers. OpenVend uses them the way you do: in a
+real browser that is signed in as you. That browser runs in the `worker` container.
+
+## Connect Facebook
+
+1. `docker compose up -d` starts the worker with everything else. It registers itself; there is
+   no token to copy.
+2. In the web app: **Marketplaces → Facebook Marketplace → Connect**, then **Continue**.
+3. The worker's browser appears in the page. Sign in, enter your code, and choose to trust the
+   device if Facebook asks. The window closes by itself once you're in, and the first import starts.
+
+If Facebook signs you out later, the account shows **Sign in again**. If it wants a security
+check, the account pauses and shows **Open Facebook**. Both open the same window.
+
+On a phone you can switch to another app for a login code. The sign-in stays open for five minutes.
+
+## What it does
+
+| | |
+|---|---|
+| Import listings, detect sales | Yes. Opens "Your listings", scrolls, reads. Clicks nothing. |
+| Take a listing down | Not yet. When an item sells elsewhere, OpenVend raises an alert asking you to do it. |
+
+It checks for sales every 4 hours and imports once a day; change that per account under
+**Name and schedule**. Checking more often looks less like a person.
+
+Marketplaces may restrict accounts that use automation. That risk is yours to weigh.
+
+## Security
+
+- You type your password into the marketplace's own page. It passes through your OpenVend server
+  to the worker, and neither stores or logs it. OpenVend never fills in a login form.
+- Over plain `http://`, what you type can be read by others on the same network, as with
+  OpenVend's own login. Use HTTPS (a reverse proxy that passes WebSockets) unless you trust
+  everyone on it.
+- The signed-in session lives in the `worker-profiles` volume. Treat the volume like a password,
+  and leave it out of backups you share. Disconnecting an account deletes its profile.
+- Everyone with a login on your OpenVend can start a sign-in. Nobody can open the browser of an
+  account that is already connected.
+- The worker opens no ports. It connects to the server.
+
+## Resources
+
+Chrome runs only while there is something to do, one browser at a time. Leave about 1 GB of
+memory free for it. The image is about 2 GB and x86-64 only, because Google Chrome for Linux is.
+
+`TZ` in `.env` sets the browser's time zone. `WORKER_REPLICAS=0` turns the worker off.
+
+## On another computer
+
+Use this when the server isn't at home: marketplaces trust a home connection more.
+
+1. In the web app: **Workers → Add worker → Browser worker**. Copy the token.
+2. On the other computer, from a copy of this repository:
+
+   ```sh
+   docker run -d --name openvend-worker --init --restart unless-stopped \
+     --shm-size 512m --security-opt seccomp=worker/seccomp_profile.json \
+     -e OPENVEND_URL=https://openvend.example.com -e WORKER_TOKEN=ovw_... \
+     -e TZ=America/New_York -v openvend-worker-profiles:/profiles \
+     ghcr.io/cirkuitnet/openvend-worker
+   ```
+
+3. Set `WORKER_REPLICAS=0` on the server, so sign-ins go to this worker.
+
+An account stays with the worker it was signed in on. Removing a worker signs its accounts out.
+The built-in worker stays removed until you delete its token and restart:
+`docker compose exec server rm /data/worker/token && docker compose restart server worker`.
+
+## Develop
+
+```sh
+npm run build -w @openvend/contract
+npm test -w @openvend/worker      # needs Xvfb and `npx playwright install chromium`
+OPENVEND_URL=http://localhost:8080 WORKER_TOKEN=ovw_... PROFILE_DIR=./profiles npx tsx worker/src/main.ts
+```
+
+The tests sign in to a stand-in for Facebook (`worker/test/fake-facebook.ts`). A new marketplace
+implements `BrowserAdapter` (`worker/src/marketplaces/adapter.ts`) and gets a descriptor in
+`server/src/marketplaces/registry.ts`.

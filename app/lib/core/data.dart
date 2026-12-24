@@ -38,6 +38,10 @@ final jobsProvider = FutureProvider.autoDispose.family<List<Job>, JobStatus?>(
 
 final workersProvider = FutureProvider.autoDispose<List<Worker>>((ref) => ref.watch(apiProvider).workers.listWorkers());
 
+/// Workers check in at least every 25 seconds, so a running one is never quiet for minutes.
+bool workerOnline(Worker w) =>
+    w.lastSeenAt != null && DateTime.now().difference(w.lastSeenAt!) < const Duration(minutes: 3);
+
 final usersProvider = FutureProvider.autoDispose<List<User>>((ref) => ref.watch(apiProvider).auth.listUsers());
 
 typedef ItemsQuery = ({ItemStatus? status, String text});

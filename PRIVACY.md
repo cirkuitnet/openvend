@@ -11,7 +11,8 @@ project, control the data in it. The project operates no service and receives no
 - **Sales:** order and line ids, item ids, quantities, prices and dates.
 - **Marketplace credentials:** OAuth tokens (eBay), encrypted at rest. Browser-session
   marketplaces (Facebook, ...) keep their login in the worker's browser profile or your
-  own browser, never on the server.
+  own browser, never on the server. What you type while signing in passes through the server
+  to that browser and is not stored.
 - **Users of the server:** email, name, password hash, session tokens.
 
 ## What it does not store
@@ -27,4 +28,4 @@ detect sales, delist, list). Nothing is sent to the OpenVend project or third pa
 ## Deletion
 
 Disconnecting a marketplace account deletes its tokens, listings and jobs from the
-server. Deleting an item deletes its photos. Dropping the database deletes everything.
+server, and its browser profile from the worker. Deleting an item deletes its photos. Dropping the database deletes everything.

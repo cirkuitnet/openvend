@@ -103,7 +103,7 @@ export type JobResult<T extends MarketplaceJobType> = z.infer<(typeof JobResults
 // ---- failures -------------------------------------------------------------------------------
 
 export const JobErrorCode = z.enum([
-  /** Session gone; a human must log in again (noVNC, extension, or OAuth reconnect). */
+  /** Session gone; a human must log in again (live sign-in, extension, or OAuth reconnect). */
   'auth_required',
   /** Checkpoint, captcha, "temporarily blocked": stop touching this account. */
   'checkpoint',

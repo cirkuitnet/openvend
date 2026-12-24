@@ -48,12 +48,15 @@ export class MarketplaceRegistry {
   }
 }
 
-/** Facebook Marketplace runs in the browser worker (see spike/facebook for the feasibility work). */
+/**
+ * Facebook Marketplace runs in the browser worker (worker/src/marketplaces/facebook). The worker
+ * can't take listings down yet; leaving `delist` out makes OpenVend ask a person to do it.
+ */
 export const facebookDescriptor = {
   id: 'facebook',
   displayName: 'Facebook Marketplace',
   executor: 'worker',
-  jobTypes: ['import_listings', 'check_sales', 'delist'],
+  jobTypes: ['import_listings', 'check_sales'],
   // Slow on purpose: a person checking a few times a day, not a bot.
   salesPollMinutes: 240,
   importPollMinutes: 1440,

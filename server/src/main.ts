@@ -2,6 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import { buildApp, createServices } from './app.js';
 import { loadConfig } from './config.js';
 import { createDb, migrateToLatest } from './db/index.js';
+import { bundledWorkerHash } from './lib/bundled-worker.js';
 import { setupCode } from './lib/setup-code.js';
 
 const config = loadConfig();
@@ -9,7 +10,12 @@ const db = createDb(config.DATABASE_URL);
 await migrateToLatest(db);
 await mkdir(config.UPLOAD_DIR, { recursive: true });
 
-const services = createServices(config, db);
+const services = createServices(
+  config,
+  db,
+  fetch,
+  config.WORKER_TOKEN_FILE ? await bundledWorkerHash(config.WORKER_TOKEN_FILE) : null,
+);
 const { app, runner, scheduler } = await buildApp(services);
 
 if (!config.ebay) app.log.warn('eBay is not configured (EBAY_CLIENT_ID etc.); the eBay adapter is off');

@@ -618,6 +618,12 @@
             "nullable": true,
             "type": "string"
           },
+          "workerId": {
+            "nullable": true,
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
           "settings": {
             "type": "object",
             "additionalProperties": {}
@@ -647,6 +653,7 @@
           "externalUserId",
           "status",
           "statusReason",
+          "workerId",
           "settings",
           "salesCheckedUntil",
           "lastImportAt",
@@ -2779,7 +2786,7 @@
         "tags": [
           "accounts"
         ],
-        "description": "Add an account on a browser-session marketplace (Facebook, ...). The login happens in the worker or extension, never here. OAuth marketplaces use their connect endpoint instead.",
+        "description": "Add an account on a browser-session marketplace (Facebook, ...). It starts as needs_auth; sign in over the WebSocket /api/accounts/{id}/sign-in, which shows the worker's browser. OAuth marketplaces use their connect endpoint instead.",
         "requestBody": {
           "required": true,
           "content": {

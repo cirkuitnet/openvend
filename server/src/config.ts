@@ -16,6 +16,8 @@ const EnvSchema = z.object({
   /** Encrypts marketplace tokens at rest. Any string of 32+ characters; keep it stable. */
   SECRET_KEY: z.string().min(32),
   UPLOAD_DIR: z.string().default('/data/uploads'),
+  /** Where to leave the token for the worker that runs beside this server (compose.yaml). Unset: no such worker. */
+  WORKER_TOKEN_FILE: z.string().optional(),
   /** The built web app, served at `/`. Unset: API only. */
   WEB_DIR: z.string().optional(),
 

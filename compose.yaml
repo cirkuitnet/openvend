@@ -1,4 +1,4 @@
-# OpenVend (web app + API) and Postgres.
+# OpenVend (web app + API), its browser worker, and Postgres.
 #   cp .env.example .env   then   docker compose up -d
 # Update:  docker compose pull   then   docker compose up -d
 # Build from this source instead of the published image:  docker compose up -d --build
@@ -15,14 +15,47 @@ services:
     environment:
       DATABASE_URL: postgres://openvend:${DB_PASSWORD:?set DB_PASSWORD in .env}@db:5432/openvend
       UPLOAD_DIR: /data/uploads
+      WORKER_TOKEN_FILE: /data/worker/token
     volumes:
       - uploads:/data/uploads
+      - worker-token:/data/worker
     ports:
       # LAN only by default. Put a reverse proxy with HTTPS in front for anything wider.
       - "${BIND_ADDRESS:-127.0.0.1}:${OPENVEND_PORT:-2290}:8080"
     depends_on:
       db:
         condition: service_healthy
+    restart: unless-stopped
+
+  # Uses marketplaces without an API (Facebook) through a real browser that you sign in to from
+  # the web app. It finds its own token, and needs no open ports. See docs/worker.md.
+  # Don't need it? Set WORKER_REPLICAS=0 in .env.
+  worker:
+    image: ghcr.io/cirkuitnet/openvend-worker:${OPENVEND_VERSION:-latest}
+    build:
+      context: .
+      dockerfile: worker/Dockerfile
+    environment:
+      OPENVEND_URL: http://server:8080
+      WORKER_TOKEN_FILE: /run/openvend/token
+      # The browser should be in the same time zone as the person whose account it uses.
+      TZ: ${TZ:-America/New_York}
+    volumes:
+      - worker-token:/run/openvend:ro
+      # Signed-in browser sessions. Treat this volume like a password.
+      - worker-profiles:/profiles
+    depends_on:
+      server:
+        condition: service_healthy
+    deploy:
+      replicas: ${WORKER_REPLICAS:-1}
+    init: true
+    # Lets Chrome keep its own sandbox without a privileged container.
+    security_opt:
+      - seccomp=worker/seccomp_profile.json
+    shm_size: 512mb
+    mem_limit: 1800m
+    stop_grace_period: 30s
     restart: unless-stopped
 
   db:
@@ -43,3 +76,5 @@ services:
 volumes:
   db:
   uploads:
+  worker-token:
+  worker-profiles:

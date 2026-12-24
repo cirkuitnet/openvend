@@ -37,8 +37,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run build
-      - run: npm run typecheck
-      - run: npm test
+      - run: npm run build -w @openvend/contract -w @openvend/server
+      - run: npm run typecheck -w @openvend/contract -w @openvend/server
+      - run: npm test -w @openvend/server
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres

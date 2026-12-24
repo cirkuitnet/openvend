@@ -71,7 +71,7 @@ export const accountRoutes =
           operationId: 'createAccount',
           tags: ['accounts'],
           description:
-            'Add an account on a browser-session marketplace (Facebook, ...). The login happens in the worker or extension, never here. OAuth marketplaces use their connect endpoint instead.',
+            'Add an account on a browser-session marketplace (Facebook, ...). It starts as needs_auth; sign in over the WebSocket /api/accounts/{id}/sign-in, which shows the worker\'s browser. OAuth marketplaces use their connect endpoint instead.',
           body: z.object({ marketplace: z.string(), label: z.string().min(1).max(100) }),
           response: { 200: AccountDto },
         },
@@ -82,7 +82,7 @@ export const accountRoutes =
         if (d.auth !== 'browser_session') throw new HttpError(400, `Connect ${d.displayName} through its OAuth flow`);
         const a = await db
           .insertInto('marketplace_account')
-          .values({ marketplace: d.id, label: req.body.label, status: 'connected' })
+          .values({ marketplace: d.id, label: req.body.label, status: 'needs_auth' })
           .returningAll()
           .executeTakeFirstOrThrow();
         return toAccountDto(a);
@@ -143,6 +143,7 @@ export const accountRoutes =
       async (req) => {
         const r = await db.deleteFrom('marketplace_account').where('id', '=', req.params.id).executeTakeFirst();
         if (!r.numDeletedRows) throw new NotFoundError('account');
+        s.signIns.accountDeleted(req.params.id);
         return { ok: true as const };
       },
     );

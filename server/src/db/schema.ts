@@ -79,6 +79,8 @@ export interface MarketplaceAccountTable {
   status: Generated<AccountStatus>;
   status_reason: string | null;
   credentials: Buffer | null;
+  /** The worker that holds this account's login. */
+  worker_id: string | null;
   settings: JsonDefault<Record<string, unknown>>;
   sales_checked_until: Timestamp | null;
   last_import_at: Timestamp | null;

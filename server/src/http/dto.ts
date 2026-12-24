@@ -162,6 +162,8 @@ export const AccountDto = z.object({
   externalUserId: z.string().nullable(),
   status: AccountStatusDto,
   statusReason: z.string().nullable(),
+  /** The worker that holds this account's login. Null: not signed in through a worker. */
+  workerId: z.uuid().nullable(),
   settings: z.record(z.string(), z.unknown()),
   salesCheckedUntil: nullableDate,
   lastImportAt: nullableDate,
@@ -174,6 +176,7 @@ export const toAccountDto = (a: Account): z.infer<typeof AccountDto> => ({
   externalUserId: a.external_user_id,
   status: a.status,
   statusReason: a.status_reason,
+  workerId: a.worker_id,
   settings: a.settings,
   salesCheckedUntil: iso(a.sales_checked_until),
   lastImportAt: iso(a.last_import_at),

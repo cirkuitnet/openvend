@@ -2,6 +2,7 @@ import { Kysely, PostgresDialect } from 'kysely';
 import { type Migration, type MigrationProvider, Migrator } from 'kysely/migration';
 import pg from 'pg';
 import * as m0001 from './migrations/0001_initial.js';
+import * as m0002 from './migrations/0002_worker_profiles.js';
 import type { DB } from './schema.js';
 
 export type Database = Kysely<DB>;
@@ -14,6 +15,7 @@ export function createDb(connectionString: string, poolSize = 10): Database {
 /** Migrations are compiled in, so the image needs no migration files on disk. */
 const migrations: Record<string, Migration> = {
   '0001_initial': m0001,
+  '0002_worker_profiles': m0002,
 };
 
 class StaticProvider implements MigrationProvider {

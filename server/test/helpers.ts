@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import pg from 'pg';
 import { type Services, buildApp, createServices } from '../src/app.js';
 import { type Config, loadConfig } from '../src/config.js';
+import { facebookDescriptor } from '../src/marketplaces/registry.js';
 import { type Database, createDb, migrateToLatest } from '../src/db/index.js';
 
 /**
@@ -59,7 +60,10 @@ export async function testConfig(overrides: Record<string, string> = {}): Promis
 }
 
 export async function testServices(db: Database, fetchImpl: typeof fetch, overrides: Record<string, string> = {}): Promise<Services> {
-  return createServices(await testConfig(overrides), db, fetchImpl);
+  const services = createServices(await testConfig(overrides), db, fetchImpl);
+  // The real worker can't delist yet; the delist flow is tested as if it could.
+  services.registry.registerWorkerMarketplace({ ...facebookDescriptor, jobTypes: ['import_listings', 'check_sales', 'delist'] });
+  return services;
 }
 
 export async function testApp(services: Services) {

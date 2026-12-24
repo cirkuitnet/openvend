@@ -27,7 +27,7 @@ class WorkersPage extends ConsumerWidget {
     title: 'Workers',
     intro:
         "Workers handle marketplaces without an official API, like Facebook, in a real browser that you've signed in to. "
-        'They ask this server for tasks, so they need no open ports.',
+        'OpenVend comes with one that sets itself up. Add another only to run it on a different computer.',
     actions: [
       FilledButton.icon(
         onPressed: () => _add(context, ref),
@@ -45,7 +45,7 @@ class WorkersPage extends ConsumerWidget {
               ? const EmptyState(
                   icon: Icons.dns_outlined,
                   title: 'No workers yet',
-                  message: "You don't need one for eBay. Add one before you add Facebook.",
+                  message: "The one that comes with OpenVend shows up here by itself once it runs. You don't need one for eBay.",
                 )
               : RowsCard(
                   children: [for (final w in workers) _WorkerRow(key: ValueKey(w.id), worker: w)],
@@ -64,8 +64,7 @@ class _WorkerRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final accounts = ref.watch(accountsProvider).value ?? const [];
     final seen = worker.lastSeenAt;
-    // Workers long-poll, so one that is running is never quiet for more than a minute or two.
-    final online = seen != null && DateTime.now().difference(seen) < const Duration(minutes: 3);
+    final online = workerOnline(worker);
     final scope = worker.accountIds == null
         ? 'All accounts'
         : accounts.where((a) => worker.accountIds!.contains(a.id)).map((a) => a.label).join(', ');
@@ -124,10 +123,15 @@ class _AddWorkerDialog extends ConsumerStatefulWidget {
 }
 
 class _AddWorkerDialogState extends ConsumerState<_AddWorkerDialog> {
-  final _name = TextEditingController();
+  late final _name = TextEditingController(text: _suggest(WorkerKind.browser));
   WorkerKind _kind = WorkerKind.browser;
   bool _everyAccount = true;
   final _accounts = <String>{};
+
+  String _suggest(WorkerKind kind) => uniqueName(
+    kind == WorkerKind.browser ? 'Browser worker' : 'Browser extension',
+    (ref.read(workersProvider).value ?? const []).where((w) => w.revokedAt == null).map((w) => w.name),
+  );
 
   @override
   void dispose() {
@@ -158,10 +162,14 @@ class _AddWorkerDialogState extends ConsumerState<_AddWorkerDialog> {
             );
       },
       children: [
-        Field(_name, 'Name', required: true, autofocus: true, hint: 'home-server'),
+        Field(_name, 'Name', required: true, autofocus: true),
         RadioGroup<WorkerKind>(
           groupValue: _kind,
-          onChanged: (v) => setState(() => _kind = v!),
+          onChanged: (v) => setState(() {
+            // Follow the kind unless they typed a name of their own.
+            if (_name.text == _suggest(_kind)) _name.text = _suggest(v!);
+            _kind = v!;
+          }),
           child: const Column(
             children: [
               RadioListTile<WorkerKind>(

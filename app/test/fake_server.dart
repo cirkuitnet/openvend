@@ -1,12 +1,16 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:openvend/admin/live_sign_in.dart';
 import 'package:openvend/core/api.dart';
 import 'package:openvend/main.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 typedef Reply = (int status, Object? body);
 
@@ -74,6 +78,7 @@ Map<String, Object?> accountJson([Map<String, Object?> changes = const {}]) => {
   'externalUserId': 'robin_thrifts',
   'status': 'connected',
   'statusReason': null,
+  'workerId': null,
   'settings': <String, Object?>{},
   'salesCheckedUntil': null,
   'lastImportAt': null,
@@ -136,13 +141,64 @@ class FakeServer implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
+/// Stands in for the sign-in WebSocket.
+class FakeLive {
+  final List<Uri> uris = [];
+  final List<Map<String, Object?>> sent = [];
+  late StreamController<Object?> toApp;
+
+  WebSocketChannel open(Uri uri) {
+    uris.add(uri);
+    toApp = StreamController<Object?>();
+    return _FakeChannel(this, toApp.stream);
+  }
+
+  void tell(Map<String, Object?> message) => toApp.add(jsonEncode(message));
+  Future<void> drop() => toApp.close();
+}
+
+class _FakeChannel extends Fake implements WebSocketChannel {
+  _FakeChannel(this.live, this.stream);
+  final FakeLive live;
+  @override
+  final Stream<Object?> stream;
+  @override
+  Future<void> get ready async {}
+  @override
+  WebSocketSink get sink => _FakeSink(live);
+}
+
+class _FakeSink extends Fake implements WebSocketSink {
+  _FakeSink(this.live);
+  final FakeLive live;
+  @override
+  void add(Object? data) => live.sent.add(jsonDecode(data! as String) as Map<String, Object?>);
+  @override
+  Future<void> close([int? code, String? reason]) async {}
+}
+
+/// One picture message: the page's size, then the image.
+Future<Uint8List> picture(int width, int height) async {
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder).drawColor(const Color(0xFFFFFFFF), BlendMode.src);
+  final image = await recorder.endRecording().toImage(width, height);
+  final bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
+  final head = ByteData(4)
+    ..setUint16(0, width)
+    ..setUint16(2, height);
+  return Uint8List.fromList([...head.buffer.asUint8List(), ...bytes]);
+}
+
 extension PumpApp on WidgetTester {
-  Future<void> pumpApp(FakeServer server, {Size size = const Size(1200, 1400)}) async {
+  Future<void> pumpApp(FakeServer server, {Size size = const Size(1200, 1400), FakeLive? live}) async {
     view
       ..physicalSize = size
       ..devicePixelRatio = 1;
     addTearDown(view.reset);
-    final container = ProviderContainer(retry: (_, _) => null);
+    final container = ProviderContainer(
+      retry: (_, _) => null,
+      overrides: [if (live != null) liveChannelProvider.overrideWithValue(live.open)],
+    );
     container.read(dioProvider).httpClientAdapter = server;
     await pumpWidget(UncontrolledProviderScope(container: container, child: const OpenVendApp()));
     await pumpAndSettle();

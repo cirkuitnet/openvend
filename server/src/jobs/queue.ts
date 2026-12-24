@@ -28,6 +28,8 @@ export interface ClaimFilter {
   types?: readonly string[];
   /** Only jobs of these accounts (worker scoped to accounts). */
   accountIds?: readonly string[] | null;
+  /** The claiming worker: skips accounts whose login another worker holds. */
+  workerId?: string;
 }
 
 /** Backoff for retryable failures: 30s, 2m, 8m, 32m, ... capped at 6h. */
@@ -108,6 +110,7 @@ export class JobQueue {
           ${capPairs ? sql`AND (j.marketplace || ':' || j.type) = ANY(${capPairs}::text[])` : sql``}
           ${filter.types ? sql`AND j.type = ANY(${[...filter.types]}::text[])` : sql``}
           ${filter.accountIds ? sql`AND j.account_id = ANY(${[...filter.accountIds]}::uuid[])` : sql``}
+          ${filter.workerId ? sql`AND (a.worker_id IS NULL OR a.worker_id = ${filter.workerId})` : sql``}
           ${
             filter.executor === 'worker'
               ? sql`AND NOT EXISTS (

@@ -14,6 +14,7 @@ import '../widgets/page.dart';
 import '../widgets/poll.dart';
 import '../widgets/states.dart';
 import '../widgets/stickers.dart';
+import 'browser_connect.dart';
 import 'ebay_connect.dart';
 
 class MarketplacesPage extends ConsumerWidget {
@@ -78,13 +79,11 @@ class _AddRow extends ConsumerWidget {
       subtitle: Text(
         oauth
             ? 'You sign in on ${marketplace.displayName}; OpenVend never sees the password.'
-            : 'A browser worker on your network does the work. You sign in there yourself.',
+            : 'You sign in here, in a browser that runs next to your server. OpenVend never keeps the password.',
       ),
       trailing: OutlinedButton(
-        onPressed: () => oauth
-            ? showEbayConnect(context, ref)
-            : showDialog<Account>(context: context, builder: (_) => _AddAccountDialog(marketplace)),
-        child: Text(oauth ? 'Connect' : 'Add'),
+        onPressed: () => oauth ? showEbayConnect(context, ref) : showBrowserConnect(context, ref, marketplace),
+        child: const Text('Connect'),
       ),
     );
   }
@@ -102,53 +101,6 @@ class _EbayNotConfigured extends StatelessWidget {
       onPressed: () => launchUrl(Uri.parse('https://github.com/cirkuitnet/openvend/blob/main/docs/ebay.md')),
       child: const Text('Setup guide'),
     ),
-  );
-}
-
-class _AddAccountDialog extends ConsumerStatefulWidget {
-  const _AddAccountDialog(this.marketplace);
-  final Marketplace marketplace;
-
-  @override
-  ConsumerState<_AddAccountDialog> createState() => _AddAccountDialogState();
-}
-
-class _AddAccountDialogState extends ConsumerState<_AddAccountDialog> {
-  late final _label = TextEditingController(text: widget.marketplace.displayName);
-
-  @override
-  void dispose() {
-    _label.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => FormDialog<Account>(
-    title: 'Add ${widget.marketplace.displayName}',
-    submitLabel: 'Add account',
-    onSubmit: () async {
-      final account = await ref
-          .read(apiProvider)
-          .accounts
-          .createAccount(
-            body: CreateAccountRequest(marketplace: widget.marketplace.id, label: _label.text.trim()),
-          );
-      ref.invalidate(accountsProvider);
-      return account;
-    },
-    children: [
-      Field(
-        _label,
-        'Name',
-        required: true,
-        autofocus: true,
-        help: 'So you can tell accounts apart, like "Robin\'s Facebook"',
-      ),
-      Text(
-        'It starts working once a worker that can use ${widget.marketplace.displayName} is running and signed in.',
-        style: context.text.bodySmall,
-      ),
-    ],
   );
 }
 
@@ -200,14 +152,12 @@ class _AccountCard extends ConsumerWidget {
     final connected = account.status == AccountStatus.connected;
     final needsAuth = account.status == AccountStatus.needsAuth;
     final name = marketplaceName(account.marketplace);
+    final neverSignedIn = account.externalUserId == null;
+    // A security check pauses the account with a reason. It is cleared in the same browser.
+    final interrupted = account.status == AccountStatus.paused && account.statusReason != null;
     final (color, status) = switch (account.status) {
-      // Browser marketplaces count as connected from the start; say so only once a worker did something.
-      AccountStatus.connected
-          when marketplace?.executor == Executor.worker &&
-              account.salesCheckedUntil == null &&
-              account.lastImportAt == null =>
-        (context.colors.outline, 'Not started'),
       AccountStatus.connected => (context.stickers.live, 'Connected'),
+      AccountStatus.needsAuth when neverSignedIn => (context.colors.outline, 'Not signed in'),
       AccountStatus.needsAuth => (context.stickers.sold, 'Signed out'),
       AccountStatus.paused => (context.stickers.pending, 'Paused'),
       _ => (context.colors.outline, account.status.toJson()),
@@ -263,7 +213,12 @@ class _AccountCard extends ConsumerWidget {
                 style: context.text.bodySmall,
               ),
             ),
-            if (!connected)
+            if (needsAuth && neverSignedIn)
+              Padding(
+                padding: const EdgeInsets.only(top: 12, right: 8),
+                child: Text('Sign in to $name to start watching it for sales.'),
+              )
+            else if (!connected)
               Padding(
                 padding: const EdgeInsets.fromLTRB(0, 12, 8, 0),
                 child: ErrorNote(
@@ -278,14 +233,23 @@ class _AccountCard extends ConsumerWidget {
               spacing: 8,
               runSpacing: 8,
               children: [
-                if (needsAuth && _oauth)
+                if (needsAuth || (interrupted && !_oauth))
                   FilledButton(
-                    onPressed: () => showEbayConnect(context, ref, account: account),
-                    child: const Text('Sign in again'),
-                  )
-                else if (!connected)
+                    onPressed: () => _oauth
+                        ? showEbayConnect(context, ref, account: account)
+                        : showBrowserSignIn(context, ref, account),
+                    child: Text(
+                      interrupted
+                          ? 'Open $name'
+                          : neverSignedIn
+                          ? 'Sign in'
+                          : 'Sign in again',
+                    ),
+                  ),
+                if (account.status == AccountStatus.paused)
                   AsyncButton(
-                    label: needsAuth ? "I've signed in: resume" : 'Resume',
+                    label: 'Resume',
+                    kind: interrupted && !_oauth ? ButtonKind.outlined : ButtonKind.filled,
                     onPressed: () =>
                         _update(ref, const UpdateAccountRequest(status: UpdateAccountRequestStatus.connected)),
                   ),
@@ -321,8 +285,8 @@ class _AccountCard extends ConsumerWidget {
   }
 }
 
-/// Browser marketplaces do nothing without a worker. Say so when there is none (admins see
-/// the worker list; everyone else would get a 403).
+/// Browser marketplaces do nothing while their worker is off. Say so (admins see the worker
+/// list; everyone else would get a 403).
 class _WorkerHint extends ConsumerWidget {
   const _WorkerHint(this.account);
   final Account account;
@@ -332,19 +296,17 @@ class _WorkerHint extends ConsumerWidget {
     if (!(ref.watch(currentUserProvider)?.isAdmin ?? false)) return const SizedBox.shrink();
     final workers = ref.watch(workersProvider).value;
     if (workers == null) return const SizedBox.shrink();
-    final able = workers.where(
-      (w) => w.revokedAt == null && (w.accountIds == null || w.accountIds!.contains(account.id)),
-    );
-    if (able.isNotEmpty) return const SizedBox.shrink();
+    final able = workers.where((w) => w.revokedAt == null && (account.workerId == null || w.id == account.workerId));
+    if (able.any(workerOnline)) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 12, right: 8),
       child: Text.rich(
         TextSpan(
-          text: 'No worker can use this account yet, so nothing runs. ',
+          text: "The browser worker for this account isn't running, so sales go unnoticed. ",
           children: [
             WidgetSpan(
               alignment: PlaceholderAlignment.middle,
-              child: TextButton(onPressed: () => context.go('/workers'), child: const Text('Add a worker')),
+              child: TextButton(onPressed: () => context.go('/workers'), child: const Text('See workers')),
             ),
           ],
         ),

@@ -12,7 +12,8 @@ cp .env.example .env        # set DB_PASSWORD and SECRET_KEY (openssl rand -base
 docker compose up -d
 ```
 
-This pulls `ghcr.io/cirkuitnet/openvend` (x86-64), which CI publishes from `main`. To update:
+This pulls `ghcr.io/cirkuitnet/openvend` and `openvend-worker` (x86-64), which CI publishes from
+`main`. The worker is a browser for marketplaces like Facebook: see [docs/worker.md](../docs/worker.md). To update:
 `docker compose pull && docker compose up -d`. To pin a version, set `OPENVEND_VERSION=sha-<commit>`
 in `.env`.
 
@@ -70,6 +71,7 @@ src/
   marketplaces/
     registry.ts        descriptors and server adapters
     ebay/              OAuth, Trading + Fulfillment API client, mapping, adapter
+  live/                joins the app and a worker's browser for signing in
   routes/              REST endpoints
   http/                auth hooks, DTOs, OpenAPI naming, web app hosting
 test/                  vitest, against a real Postgres

@@ -13,6 +13,8 @@ flutter run -d chrome     # http://localhost:8081, passes /api to the server (we
 flutter analyze && flutter test
 ```
 
+`flutter run` doesn't pass WebSockets on, so signing in to Facebook needs the build below.
+
 To try it the way it ships, build it and point the server at the result:
 
 ```sh
