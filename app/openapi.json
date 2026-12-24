@@ -2504,7 +2504,7 @@
             "maximum": 9007199254740991
           },
           "marketplace": {
-            "description": "Only items live there. \"none\": not live anywhere.",
+            "description": "Only items live there, or sold there. \"none\": not live anywhere.",
             "type": "string",
             "maxLength": 50
           },
@@ -3165,7 +3165,7 @@
             "in": "query",
             "name": "marketplace",
             "required": false,
-            "description": "Only items live there. \"none\": not live anywhere."
+            "description": "Only items live there, or sold there. \"none\": not live anywhere."
           },
           {
             "schema": {

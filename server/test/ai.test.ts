@@ -182,7 +182,8 @@ describe('listing drafts', () => {
     const d = res.json();
     expect(d.title.length).toBeLessThanOrEqual(80);
     expect(d.title).toMatch(/^Pendleton Wool Throw .*\w$/);
-    expect(d).toMatchObject({ brand: 'Pendleton', size: null, category: null, tags: ['wool', 'blanket'], check: ['How big is it?'] });
+    expect(d).toMatchObject({ brand: 'Pendleton', size: null, category: null, tags: ['wool', 'blanket'] });
+    expect(d.check).toEqual(['Is the brand really Pendleton? Compare it with the label.', 'How big is it?']);
 
     const [system, message] = chats()[0].messages;
     expect(system.content).toContain('JSON Schema');

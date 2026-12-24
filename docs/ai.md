@@ -63,7 +63,7 @@ llama.cpp needs the matching `mmproj` file. OpenVend tells you if the model can'
 work with any model.
 
 Small models run at home make more mistakes than the large ones, most of all with brands and small
-print.
+print. So OpenVend asks you to compare a brand it read from a photo with the label.
 
 ## If it doesn't work
 

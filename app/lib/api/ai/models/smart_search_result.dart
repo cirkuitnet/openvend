@@ -11,7 +11,7 @@ class SmartSearchResult {
     this.minPriceCents,
     this.maxPriceCents,
 
-    /// Only items live there. "none": not live anywhere.
+    /// Only items live there, or sold there. "none": not live anywhere.
     this.marketplace,
 
     /// For sale at least this many days.
@@ -50,7 +50,7 @@ class SmartSearchResult {
 
   final int? maxPriceCents;
 
-  /// Only items live there. "none": not live anywhere.
+  /// Only items live there, or sold there. "none": not live anywhere.
   final String? marketplace;
 
   /// For sale at least this many days.

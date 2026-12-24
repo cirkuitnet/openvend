@@ -21,7 +21,7 @@ List an item once and track it across eBay, Facebook Marketplace, Poshmark, Vint
 | Facebook Marketplace (browser worker) | Sign-in inside the web app, import and sale detection built, tested against a stand-in only. Marking listings sold is built too, and off by default. Setup: [docs/worker.md](docs/worker.md) |
 | Web app (Flutter): first-run setup, inventory, import review, alerts, marketplaces, workers, users | Working |
 | Finding dark or blurry photos and likely duplicate items | Working |
-| Optional AI features: listings from photos, text for each marketplace, search in your own words, with OpenAI, Claude or your own model | Built, tested against a stand-in only. Setup: [docs/ai.md](docs/ai.md) |
+| Optional AI features: listings from photos, text for each marketplace, search in your own words, with OpenAI, Claude or your own model | Working with a self-hosted model. OpenAI and Claude tested against a stand-in only. Setup: [docs/ai.md](docs/ai.md) |
 | Android app (same code) | First test build, home network only |
 | iPhone app (same code) | Not started |
 | Poshmark, Vinted, ... | Not started |

@@ -43,7 +43,7 @@ class ItemsClient {
     int? minPriceCents,
     int? maxPriceCents,
 
-    /// Only items live there. "none": not live anywhere.
+    /// Only items live there, or sold there. "none": not live anywhere.
     String? marketplace,
 
     /// For sale at least this many days.

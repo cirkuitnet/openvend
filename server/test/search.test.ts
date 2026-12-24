@@ -69,6 +69,12 @@ describe('search', () => {
     expect(await titles({ q: 'pendleton boots' })).toEqual([]);
   });
 
+  it('finds a size, with or without the word', async () => {
+    expect(await titles({ q: 'boots 9' })).toEqual(['Leather']);
+    expect(await titles({ q: 'boots size 9' })).toEqual(['Leather']);
+    expect(await titles({ q: 'boots size 8' })).toEqual([]);
+  });
+
   it('puts a match in the title before one in the description', async () => {
     expect(await titles({ q: 'blanket' })).toEqual(['Pendleton', 'Leather']);
   });
@@ -99,6 +105,18 @@ describe('filters and order', () => {
     expect(await titles({ missing: 'sku' })).toEqual(['Navy', 'Leather']);
     expect(await titles({ missing: 'description', sort: 'oldest' })).toEqual(['Navy', 'Mystery']);
     expect((await titles({ missing: 'photos' })).length).toBe(4);
+  });
+
+  it('finds what sold on a marketplace, not what came down there', async () => {
+    const [item] = await t.db.insertInto('item').values({ title: 'Sold Lamp', status: 'sold' }).returning('id').execute();
+    await t.db
+      .insertInto('sale_event')
+      .values({ item_id: item!.id, marketplace: 'facebook', source: 'worker', sold_at: daysAgo(1) })
+      .execute();
+    expect(await titles({ status: 'sold', marketplace: 'facebook' })).toEqual(['Sold']);
+    expect(await titles({ status: 'sold', marketplace: 'ebay' })).toEqual([]);
+    await t.db.deleteFrom('sale_event').execute();
+    await t.db.deleteFrom('item').where('id', '=', item!.id).execute();
   });
 
   it('sorts', async () => {

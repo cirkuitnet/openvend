@@ -15,7 +15,7 @@ export const ItemFilter = z.object({
     .describe('Every word has to match, in any form: "boots" finds "boot". Alternatives: "dress|gown".'),
   minPriceCents: z.coerce.number().int().nonnegative().optional(),
   maxPriceCents: z.coerce.number().int().nonnegative().optional(),
-  marketplace: z.string().max(50).optional().describe('Only items live there. "none": not live anywhere.'),
+  marketplace: z.string().max(50).optional().describe('Only items live there, or sold there. "none": not live anywhere.'),
   minDays: z.coerce.number().int().nonnegative().optional().describe('For sale at least this many days.'),
   maxDays: z.coerce.number().int().nonnegative().optional().describe('For sale at most this many days.'),
   missing: ItemMissing.optional(),
@@ -43,6 +43,7 @@ function wordMatches(word: string, alike: boolean) {
   const like = `%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
   return sql<SqlBool>`(
     item.search @@ ${term(word)} OR item.title ILIKE ${like} OR item.brand ILIKE ${like} OR item.sku ILIKE ${like}
+    ${/^sizes?$/i.test(word) ? sql`OR item.size IS NOT NULL` : sql``}
     OR EXISTS (SELECT 1 FROM item_tag it JOIN tag ON tag.id = it.tag_id WHERE it.item_id = item.id AND tag.name ILIKE ${like})
     ${alike && word.length > 3 ? sql`OR word_similarity(${word}, item.title || ' ' || coalesce(item.brand, '')) >= ${ALIKE}` : sql``}
   )`;
@@ -65,7 +66,9 @@ export function findItems(db: Database, f: ItemFilter, alike = false) {
     q = q.where(
       f.marketplace === 'none'
         ? sql<SqlBool>`NOT EXISTS (${live})`
-        : sql<SqlBool>`EXISTS (${live} AND l.marketplace = ${f.marketplace})`,
+        : sql<SqlBool>`(EXISTS (${live} AND l.marketplace = ${f.marketplace}) OR (item.status = 'sold' AND EXISTS (
+            SELECT 1 FROM sale_event s WHERE s.item_id = item.id AND s.marketplace = ${f.marketplace} AND NOT s.cancelled
+          )))`,
     );
   }
   if (f.minDays !== undefined) q = q.where(sql<SqlBool>`${FOR_SALE_SINCE} <= now() - make_interval(days => ${f.minDays}::int)`);
