@@ -10,7 +10,7 @@ import { type Database, json } from '../db/index.js';
 import type { Item, ItemUpdate, Listing, SaleSource } from '../db/schema.js';
 import type { JobQueue } from '../jobs/queue.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
-import { listingReviewed, raiseAlert } from './alerts.js';
+import { listingReviewed, raiseAlert, resolveAlerts } from './alerts.js';
 import { htmlToText } from '../lib/text.js';
 
 export interface ManualSaleInput {
@@ -25,6 +25,29 @@ export interface SaleOutcome {
   duplicate: boolean;
   itemSoldOut: boolean;
   delistJobs: number;
+}
+
+/** A marketplace sale; payment is assumed made unless the marketplace says otherwise. */
+export type SaleIn = Omit<ExternalSale, 'awaitingPayment'> & { awaitingPayment?: boolean };
+
+export interface RelistTarget {
+  listingId: string;
+  marketplace: string;
+  title: string;
+  url: string | null;
+}
+
+export interface CancelOutcome {
+  /** False when the sale was already cancelled: nothing changed. */
+  cancelled: boolean;
+  /** Quantity put back on the item. */
+  restoredQuantity: number;
+  /** The item is for sale again (status active, quantity above 0). */
+  itemAvailable: boolean;
+  /** Queued delist jobs that were called off before they ran. */
+  delistsCalledOff: number;
+  /** Listings OpenVend took down for this sale (or the one it sold on): relist these. */
+  relistOn: RelistTarget[];
 }
 
 /**
@@ -44,9 +67,10 @@ export class InventoryService {
   async recordSale(
     trx: Database,
     accountId: string,
-    sale: ExternalSale,
+    input: SaleIn,
     source: SaleSource,
   ): Promise<SaleOutcome> {
+    const sale = { ...input, awaitingPayment: input.awaitingPayment ?? false };
     const listing = await trx
       .selectFrom('listing')
       .selectAll()
@@ -74,6 +98,8 @@ export class InventoryService {
         price_cents: sale.price?.amountCents ?? null,
         currency: sale.price?.currency ?? null,
         cancelled: sale.cancelled,
+        cancelled_at: sale.cancelled ? new Date() : null,
+        awaiting_payment: !sale.cancelled && sale.awaitingPayment,
         sold_at: sale.soldAt,
       })
       .onConflict((oc) =>
@@ -85,24 +111,18 @@ export class InventoryService {
     const none: SaleOutcome = { duplicate: !inserted, itemSoldOut: false, delistJobs: 0 };
 
     if (!inserted) {
-      if (sale.cancelled) {
-        const flipped = await trx
-          .updateTable('sale_event')
-          .set({ cancelled: true })
-          .where('account_id', '=', accountId)
-          .where('external_order_id', '=', sale.orderId)
-          .where('external_line_id', '=', sale.lineId)
-          .where('cancelled', '=', false)
-          .returning(['item_id'])
-          .executeTakeFirst();
-        if (flipped) {
-          await raiseAlert(trx, {
-            kind: 'sale_cancelled',
-            message: `Order ${sale.orderId} on ${account.label} was cancelled. If OpenVend already delisted the item elsewhere, relist it.`,
-            accountId,
-            itemId: flipped.item_id,
-            listingId: listing?.id ?? null,
-          });
+      const known = await trx
+        .selectFrom('sale_event')
+        .select(['id', 'cancelled', 'awaiting_payment'])
+        .where('account_id', '=', accountId)
+        .where('external_order_id', '=', sale.orderId)
+        .where('external_line_id', '=', sale.lineId)
+        .executeTakeFirst();
+      if (known && !known.cancelled) {
+        if (sale.cancelled) {
+          await this.cancelSaleIn(trx, known.id, `Order ${sale.orderId} on ${account.label} was cancelled`);
+        } else if (known.awaiting_payment !== sale.awaitingPayment) {
+          await trx.updateTable('sale_event').set({ awaiting_payment: sale.awaitingPayment }).where('id', '=', known.id).execute();
         }
       }
       return none;
@@ -142,7 +162,7 @@ export class InventoryService {
       });
       return none;
     }
-    return this.applySaleToItem(trx, listing.item_id, sale.quantity, new Date(sale.soldAt), listing.id);
+    return this.applySaleToItem(trx, listing.item_id, sale.quantity, new Date(sale.soldAt), listing.id, inserted.id);
   }
 
   /** "It sold" from the app: in person, on an untracked marketplace, or on a tracked listing. */
@@ -167,7 +187,7 @@ export class InventoryService {
           .where('id', '=', listing.id)
           .execute();
       }
-      await trx
+      const sale = await trx
         .insertInto('sale_event')
         .values({
           item_id: itemId,
@@ -180,8 +200,9 @@ export class InventoryService {
           currency: item.currency,
           sold_at: soldAt,
         })
-        .execute();
-      return this.applySaleToItem(trx, itemId, quantity, soldAt, listing?.id ?? null);
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      return this.applySaleToItem(trx, itemId, quantity, soldAt, listing?.id ?? null, sale.id);
     });
   }
 
@@ -191,13 +212,14 @@ export class InventoryService {
     quantity: number,
     soldAt: Date,
     soldListingId: string | null,
+    saleId: string | null,
   ): Promise<SaleOutcome> {
+    const before = await trx.selectFrom('item').select('quantity').where('id', '=', itemId).forUpdate().executeTakeFirstOrThrow();
+    const taken = Math.min(quantity, Math.max(0, before.quantity));
+    if (saleId) await trx.updateTable('sale_event').set({ applied_quantity: taken }).where('id', '=', saleId).execute();
     const item = await trx
       .updateTable('item')
-      .set((eb) => ({
-        quantity: eb.fn('greatest', [eb.lit(0), eb('quantity', '-', quantity)]),
-        updated_at: new Date(),
-      }))
+      .set({ quantity: before.quantity - taken, updated_at: new Date() })
       .where('id', '=', itemId)
       .returningAll()
       .executeTakeFirstOrThrow();
@@ -213,6 +235,141 @@ export class InventoryService {
       reason: 'sold_elsewhere',
     });
     return { duplicate: false, itemSoldOut: true, delistJobs };
+  }
+
+  /**
+   * The sale fell through (the buyer never paid, or the order was cancelled): put the item
+   * back. Called from the app, and when a marketplace reports the order cancelled.
+   */
+  async cancelSale(saleId: string): Promise<CancelOutcome> {
+    return this.db.transaction().execute(async (trx) => {
+      const sale = await trx.selectFrom('sale_event').select('id').where('id', '=', saleId).executeTakeFirst();
+      if (!sale) throw new NotFoundError('sale');
+      return this.cancelSaleIn(trx, saleId, 'A sale was called off');
+    });
+  }
+
+  async cancelSaleIn(trx: Database, saleId: string, why: string): Promise<CancelOutcome> {
+    const nothing: CancelOutcome = { cancelled: false, restoredQuantity: 0, itemAvailable: false, delistsCalledOff: 0, relistOn: [] };
+    const sale = await trx
+      .updateTable('sale_event')
+      .set({ cancelled: true, cancelled_at: new Date(), awaiting_payment: false })
+      .where('id', '=', saleId)
+      .where('cancelled', '=', false)
+      .returningAll()
+      .executeTakeFirst();
+    if (!sale) return nothing;
+    const done: CancelOutcome = { ...nothing, cancelled: true };
+
+    // The listing it sold on: back the quantity out of a multi-quantity listing. A listing that
+    // sold out has ended on the marketplace (eBay may relist it by itself, under a new id).
+    let soldOn: Listing | undefined;
+    if (sale.listing_id) {
+      soldOn = await trx.selectFrom('listing').selectAll().where('id', '=', sale.listing_id).forUpdate().executeTakeFirst();
+      if (soldOn?.status === 'sold') {
+        await trx
+          .updateTable('listing')
+          .set({ status: 'ended', ended_at: new Date(), sold_at: null, updated_at: new Date() })
+          .where('id', '=', soldOn.id)
+          .execute();
+      } else if (soldOn?.status === 'active' && soldOn.quantity !== null) {
+        await trx
+          .updateTable('listing')
+          .set({ quantity: soldOn.quantity + sale.quantity, updated_at: new Date() })
+          .where('id', '=', soldOn.id)
+          .execute();
+      }
+    }
+
+    if (!sale.item_id) return done;
+    const item = await trx.selectFrom('item').selectAll().where('id', '=', sale.item_id).forUpdate().executeTakeFirst();
+    if (!item) return done;
+
+    if (item.status === 'archived') {
+      await raiseAlert(trx, {
+        kind: 'sale_cancelled',
+        message: `${why}. "${item.title}" is archived, so OpenVend left it as it is.`,
+        accountId: sale.account_id,
+        itemId: item.id,
+        listingId: sale.listing_id,
+      });
+      return done;
+    }
+
+    const quantity = item.quantity + sale.applied_quantity;
+    const available = quantity > 0;
+    await trx
+      .updateTable('item')
+      .set({
+        quantity,
+        ...(available && item.status === 'sold' ? { status: 'active', sold_at: null } : {}),
+        updated_at: new Date(),
+      })
+      .where('id', '=', item.id)
+      .execute();
+    done.restoredQuantity = sale.applied_quantity;
+    done.itemAvailable = available && item.status !== 'draft';
+
+    if (available) {
+      // Delists that haven't run yet are no longer wanted. One already running finishes; its
+      // listing then shows up as ended below on the next cancellation, or in the app.
+      const pending = await trx
+        .updateTable('job')
+        .set({ status: 'cancelled', finished_at: new Date(), updated_at: new Date(), lease_owner: null })
+        .where('type', '=', 'delist')
+        .where('item_id', '=', item.id)
+        .where('status', '=', 'queued')
+        .returning('listing_id')
+        .execute();
+      done.delistsCalledOff = pending.length;
+      const called = pending.map((j) => j.listing_id).filter((id): id is string => !!id);
+      if (called.length) {
+        await trx
+          .updateTable('listing')
+          .set({ delist_requested_at: null, updated_at: new Date() })
+          .where('id', 'in', called)
+          .execute();
+      }
+      // Listings to put back up: the ones delisted since the sale, and the ones OpenVend asked
+      // you to take down by hand (those reminders no longer apply).
+      const byHand = await trx
+        .selectFrom('alert')
+        .select('listing_id')
+        .where('kind', '=', 'manual_delist')
+        .where('item_id', '=', item.id)
+        .where('created_at', '>=', sale.created_at)
+        .where('listing_id', 'is not', null)
+        .execute();
+      await resolveAlerts(trx, { kinds: ['manual_delist'], itemId: item.id });
+      const byHandIds = byHand.map((a) => a.listing_id!);
+      const ended = await trx
+        .selectFrom('listing')
+        .select(['id', 'marketplace', 'title', 'url'])
+        .where('item_id', '=', item.id)
+        .where((eb) =>
+          eb.or([
+            eb.and([eb('status', '=', 'ended'), eb('ended_at', '>=', sale.created_at)]),
+            ...(byHandIds.length ? [eb('id', 'in', byHandIds)] : []),
+          ]),
+        )
+        .orderBy('marketplace')
+        .execute();
+      done.relistOn = ended.map((l) => ({ listingId: l.id, marketplace: l.marketplace, title: l.title, url: l.url }));
+    }
+
+    const names = [...new Set(done.relistOn.map((l) => this.registry.get(l.marketplace)?.displayName ?? l.marketplace))];
+    const message = !available
+      ? `${why}. "${item.title}" still has no quantity left, so it stays sold.`
+      : `${why}. "${item.title}" is available again (quantity ${quantity}).` +
+        (names.length ? ` Relist it on ${names.join(', ')}.` : '');
+    await raiseAlert(trx, {
+      kind: 'sale_cancelled',
+      message,
+      accountId: sale.account_id,
+      itemId: item.id,
+      listingId: sale.listing_id,
+    });
+    return done;
   }
 
   /**
@@ -385,12 +542,13 @@ export class InventoryService {
 
   private async afterLink(trx: Database, listing: Listing, itemStatus: Item['status']): Promise<void> {
     if (listing.status === 'sold' && itemStatus !== 'sold') {
-      const sale = await trx
+      const sales = await trx
         .selectFrom('sale_event')
         .select(['id', 'quantity', 'sold_at'])
         .where('listing_id', '=', listing.id)
         .where('cancelled', '=', false)
         .where('item_id', 'is', null)
+        .orderBy('sold_at')
         .execute();
       await trx
         .updateTable('sale_event')
@@ -398,8 +556,12 @@ export class InventoryService {
         .where('listing_id', '=', listing.id)
         .where('item_id', 'is', null)
         .execute();
-      const qty = sale.reduce((n, s) => n + s.quantity, 0) || 1;
-      await this.applySaleToItem(trx, listing.item_id!, qty, sale[0]?.sold_at ?? listing.sold_at ?? new Date(), listing.id);
+      if (!sales.length) {
+        await this.applySaleToItem(trx, listing.item_id!, 1, listing.sold_at ?? new Date(), listing.id, null);
+      }
+      for (const sale of sales) {
+        await this.applySaleToItem(trx, listing.item_id!, sale.quantity, sale.sold_at, listing.id, sale.id);
+      }
     } else if (listing.status === 'active' && itemStatus === 'sold') {
       await raiseAlert(trx, {
         kind: 'listing_for_sold_item',

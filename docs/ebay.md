@@ -173,8 +173,31 @@ overlap; sales are idempotent per order line). A new order line for a tracked li
    server, Facebook and other browser marketplaces in the worker).
 
 When a delist job on eBay runs, OpenVend first checks the listing. If it already sold on
-eBay too, nothing is ended and a `double_sale` alert is raised. A cancelled order raises a
-`sale_cancelled` alert; OpenVend does not relist on its own.
+eBay too, nothing is ended and a `double_sale` alert is raised.
+
+### Unpaid and cancelled orders
+
+An order the buyer hasn't paid for yet (`orderPaymentStatus` `PENDING` or `FAILED`) still
+counts as a sale, so the item comes down everywhere else and can't sell twice. The app shows
+it as **Awaiting payment** until eBay reports it paid.
+
+When eBay reports the order cancelled, OpenVend puts the item back:
+
+1. adds back the quantity the sale took, and sets a sold item back to active,
+2. calls off delist jobs that haven't run yet,
+3. raises a `sale_cancelled` alert that names the marketplaces it already came down from, so
+   you can relist there. OpenVend doesn't relist by itself: the item may have been sold in
+   person or damaged in the meantime. An archived item is left alone.
+
+To have eBay cancel unpaid orders for you, turn on automatic cancellation under
+"Preferences for items awaiting payment" in eBay's selling preferences. eBay then cancels after
+the days you choose (4 or more), and it relists single-quantity Buy It Now listings by itself;
+the next import links the relisted copy back to the item by SKU. Requiring immediate payment on
+Buy It Now listings avoids most unpaid orders in the first place.
+
+For a sale eBay never cancels (a no-show local buyer, a hand-recorded sale), use **Make
+available again** on the sale in the item page (`POST /api/sales/:id/cancel`). It does the same
+three steps.
 
 ## Sandbox notes
 

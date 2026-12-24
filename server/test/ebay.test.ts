@@ -98,11 +98,20 @@ describe('eBay mapping', () => {
         quantity: 1,
         soldAt: '2026-12-19T15:04:05.000Z',
         cancelled: false,
+        awaitingPayment: false,
         price: { amountCents: 4500, currency: 'USD' },
         sku: 'ov-1',
       },
     ]);
     expect(JSON.stringify(sales)).not.toContain('buyer');
+  });
+
+  it('marks an order the buyer has not paid for', () => {
+    const order = { orderId: 'o', creationDate: '2026-12-19T15:04:05.000Z', lineItems: [{ lineItemId: '1', legacyItemId: '2' }] };
+    expect(mapOrder({ ...order, orderPaymentStatus: 'PENDING' }, 'USD')[0]?.awaitingPayment).toBe(true);
+    expect(mapOrder({ ...order, orderPaymentStatus: 'FAILED' }, 'USD')[0]?.awaitingPayment).toBe(true);
+    expect(mapOrder({ ...order, orderPaymentStatus: 'PAID' }, 'USD')[0]?.awaitingPayment).toBe(false);
+    expect(mapOrder(order, 'USD')[0]?.awaitingPayment).toBe(false);
   });
 });
 

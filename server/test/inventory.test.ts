@@ -289,13 +289,102 @@ describe('sales and delisting', () => {
     expect((await t.db.selectFrom('item').select('quantity').where('id', '=', item.id).executeTakeFirstOrThrow()).quantity).toBe(0);
   });
 
-  it('alerts on a cancelled order rather than relisting on its own', async () => {
-    await crossListed();
-    const sale = { externalListingId: '3001', orderId: 'o1', lineId: 'l1', quantity: 1, soldAt: new Date().toISOString(), cancelled: false };
-    await t.db.transaction().execute((trx) => s.inventory.recordSale(trx, ebay.id, sale, 'api'));
-    await t.db.transaction().execute((trx) => s.inventory.recordSale(trx, ebay.id, { ...sale, cancelled: true }, 'api'));
-    expect((await t.db.selectFrom('sale_event').select('cancelled').executeTakeFirstOrThrow()).cancelled).toBe(true);
-    expect((await t.db.selectFrom('alert').select('kind').execute()).map((a) => a.kind)).toContain('sale_cancelled');
+  const order = { externalListingId: '3001', orderId: 'o1', lineId: 'l1', quantity: 1, soldAt: new Date().toISOString(), cancelled: false };
+  const record = (sale: Parameters<typeof s.inventory.recordSale>[2]) =>
+    t.db.transaction().execute((trx) => s.inventory.recordSale(trx, ebay.id, sale, 'api'));
+  const itemRow = (id: string) => t.db.selectFrom('item').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
+  const listingRow = (id: string) => t.db.selectFrom('listing').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
+
+  it('puts the item back when eBay cancels the order, and calls off delists that have not run', async () => {
+    const { item, eb, fbl } = await crossListed();
+    await record(order);
+    expect(await itemRow(item.id)).toMatchObject({ status: 'sold', quantity: 0 });
+
+    await record({ ...order, cancelled: true });
+    expect(await itemRow(item.id)).toMatchObject({ status: 'active', quantity: 1, sold_at: null });
+    expect(await listingRow(eb.id)).toMatchObject({ status: 'ended', sold_at: null });
+    expect(await listingRow(fbl.id)).toMatchObject({ status: 'active', delist_requested_at: null });
+    const delist = await t.db.selectFrom('job').select('status').where('type', '=', 'delist').executeTakeFirstOrThrow();
+    expect(delist.status).toBe('cancelled');
+    const sale = await t.db.selectFrom('sale_event').selectAll().executeTakeFirstOrThrow();
+    expect(sale).toMatchObject({ cancelled: true, applied_quantity: 1 });
+    expect(sale.cancelled_at).toBeInstanceOf(Date);
+    const alert = await t.db.selectFrom('alert').selectAll().where('kind', '=', 'sale_cancelled').executeTakeFirstOrThrow();
+    expect(alert.message).toContain('is available again (quantity 1)');
+
+    // eBay keeps reporting the cancelled order: nothing more happens.
+    await record({ ...order, cancelled: true });
+    expect(await itemRow(item.id)).toMatchObject({ quantity: 1 });
+  });
+
+  it('lists where to relist when the delist already ran', async () => {
+    const { item, fbl } = await crossListed();
+    await record(order);
+    const claimed = await s.queue.claim({ executor: 'worker', owner: 'w', capabilities: [{ marketplace: 'facebook', jobTypes: ['delist'] }] });
+    await s.jobs.complete(claimed!, 'w', { outcome: 'ended' }, 'worker');
+    expect(await listingRow(fbl.id)).toMatchObject({ status: 'ended' });
+
+    const sale = await t.db.selectFrom('sale_event').select('id').executeTakeFirstOrThrow();
+    const out = await s.inventory.cancelSale(sale.id);
+    expect(out).toMatchObject({ cancelled: true, restoredQuantity: 1, itemAvailable: true, delistsCalledOff: 0 });
+    expect(out.relistOn.map((l) => l.marketplace)).toEqual(['ebay', 'facebook']);
+    expect(await itemRow(item.id)).toMatchObject({ status: 'active', quantity: 1 });
+    const alert = await t.db.selectFrom('alert').selectAll().where('kind', '=', 'sale_cancelled').executeTakeFirstOrThrow();
+    expect(alert.message).toContain('Relist it on eBay, Facebook Marketplace');
+
+    expect(await s.inventory.cancelSale(sale.id)).toMatchObject({ cancelled: false, restoredQuantity: 0 });
+  });
+
+  it('records an unpaid eBay order as a sale awaiting payment, then clears it once paid', async () => {
+    const { item } = await crossListed();
+    let payment = 'PENDING';
+    f.on(
+      (r) => r.url.pathname === '/sell/fulfillment/v1/order',
+      () =>
+        json({
+          total: 1,
+          orders: [{ orderId: 'o1', creationDate: '2026-12-19T10:00:00.000Z', orderPaymentStatus: payment, lineItems: [{ lineItemId: 'l1', legacyItemId: '3001', quantity: 1 }] }],
+        }),
+    );
+    await s.jobs.enqueueForAccount(ebay.id, 'check_sales');
+    await drainServerJobs(['check_sales']);
+    expect(await itemRow(item.id)).toMatchObject({ status: 'sold', quantity: 0 });
+    expect(await t.db.selectFrom('sale_event').selectAll().executeTakeFirstOrThrow()).toMatchObject({ awaiting_payment: true });
+
+    payment = 'PAID';
+    await t.db.updateTable('marketplace_account').set({ sales_checked_until: null }).where('id', '=', ebay.id).execute();
+    await s.jobs.enqueueForAccount(ebay.id, 'check_sales');
+    await drainServerJobs(['check_sales']);
+    expect(await t.db.selectFrom('sale_event').selectAll().executeTakeFirstOrThrow()).toMatchObject({ awaiting_payment: false, cancelled: false });
+  });
+
+  it('a hand-recorded sale can be called off from the app', async () => {
+    const { item } = await crossListed();
+    await s.inventory.recordManualSale(item.id, { priceCents: 4000 });
+    const sale = await t.db.selectFrom('sale_event').select('id').executeTakeFirstOrThrow();
+    const out = await s.inventory.cancelSale(sale.id);
+    expect(out).toMatchObject({ cancelled: true, restoredQuantity: 1, itemAvailable: true, delistsCalledOff: 2 });
+    expect(await itemRow(item.id)).toMatchObject({ status: 'active', quantity: 1 });
+    expect(await t.db.selectFrom('job').select('status').where('status', '!=', 'cancelled').where('type', '=', 'delist').execute()).toHaveLength(0);
+    await expect(s.inventory.cancelSale('00000000-0000-0000-0000-000000000000')).rejects.toThrow();
+  });
+
+  it('puts back only what a sale took when the item was oversold', async () => {
+    const { item } = await crossListed();
+    await s.inventory.recordManualSale(item.id, {});
+    await record(order); // the eBay listing sold too: a double sale; nothing left to take
+    const [first, second] = await t.db.selectFrom('sale_event').selectAll().orderBy('created_at').execute();
+    expect([first!.applied_quantity, second!.applied_quantity]).toEqual([1, 0]);
+    expect(await s.inventory.cancelSale(second!.id)).toMatchObject({ restoredQuantity: 0, itemAvailable: false });
+    expect(await itemRow(item.id)).toMatchObject({ status: 'sold', quantity: 0 });
+  });
+
+  it('leaves an archived item alone', async () => {
+    const { item } = await crossListed();
+    await record(order);
+    await t.db.updateTable('item').set({ status: 'archived' }).where('id', '=', item.id).execute();
+    await record({ ...order, cancelled: true });
+    expect(await itemRow(item.id)).toMatchObject({ status: 'archived', quantity: 0 });
   });
 
   it('keeps listings up while quantity remains', async () => {

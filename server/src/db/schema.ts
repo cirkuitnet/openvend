@@ -127,6 +127,9 @@ export interface SaleEventTable {
   price_cents: number | null;
   currency: string | null;
   cancelled: Generated<boolean>;
+  cancelled_at: Timestamp | null;
+  awaiting_payment: Generated<boolean>;
+  applied_quantity: Generated<number>;
   sold_at: Timestamp;
   created_at: CreatedAt;
 }

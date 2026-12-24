@@ -156,6 +156,8 @@ export interface FulfillmentOrder {
   orderId?: string;
   creationDate?: string;
   cancelStatus?: { cancelState?: string };
+  /** PAID, PENDING, FAILED, FULLY_REFUNDED or PARTIALLY_REFUNDED. */
+  orderPaymentStatus?: string;
   lineItems?: FulfillmentLineItem[];
 }
 
@@ -172,6 +174,7 @@ export function mapOrder(order: FulfillmentOrder, fallbackCurrency: string): Ext
   const soldAt = isoDate(order.creationDate);
   if (!orderId || !soldAt) return [];
   const cancelled = order.cancelStatus?.cancelState === 'CANCELED';
+  const awaitingPayment = order.orderPaymentStatus === 'PENDING' || order.orderPaymentStatus === 'FAILED';
   const sales: ExternalSaleInput[] = [];
   for (const line of order.lineItems ?? []) {
     const itemId = str(line.legacyItemId);
@@ -184,6 +187,7 @@ export function mapOrder(order: FulfillmentOrder, fallbackCurrency: string): Ext
       quantity: line.quantity && line.quantity > 0 ? line.quantity : 1,
       soldAt,
       cancelled,
+      awaitingPayment,
     };
     if (cents !== undefined) sale.price = { amountCents: cents, currency: line.lineItemCost?.currency ?? fallbackCurrency };
     const sku = str(line.sku);

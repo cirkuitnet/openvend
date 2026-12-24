@@ -249,6 +249,39 @@ export const itemRoutes =
     );
 
     app.post(
+      '/sales/:id/cancel',
+      {
+        schema: {
+          operationId: 'cancelSale',
+          tags: ['items'],
+          description:
+            'The sale fell through (the buyer never paid, or backed out): make the item available again. ' +
+            'Puts back the quantity the sale took, sets a sold item back to active, calls off delists that ' +
+            'have not run yet, and returns the listings that came down for it so they can be relisted. ' +
+            'OpenVend does the same by itself when a marketplace reports the order cancelled. Cancelling ' +
+            'an already cancelled sale changes nothing.',
+          params: IdParams,
+          response: {
+            200: z
+              .object({
+                cancelled: z.boolean(),
+                restoredQuantity: z.number().int(),
+                itemAvailable: z.boolean(),
+                delistsCalledOff: z.number().int(),
+                relistOn: z.array(
+                  z
+                    .object({ listingId: z.uuid(), marketplace: z.string(), title: z.string(), url: z.string().nullable() })
+                    .meta({ id: 'RelistTarget' }),
+                ),
+              })
+              .meta({ id: 'CancelSaleResult' }),
+          },
+        },
+      },
+      async (req) => inventory.cancelSale(req.params.id),
+    );
+
+    app.post(
       '/items/:id/delist',
       {
         schema: {

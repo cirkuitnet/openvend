@@ -69,6 +69,11 @@ export const ExternalSale = z.object({
   soldAt: z.iso.datetime({ offset: true }),
   /** A cancelled order: the item is available again. */
   cancelled: z.boolean().default(false),
+  /**
+   * The buyer committed but hasn't paid yet. It still counts as a sale (the item comes down
+   * elsewhere so it can't sell twice); if the order is later cancelled, the item goes back.
+   */
+  awaitingPayment: z.boolean().default(false),
   sku: z.string().max(100).optional(),
 });
 export type ExternalSale = z.infer<typeof ExternalSale>;

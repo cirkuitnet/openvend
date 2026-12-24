@@ -573,7 +573,16 @@
           "cancelled": {
             "type": "boolean"
           },
+          "awaitingPayment": {
+            "type": "boolean"
+          },
           "soldAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "cancelledAt": {
+            "nullable": true,
             "type": "string",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
@@ -590,7 +599,9 @@
           "priceCents",
           "currency",
           "cancelled",
-          "soldAt"
+          "awaitingPayment",
+          "soldAt",
+          "cancelledAt"
         ]
       },
       "Account": {
@@ -1472,6 +1483,66 @@
           "delistJobs"
         ]
       },
+      "RelistTarget": {
+        "type": "object",
+        "properties": {
+          "listingId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "marketplace": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "listingId",
+          "marketplace",
+          "title",
+          "url"
+        ]
+      },
+      "CancelSaleResult": {
+        "type": "object",
+        "properties": {
+          "cancelled": {
+            "type": "boolean"
+          },
+          "restoredQuantity": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "itemAvailable": {
+            "type": "boolean"
+          },
+          "delistsCalledOff": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "relistOn": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelistTarget"
+            }
+          }
+        },
+        "required": [
+          "cancelled",
+          "restoredQuantity",
+          "itemAvailable",
+          "delistsCalledOff",
+          "relistOn"
+        ]
+      },
       "DelistRequested": {
         "type": "object",
         "properties": {
@@ -2230,6 +2301,39 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SoldResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sales/{id}/cancel": {
+      "post": {
+        "operationId": "cancelSale",
+        "tags": [
+          "items"
+        ],
+        "description": "The sale fell through (the buyer never paid, or backed out): make the item available again. Puts back the quantity the sale took, sets a sold item back to active, calls off delists that have not run yet, and returns the listings that came down for it so they can be relisted. OpenVend does the same by itself when a marketplace reports the order cancelled. Cancelling an already cancelled sale changes nothing.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelSaleResult"
                 }
               }
             }

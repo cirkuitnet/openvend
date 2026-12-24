@@ -58,7 +58,7 @@ export async function raiseAlert(db: Database, spec: AlertSpec): Promise<void> {
 /** Close open alerts whose cause is gone. */
 export async function resolveAlerts(
   db: Database,
-  where: { kinds: AlertKind[]; accountId?: string; listingId?: string },
+  where: { kinds: AlertKind[]; accountId?: string; listingId?: string; itemId?: string },
 ): Promise<void> {
   let q = db
     .updateTable('alert')
@@ -67,6 +67,7 @@ export async function resolveAlerts(
     .where('resolved_at', 'is', null);
   if (where.accountId) q = q.where('account_id', '=', where.accountId);
   if (where.listingId) q = q.where('listing_id', '=', where.listingId);
+  if (where.itemId) q = q.where('item_id', '=', where.itemId);
   await q.execute();
 }
 

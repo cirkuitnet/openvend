@@ -139,7 +139,10 @@ export const SaleDto = z.object({
   priceCents: z.number().int().nullable(),
   currency: z.string().nullable(),
   cancelled: z.boolean(),
+  /** The buyer committed but hasn't paid. Show it as "Awaiting payment". */
+  awaitingPayment: z.boolean(),
   soldAt: date,
+  cancelledAt: date.nullable(),
 }).meta({ id: 'Sale' });
 export const toSaleDto = (s: SaleEvent): z.infer<typeof SaleDto> => ({
   id: s.id,
@@ -152,7 +155,9 @@ export const toSaleDto = (s: SaleEvent): z.infer<typeof SaleDto> => ({
   priceCents: s.price_cents,
   currency: s.currency?.trim() ?? null,
   cancelled: s.cancelled,
+  awaitingPayment: s.awaiting_payment,
   soldAt: s.sold_at.toISOString(),
+  cancelledAt: s.cancelled_at?.toISOString() ?? null,
 });
 
 export const AccountDto = z.object({

@@ -14,7 +14,9 @@ class Sale {
     required this.priceCents,
     required this.currency,
     required this.cancelled,
+    required this.awaitingPayment,
     required this.soldAt,
+    required this.cancelledAt,
     this.additionalProperties = const {},
   });
 
@@ -37,6 +39,9 @@ class Sale {
     if (!json.containsKey("currency")) {
       throw ArgumentError("Missing required property: currency");
     }
+    if (!json.containsKey("cancelledAt")) {
+      throw ArgumentError("Missing required property: cancelledAt");
+    }
     return Sale(
       id: json["id"] as String,
       itemId: json["itemId"] as String?,
@@ -48,7 +53,9 @@ class Sale {
       priceCents: json["priceCents"] as int?,
       currency: json["currency"] as String?,
       cancelled: json["cancelled"] as bool,
+      awaitingPayment: json["awaitingPayment"] as bool,
       soldAt: DateTime.parse(json["soldAt"] as String).toUtc(),
+      cancelledAt: json["cancelledAt"] == null ? null : DateTime.parse(json["cancelledAt"] as String).toUtc(),
       additionalProperties: {
         for (final entry in json.entries)
           if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -76,7 +83,11 @@ class Sale {
 
   final bool cancelled;
 
+  final bool awaitingPayment;
+
   final DateTime soldAt;
+
+  final DateTime? cancelledAt;
 
   static const _knownKeys = <String>{
     "id",
@@ -89,7 +100,9 @@ class Sale {
     "priceCents",
     "currency",
     "cancelled",
+    "awaitingPayment",
     "soldAt",
+    "cancelledAt",
   };
 
   final Map<String, Object?> additionalProperties;
@@ -107,6 +120,8 @@ class Sale {
     "priceCents": this.priceCents,
     "currency": this.currency,
     "cancelled": this.cancelled,
+    "awaitingPayment": this.awaitingPayment,
     "soldAt": this.soldAt.toUtc().toIso8601String(),
+    "cancelledAt": this.cancelledAt?.toUtc().toIso8601String(),
   };
 }

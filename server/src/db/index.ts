@@ -3,6 +3,7 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import pg from 'pg';
 import * as m0001 from './migrations/0001_initial.js';
 import * as m0002 from './migrations/0002_worker_profiles.js';
+import * as m0003 from './migrations/0003_sale_restore.js';
 import type { DB } from './schema.js';
 
 export type Database = Kysely<DB>;
@@ -16,6 +17,7 @@ export function createDb(connectionString: string, poolSize = 10): Database {
 const migrations: Record<string, Migration> = {
   '0001_initial': m0001,
   '0002_worker_profiles': m0002,
+  '0003_sale_restore': m0003,
 };
 
 class StaticProvider implements MigrationProvider {

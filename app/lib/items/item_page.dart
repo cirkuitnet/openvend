@@ -84,6 +84,35 @@ class _ItemView extends ConsumerWidget {
     });
   }
 
+  Future<void> _makeAvailable(BuildContext context, WidgetRef ref, Sale sale) async {
+    final ok = await confirm(
+      context,
+      title: 'Make it available again?',
+      message:
+          'Use this when the buyer never paid or backed out. OpenVend puts "${item.title}" back on '
+          'sale and stops any takedowns that haven\'t happened yet.'
+          '${sale.marketplace == null ? '' : ' Cancel the order on ${marketplaceName(sale.marketplace)} too.'}',
+      action: 'Make available',
+    );
+    if (!ok || !context.mounted) return;
+    await attempt(context, () async {
+      final r = await ref.read(apiProvider).items.cancelSale(id: sale.id);
+      refreshInventory(ref.invalidate);
+      if (!context.mounted) return;
+      final where = {for (final l in r.relistOn) marketplaceName(l.marketplace)}.join(', ');
+      showMessage(
+        context,
+        !r.cancelled
+            ? 'That sale was already cancelled.'
+            : !r.itemAvailable
+            ? 'Sale cancelled. Nothing was left to put back, so the item stays sold.'
+            : where.isEmpty
+            ? 'Available again.'
+            : 'Available again. Relist it on $where.',
+      );
+    });
+  }
+
   Future<void> _setStatus(BuildContext context, WidgetRef ref, ItemStatus status, String message) =>
       attempt(context, () async {
         await ref
@@ -165,7 +194,9 @@ class _ItemView extends ConsumerWidget {
           ),
         if (item.sales.isNotEmpty) ...[
           const SectionTitle('Sales'),
-          RowsCard(children: [for (final s in item.sales) _SaleRow(s)]),
+          RowsCard(
+            children: [for (final s in item.sales) _SaleRow(s, onMakeAvailable: () => _makeAvailable(context, ref, s))],
+          ),
         ],
         const SectionTitle('Details'),
         _Facts(item),
@@ -375,8 +406,9 @@ class _ListingRow extends ConsumerWidget {
 }
 
 class _SaleRow extends StatelessWidget {
-  const _SaleRow(this.sale);
+  const _SaleRow(this.sale, {required this.onMakeAvailable});
   final Sale sale;
+  final VoidCallback onMakeAvailable;
 
   @override
   Widget build(BuildContext context) => ListTile(
@@ -384,14 +416,21 @@ class _SaleRow extends StatelessWidget {
       '${marketplaceName(sale.marketplace)}${sale.quantity > 1 ? ', ${sale.quantity} sold' : ''}'
       '${sale.cancelled ? ' (cancelled)' : ''}',
     ),
-    subtitle: Text(shortDate(sale.soldAt)),
-    trailing: Text(
-      sale.priceCents == null ? '' : money(sale.priceCents, sale.currency),
-      style: priceStyle.copyWith(
-        fontSize: 16,
-        decoration: sale.cancelled ? TextDecoration.lineThrough : null,
-        color: context.colors.onSurface,
-      ),
+    subtitle: Text('${shortDate(sale.soldAt)}${sale.awaitingPayment && !sale.cancelled ? ' · Awaiting payment' : ''}'),
+    trailing: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          sale.priceCents == null ? '' : money(sale.priceCents, sale.currency),
+          style: priceStyle.copyWith(
+            fontSize: 16,
+            decoration: sale.cancelled ? TextDecoration.lineThrough : null,
+            color: context.colors.onSurface,
+          ),
+        ),
+        if (!sale.cancelled)
+          IconButton(tooltip: 'Make available again', icon: const Icon(Icons.undo), onPressed: onMakeAvailable),
+      ],
     ),
   );
 }

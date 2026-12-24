@@ -5,6 +5,7 @@ import 'dart:convert' as convert;
 import 'package:dio/dio.dart' show Dio, Options, ResponseType, CancelToken;
 
 import '../auth/models/ok.dart' as models show Ok;
+import 'models/cancel_sale_result.dart' as models show CancelSaleResult;
 import 'models/delist_item_request.dart' as models show DelistItemRequest;
 import 'models/delist_requested.dart' as models show DelistRequested;
 import 'models/item.dart' as models show Item;
@@ -189,6 +190,31 @@ class ItemsClient {
       cancelToken: cancelToken,
     );
     return models.SoldResult.fromJson(response.data as Map<String, Object?>);
+  }
+
+  /// The sale fell through (the buyer never paid, or backed out): make the item available again. Puts back the quantity the sale took, sets a sold item back to active, calls off delists that have not run yet, and returns the listings that came down for it so they can be relisted. OpenVend does the same by itself when a marketplace reports the order cancelled. Cancelling an already cancelled sale changes nothing.
+  Future<models.CancelSaleResult> cancelSale({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+    required String id,
+  }) async {
+    if (const {'', '.', '..'}.contains(Uri.encodeComponent(id))) {
+      throw ArgumentError('Invalid path segment.');
+    }
+    final _options = (options ?? Options()).copyWith(
+      method: "POST",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      headers: {...?options?.headers, 'Accept': "application/json"},
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/sales/" + Uri.encodeComponent(id) + "/cancel",
+      options: _options,
+      cancelToken: cancelToken,
+    );
+    return models.CancelSaleResult.fromJson(response.data as Map<String, Object?>);
   }
 
   /// Take the item down from its live listings (all, or the ones given).
