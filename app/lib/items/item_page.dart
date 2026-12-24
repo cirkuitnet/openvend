@@ -342,7 +342,7 @@ class _GalleryState extends State<_Gallery> {
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(width: 2, color: i == index ? context.colors.primary : Colors.transparent),
                       ),
-                      child: ClipRRect(borderRadius: BorderRadius.circular(5), child: PhotoView(p.url)),
+                      child: ClipRRect(borderRadius: BorderRadius.circular(5), child: PhotoView(p.url, thumbnail: 64)),
                     ),
                   ),
                 ),

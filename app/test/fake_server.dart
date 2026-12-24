@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:openvend/admin/live_sign_in.dart';
 import 'package:openvend/core/api.dart';
+import 'package:openvend/core/connection.dart';
 import 'package:openvend/main.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -146,11 +147,13 @@ class FakeServer implements HttpClientAdapter {
 /// Stands in for the sign-in WebSocket.
 class FakeLive {
   final List<Uri> uris = [];
+  final List<Map<String, String>> headers = [];
   final List<Map<String, Object?>> sent = [];
   late StreamController<Object?> toApp;
 
-  WebSocketChannel open(Uri uri) {
+  WebSocketChannel open(Uri uri, Map<String, String> headers) {
     uris.add(uri);
+    this.headers.add(headers);
     toApp = StreamController<Object?>();
     return _FakeChannel(this, toApp.stream);
   }
@@ -192,16 +195,24 @@ Future<Uint8List> picture(int width, int height) async {
 }
 
 extension PumpApp on WidgetTester {
-  Future<void> pumpApp(FakeServer server, {Size size = const Size(1200, 1400), FakeLive? live}) async {
+  Future<void> pumpApp(
+    FakeServer server, {
+    Size size = const Size(1200, 1400),
+    FakeLive? live,
+    Connection? connection = (url: 'http://192.168.1.20:2290', token: 'ovs_saved'),
+  }) async {
     view
       ..physicalSize = size
       ..devicePixelRatio = 1;
     addTearDown(view.reset);
     final container = ProviderContainer(
       retry: (_, _) => null,
-      overrides: [if (live != null) liveChannelProvider.overrideWithValue(live.open)],
+      overrides: [
+        httpAdapterProvider.overrideWithValue(server),
+        initialConnectionProvider.overrideWithValue(connection),
+        if (live != null) liveChannelProvider.overrideWithValue(live.open),
+      ],
     );
-    container.read(dioProvider).httpClientAdapter = server;
     await pumpWidget(UncontrolledProviderScope(container: container, child: const OpenVendApp()));
     await pumpAndSettle();
     addTearDown(() async {

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/session.dart';
 import '../widgets/dialogs.dart';
 import 'gate.dart';
+import 'server_page.dart';
 
 class LoginPage extends ConsumerStatefulWidget {
   const LoginPage({super.key});
@@ -29,6 +30,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     intro: 'Forgot your password? Whoever runs this server can set a new one under Users.',
     submitLabel: 'Log in',
     onSubmit: () => ref.read(sessionProvider.notifier).login(_email.text.trim(), _password.text),
+    footer: const ServerFooter(),
     children: [
       Field(
         _email,

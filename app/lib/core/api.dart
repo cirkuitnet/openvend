@@ -1,34 +1,37 @@
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/open_vend_api.dart';
+import 'connection.dart';
+import 'errors.dart';
 import 'session.dart';
 
 export '../api/open_vend_api.dart';
 
-const _configuredUrl = String.fromEnvironment('OPENVEND_URL');
+/// Replaced in tests. Null: dio's own.
+final httpAdapterProvider = Provider<HttpClientAdapter?>((_) => null);
 
-/// In the browser, the server that served this page. Phone builds will ask for it; until
-/// then they take it from `--dart-define=OPENVEND_URL=http://...`.
-final serverUrl = _configuredUrl.isNotEmpty
-    ? _configuredUrl
-    : kIsWeb
-    ? Uri.base.origin
-    : 'http://localhost:8080';
-
-/// Photo URLs come from the API as paths.
-String absoluteUrl(String url) => Uri.parse(serverUrl).resolve(url).toString();
+Dio _newDio(Ref ref, String url) {
+  final dio = Dio(BaseOptions(baseUrl: url, connectTimeout: const Duration(seconds: 15)));
+  if (ref.read(httpAdapterProvider) case final adapter?) dio.httpClientAdapter = adapter;
+  return dio;
+}
 
 final dioProvider = Provider<Dio>((ref) {
-  final dio = Dio(BaseOptions(baseUrl: serverUrl, connectTimeout: const Duration(seconds: 15)));
-  // In the browser the session is an HttpOnly cookie the server sets, so there is no token here.
+  final dio = _newDio(ref, ref.watch(serverUrlProvider) ?? '');
   dio.interceptors.add(
     InterceptorsWrapper(
+      onRequest: (options, handler) {
+        options.headers.addAll(_authHeader(ref.read(connectionProvider)?.token));
+        handler.next(options);
+      },
       onError: (e, handler) {
-        if (e.response?.statusCode == 401) ref.read(sessionProvider.notifier).expired();
+        // An answer to a request from before the latest login says nothing about this session.
+        final sent = e.requestOptions.headers['Authorization'];
+        final current = _authHeader(ref.read(connectionProvider)?.token)['Authorization'];
+        if (e.response?.statusCode == 401 && sent == current) ref.read(sessionProvider.notifier).expired();
         handler.next(e);
       },
     ),
@@ -36,6 +39,35 @@ final dioProvider = Provider<Dio>((ref) {
   ref.onDispose(dio.close);
   return dio;
 });
+
+Map<String, String> _authHeader(String? token) => {if (token != null) 'Authorization': 'Bearer $token'};
+
+/// A URL from the API (its own are paths, marketplace photos are complete), and the headers to
+/// get it with. The session token goes to our own server only.
+final resourceProvider = Provider.family<({Uri uri, Map<String, String> headers}), String>((ref, url) {
+  final connection = ref.watch(connectionProvider);
+  final base = Uri.parse(connection?.url ?? '');
+  final uri = base.resolve(url);
+  final own = uri.scheme == base.scheme && uri.authority == base.authority;
+  return (uri: uri, headers: own ? _authHeader(connection?.token) : const {});
+});
+
+/// Checks that OpenVend answers at [url]. Returns the origin that did, after any redirect
+/// (a proxy sending HTTP to HTTPS).
+Future<String> findServer(Ref ref, String url) async {
+  const notOpenVend = UserError('Something answered at that address, but it is not OpenVend. Check the port too.');
+  final dio = _newDio(ref, url);
+  try {
+    final res = await dio.get<Object?>('/api/auth/status');
+    if (res.data case {'setupRequired': bool _}) return res.realUri.origin;
+    throw notOpenVend;
+  } on DioException catch (e) {
+    if (e.response?.statusCode == 404) throw notOpenVend;
+    rethrow;
+  } finally {
+    dio.close();
+  }
+}
 
 final apiProvider = Provider<OpenVendApi>((ref) => OpenVendApi(ref.watch(dioProvider)));
 

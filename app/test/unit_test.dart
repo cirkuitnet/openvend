@@ -4,6 +4,7 @@ import 'dart:ui' show Size;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openvend/admin/live_sign_in.dart';
 import 'package:openvend/core/api.dart';
+import 'package:openvend/core/connection.dart';
 import 'package:openvend/core/format.dart';
 import 'package:openvend/core/session.dart';
 import 'package:openvend/router.dart';
@@ -33,6 +34,20 @@ void main() {
     expect(picture.jpeg, [0xff, 0xd8, 0xff]);
     // Over plain HTTP, Flutter web decodes the whole buffer and ignores where a view starts.
     expect(picture.jpeg.buffer.lengthInBytes, 3);
+  });
+
+  test('server addresses: HTTP at home, HTTPS elsewhere, unless it says', () {
+    expect(parseServerAddress(' 10.0.0.5:2290 '), 'http://10.0.0.5:2290');
+    expect(parseServerAddress('http://192.168.1.20:2290/items?q=1'), 'http://192.168.1.20:2290');
+    expect(parseServerAddress('nas:2290'), 'http://nas:2290');
+    expect(parseServerAddress('nas.local'), 'http://nas.local');
+    expect(parseServerAddress('172.32.0.1'), 'https://172.32.0.1');
+    expect(parseServerAddress('shop.example.com'), 'https://shop.example.com');
+    expect(parseServerAddress('http://shop.example.com'), 'http://shop.example.com');
+    expect(parseServerAddress('https://nas.local:8443'), 'https://nas.local:8443');
+    for (final bad in ['', 'my server', 'ftp://nas', 'http://', 'nas:port']) {
+      expect(parseServerAddress(bad), null, reason: bad);
+    }
   });
 
   group('redirects', () {

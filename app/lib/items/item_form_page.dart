@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
@@ -98,6 +99,7 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
 
   /// Set once the item exists, so a retry after a failed photo upload doesn't add it twice.
   late String? _id = _item?.id;
+  bool _edited = false;
   String? _progress;
   String? _error;
 
@@ -121,10 +123,43 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
     super.dispose();
   }
 
-  Future<void> _pick() async {
+  /// Browsers on phones offer the camera themselves; in the app, ask.
+  Future<void> _addPhotos() async {
+    final source = kIsWeb ? ImageSource.gallery : await _askSource();
+    if (source != null && mounted) await _pick(source);
+  }
+
+  Future<ImageSource?> _askSource() => showModalBottomSheet<ImageSource>(
+    context: context,
+    useRootNavigator: true,
+    builder: (context) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: const Icon(Icons.photo_camera_outlined),
+            title: const Text('Take a photo'),
+            onTap: () => Navigator.pop(context, ImageSource.camera),
+          ),
+          ListTile(
+            leading: const Icon(Icons.photo_library_outlined),
+            title: const Text('Choose from your photos'),
+            onTap: () => Navigator.pop(context, ImageSource.gallery),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Future<void> _pick(ImageSource source) async {
     await attempt(context, () async {
       // Plenty for every marketplace, and a fraction of what phone cameras produce.
-      final files = await ImagePicker().pickMultiImage(maxWidth: 2400, maxHeight: 2400, imageQuality: 88);
+      const side = 2400.0;
+      const quality = 88;
+      final picker = ImagePicker();
+      final files = source == ImageSource.camera
+          ? [?await picker.pickImage(source: source, maxWidth: side, maxHeight: side, imageQuality: quality)]
+          : await picker.pickMultiImage(maxWidth: side, maxHeight: side, imageQuality: quality);
       final skipped = <String>[];
       final picked = <_NewPhoto>[];
       for (final f in files) {
@@ -136,15 +171,32 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
         }
       }
       if (!mounted) return;
-      setState(() => _photos.addAll(picked));
+      if (picked.isNotEmpty) _editPhotos(() => _photos.addAll(picked));
       if (skipped.isNotEmpty) showMessage(context, 'Not a photo OpenVend can use: ${skipped.join(', ')}');
     });
   }
 
-  void _removePhoto(int i) => setState(() {
+  void _editPhotos(VoidCallback change) => setState(() {
+    change();
+    _edited = true;
+  });
+
+  void _removePhoto(int i) => _editPhotos(() {
     final photo = _photos.removeAt(i);
     if (photo is _SavedPhoto) _removed.add(photo.photo.id);
   });
+
+  Future<void> _confirmLeave() async {
+    if (_progress != null) return;
+    final leave = await confirm(
+      context,
+      title: 'Leave without saving?',
+      message: 'What you changed here will be lost.',
+      action: 'Leave',
+      destructive: true,
+    );
+    if (leave && mounted) Navigator.pop(context);
+  }
 
   String? _text(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
 
@@ -254,16 +306,19 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
       children: [
         Form(
           key: _form,
+          canPop: !_edited,
+          onPopInvokedWithResult: (popped, _) => popped ? null : _confirmLeave(),
+          onChanged: _edited ? null : () => setState(() => _edited = true),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: 16,
             children: [
               _PhotoStrip(
                 photos: _photos,
-                onAdd: _pick,
+                onAdd: _addPhotos,
                 onRemove: _removePhoto,
-                onMakeCover: (i) => setState(() => _photos.insert(0, _photos.removeAt(i))),
-                onMove: (from, to) => setState(() => _photos.insert(to, _photos.removeAt(from))),
+                onMakeCover: (i) => _editPhotos(() => _photos.insert(0, _photos.removeAt(i))),
+                onMove: (from, to) => _editPhotos(() => _photos.insert(to, _photos.removeAt(from))),
               ),
               Field(_title, 'Title', required: true, capitalization: TextCapitalization.sentences),
               pair(
@@ -373,7 +428,7 @@ class _PhotoStrip extends StatelessWidget {
       child: SizedBox.square(
         dimension: _size,
         child: switch (photo) {
-          _SavedPhoto(:final photo) => PhotoView(photo.url),
+          _SavedPhoto(:final photo) => PhotoView(photo.url, thumbnail: _size),
           _NewPhoto(:final bytes) => Image.memory(
             bytes,
             fit: BoxFit.cover,

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
@@ -13,13 +14,16 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../core/api.dart';
 import '../core/clipboard.dart';
 import '../core/format.dart';
+import '../core/live_channel.dart' if (dart.library.js_interop) '../core/live_channel_web.dart';
 import '../core/session.dart';
 import '../theme.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/states.dart';
 
-/// Opens the WebSocket. The browser adds the session cookie by itself.
-final liveChannelProvider = Provider<WebSocketChannel Function(Uri uri)>((_) => WebSocketChannel.connect);
+/// Opens the WebSocket.
+final liveChannelProvider = Provider<WebSocketChannel Function(Uri uri, Map<String, String> headers)>(
+  (_) => openWebSocket,
+);
 
 enum _Phase { connecting, waitingForWorker, starting, live, failed }
 
@@ -71,12 +75,13 @@ class _LiveSignInDialogState extends ConsumerState<LiveSignInDialog> {
 
   void _connect() {
     final size = _size!;
-    final uri = Uri.parse(serverUrl).resolve('/api/accounts/${widget.account.id}/sign-in');
+    final (:uri, :headers) = ref.read(resourceProvider('/api/accounts/${widget.account.id}/sign-in'));
     final channel = ref.read(liveChannelProvider)(
       uri.replace(
         scheme: uri.scheme == 'https' ? 'wss' : 'ws',
         queryParameters: {'width': '${size.width.round()}', 'height': '${size.height.round()}'},
       ),
+      headers,
     );
     _channel = channel;
     // A failed connection shows up in the stream too.
@@ -145,7 +150,11 @@ class _LiveSignInDialogState extends ConsumerState<LiveSignInDialog> {
       if (++_badPictures < 3) return _send({'type': 'ack'});
       _messages?.cancel().ignore();
       _send({'type': 'cancel'});
-      return _fail("Your browser couldn't show the page. Try again, or use another browser.");
+      return _fail(
+        kIsWeb
+            ? "Your browser couldn't show the page. Try again, or use another browser."
+            : "This phone couldn't show the page. Try again, or sign in from the web app.",
+      );
     }
     if (!mounted) return image.dispose();
     _badPictures = 0;

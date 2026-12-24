@@ -2,9 +2,15 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api.dart';
+import 'connection.dart';
 
 sealed class SessionState {
   const SessionState();
+}
+
+/// The phone app doesn't know which server to use yet, or someone is changing it.
+final class NoServer extends SessionState {
+  const NoServer();
 }
 
 /// A new server: nobody has an account yet.
@@ -34,16 +40,31 @@ final currentUserProvider = Provider<User?>(
 class SessionNotifier extends AsyncNotifier<SessionState> {
   AuthClient get _auth => ref.read(apiProvider).auth;
 
+  ConnectionNotifier get _connection => ref.read(connectionProvider.notifier);
+
   @override
   Future<SessionState> build() async {
+    if (ref.watch(serverUrlProvider) == null) return const NoServer();
     if ((await _auth.getAuthStatus()).setupRequired) return const SetupRequired();
     try {
       return SignedIn(await _auth.getMe());
     } on DioException catch (e) {
-      if (e.response?.statusCode == 401) return const SignedOut();
+      if (e.response?.statusCode == 401) {
+        await _connection.setToken(null);
+        return const SignedOut();
+      }
       rethrow;
     }
   }
+
+  /// Use the server at [url], an origin. Throws if OpenVend doesn't answer there.
+  Future<void> connect(String url) async {
+    await _connection.useServer(await findServer(ref, url));
+    ref.invalidateSelf();
+  }
+
+  /// Ask for the address again. The current server stays saved until another one answers.
+  void changeServer() => state = const AsyncData(NoServer());
 
   Future<void> setup({
     required String setupCode,
@@ -54,18 +75,24 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
     final session = await _auth.setup(
       body: SetupRequest(setupCode: setupCode, name: name, email: email, password: password),
     );
-    state = AsyncData(SignedIn(session.user));
+    await _signedIn(session);
   }
 
   Future<void> login(String email, String password) async {
     final session = await _auth.login(
       body: LoginRequest(email: email, password: password),
     );
+    await _signedIn(session);
+  }
+
+  Future<void> _signedIn(Session session) async {
+    await _connection.setToken(session.token);
     state = AsyncData(SignedIn(session.user));
   }
 
   Future<void> logout() async {
     await _auth.logout();
+    await _connection.setToken(null);
     state = const AsyncData(SignedOut());
   }
 
@@ -73,6 +100,8 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
 
   /// The server stopped accepting our session (expired, or the password was reset).
   void expired() {
-    if (state.value is SignedIn) state = const AsyncData(SignedOut());
+    if (state.value is! SignedIn) return;
+    _connection.setToken(null).ignore();
+    state = const AsyncData(SignedOut());
   }
 }

@@ -238,7 +238,7 @@ class ItemCard extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                PhotoView(item.coverPhotoUrl),
+                PhotoView(item.coverPhotoUrl, thumbnail: 240),
                 Positioned(
                   left: 8,
                   bottom: 8,

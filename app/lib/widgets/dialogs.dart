@@ -165,7 +165,7 @@ class Field extends StatelessWidget {
       maxLines: lines > 1 ? lines * 3 : 1,
       autofillHints: autofill,
       textCapitalization: capitalization,
-      autocorrect: keyboard != TextInputType.emailAddress,
+      autocorrect: keyboard != TextInputType.emailAddress && keyboard != TextInputType.url,
       decoration: InputDecoration(
         labelText: label,
         helperText: help,

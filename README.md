@@ -20,7 +20,8 @@ List an item once and track it across eBay, Facebook Marketplace, Poshmark, Vint
 | Import from marketplaces, with matching to existing items | Working |
 | Facebook Marketplace (browser worker) | Sign-in inside the web app, import and sale detection built, tested against a stand-in only. Can't delist yet. Setup: [docs/worker.md](docs/worker.md) |
 | Web app (Flutter): first-run setup, inventory, import review, alerts, marketplaces, workers, users | Working |
-| iPhone and Android app (same code) | Not started |
+| Android app (same code) | First test build, home network only |
+| iPhone app (same code) | Not started |
 | Poshmark, Vinted, ... | Not started |
 
 ## Repository

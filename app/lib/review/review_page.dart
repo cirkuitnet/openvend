@@ -254,7 +254,10 @@ class _Summary extends StatelessWidget {
     children: [
       ClipRRect(
         borderRadius: BorderRadius.circular(8),
-        child: SizedBox.square(dimension: size, child: PhotoView(photoUrl)),
+        child: SizedBox.square(
+          dimension: size,
+          child: PhotoView(photoUrl, thumbnail: size),
+        ),
       ),
       const SizedBox(width: 14),
       Expanded(
@@ -363,7 +366,10 @@ class _ItemPickerState extends ConsumerState<ItemPicker> {
                               contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                               leading: ClipRRect(
                                 borderRadius: BorderRadius.circular(6),
-                                child: SizedBox.square(dimension: 44, child: PhotoView(item.coverPhotoUrl)),
+                                child: SizedBox.square(
+                                  dimension: 44,
+                                  child: PhotoView(item.coverPhotoUrl, thumbnail: 44),
+                                ),
                               ),
                               title: Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis),
                               subtitle: Text(

@@ -1,10 +1,13 @@
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:openvend/admin/live_sign_in.dart';
 import 'package:openvend/core/api.dart';
+import 'package:openvend/core/connection.dart';
 
 import 'fake_server.dart';
 
@@ -13,7 +16,10 @@ Future<void> enter(WidgetTester t, String label, String text) =>
 
 void main() {
   late FakeServer server;
-  setUp(() => server = FakeServer());
+  setUp(() {
+    server = FakeServer();
+    FlutterSecureStorage.setMockInitialValues({});
+  });
 
   testWidgets('a new server asks for the setup code and creates the admin', (t) async {
     server
@@ -198,6 +204,7 @@ void main() {
       }
       expect(server.sent('POST /api/accounts'), {'marketplace': 'facebook', 'label': "Sam's Facebook"});
       expect(live.uris.single.path, '/api/accounts/$accountId/sign-in');
+      expect(live.headers.single, {'Authorization': 'Bearer ovs_saved'});
       expect(int.parse(live.uris.single.queryParameters['width']!), greaterThan(800));
     }
 
@@ -266,7 +273,7 @@ void main() {
         await t.pump();
       }
       expect(live.sent.map((m) => m['type']), ['ack', 'ack', 'cancel']);
-      expect(find.textContaining("Your browser couldn't show the page"), findsOneWidget);
+      expect(find.textContaining("couldn't show the page"), findsOneWidget);
       await t.tap(find.text('Try again'));
       await t.pump();
       expect(live.uris, hasLength(2));
@@ -334,5 +341,134 @@ void main() {
     expect(find.text('Marketplaces'), findsOneWidget);
     expect(find.text('Users'), findsNothing);
     expect(find.text('Workers'), findsNothing);
+  });
+
+  group('the phone app', () {
+    const phone = Size(400, 800);
+    Object? sentToken() => server.calls.last.headers['Authorization'];
+
+    testWidgets('asks for the server, then logs in and remembers both', (t) async {
+      server
+        ..on('GET /api/auth/me', {'message': 'Not logged in'}, status: 401)
+        ..on('POST /api/auth/login', {'token': 'ovs_new', 'user': robin});
+      await t.pumpApp(server, size: phone, connection: null);
+      expect(find.text('Connect to your server'), findsOneWidget);
+
+      await enter(t, 'Server address', '10.0.0.5:2290/items');
+      await t.tap(find.text('Connect'));
+      await t.pumpAndSettle();
+      expect(server.calls.last.uri.origin, 'http://10.0.0.5:2290');
+      expect(await loadConnection(), (url: 'http://10.0.0.5:2290', token: null));
+
+      await enter(t, 'Email', 'robin@example.com');
+      await enter(t, 'Password', 'pw');
+      await t.tap(find.widgetWithText(FilledButton, 'Log in'));
+      await t.pumpAndSettle();
+      expect(find.text('Wool blanket'), findsOneWidget);
+      expect(sentToken(), 'Bearer ovs_new');
+      expect(await loadConnection(), (url: 'http://10.0.0.5:2290', token: 'ovs_new'));
+    });
+
+    testWidgets("says so when something else answers, and doesn't save it", (t) async {
+      server.on('GET /api/auth/status', {'hello': 'router'});
+      await t.pumpApp(server, size: phone, connection: null);
+      await enter(t, 'Server address', '192.168.1.1');
+      await t.tap(find.text('Connect'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('it is not OpenVend'), findsOneWidget);
+      expect(await loadConnection(), null);
+    });
+
+    testWidgets("never sends one server's token to another", (t) async {
+      server.on('GET /api/auth/status', {'message': 'down'}, status: 502);
+      await t.pumpApp(server, size: phone);
+      await t.tap(find.text('Use a different server'));
+      await t.pumpAndSettle();
+      expect(find.text('http://192.168.1.20:2290'), findsOneWidget);
+
+      server
+        ..on('GET /api/auth/status', {'setupRequired': false})
+        ..on('GET /api/auth/me', {'message': 'Not logged in'}, status: 401);
+      server.calls.clear();
+      await enter(t, 'Server address', 'shop.example.com');
+      await t.tap(find.text('Connect'));
+      await t.pumpAndSettle();
+      expect(server.calls, isNotEmpty);
+      for (final call in server.calls) {
+        expect(call.uri.origin, 'https://shop.example.com');
+        expect(call.headers, isNot(contains('Authorization')));
+      }
+      expect(find.widgetWithText(FilledButton, 'Log in'), findsOneWidget);
+    });
+
+    testWidgets('logging out forgets the token but not the server', (t) async {
+      server.on('POST /api/auth/logout', {'ok': true});
+      await t.pumpApp(server, size: phone);
+      expect(sentToken(), 'Bearer ovs_saved');
+      await t.tap(find.text('More'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Sam'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Log out'));
+      await t.pumpAndSettle();
+      expect(find.text('http://192.168.1.20:2290'), findsOneWidget);
+      expect(await loadConnection(), (url: 'http://192.168.1.20:2290', token: null));
+    });
+
+    testWidgets('sends the token with our own photos, not with marketplace ones', (t) async {
+      final container = ProviderContainer(
+        overrides: [initialConnectionProvider.overrideWithValue((url: 'http://192.168.1.20:2290', token: 'ovs_saved'))],
+      );
+      addTearDown(container.dispose);
+      Map<String, String> headers(String url) => container.read(resourceProvider(url)).headers;
+      expect(headers('/api/photos/1'), {'Authorization': 'Bearer ovs_saved'});
+      expect(headers('https://i.ebayimg.com/1.jpg'), isEmpty);
+      expect(headers('//i.ebayimg.com/1.jpg'), isEmpty);
+      expect(headers('http://192.168.1.20:9999/1.jpg'), isEmpty);
+    });
+
+    testWidgets('back goes to More, then to the items, then out of the app', (t) async {
+      server.on('GET /api/marketplaces', <Object?>[]);
+      await t.pumpApp(server, size: phone);
+      await t.tap(find.text('More'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Marketplaces'));
+      await t.pumpAndSettle();
+      expect(await t.binding.handlePopRoute(), true);
+      await t.pumpAndSettle();
+      expect(find.text('Sam'), findsOneWidget);
+      expect(await t.binding.handlePopRoute(), true);
+      await t.pumpAndSettle();
+      expect(find.text('Wool blanket'), findsOneWidget);
+      expect(await t.binding.handlePopRoute(), false);
+    });
+
+    testWidgets('back asks before it throws away a half-filled item', (t) async {
+      await t.pumpApp(server, size: phone);
+      await t.tap(find.text('Add item'));
+      await t.pumpAndSettle();
+      await enter(t, 'Title', 'Boots');
+      await t.pumpAndSettle();
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(find.text('Leave without saving?'), findsOneWidget);
+      await t.tap(find.text('Cancel'));
+      await t.pumpAndSettle();
+      expect(find.text('Boots'), findsOneWidget);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      await t.tap(find.text('Leave'));
+      await t.pumpAndSettle();
+      expect(find.text('Wool blanket'), findsOneWidget);
+    });
+
+    testWidgets('adding a photo offers the camera', (t) async {
+      await t.pumpApp(server, size: phone);
+      await t.tap(find.text('Add item'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Add photos'));
+      await t.pumpAndSettle();
+      expect(find.text('Take a photo'), findsOneWidget);
+    });
   });
 }

@@ -64,7 +64,7 @@ class AccountPage extends ConsumerWidget {
               child: const Text('Source code'),
             ),
             TextButton(
-              onPressed: () => launchUrl(Uri.parse(absoluteUrl('/api/docs'))),
+              onPressed: () => launchUrl(ref.read(resourceProvider('/api/docs')).uri),
               child: const Text('API reference'),
             ),
             TextButton(

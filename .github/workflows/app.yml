@@ -49,7 +49,25 @@ jobs:
       - run: flutter test
         working-directory: app
 
-  # The image people run, with the web app in it. Pushes to main publish it once everything has passed.
+  # Keeps the Android app building. Signed with a throwaway key, so not for installing.
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.4 # Keep in step with server/Dockerfile.
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+        working-directory: app
+      - run: flutter build apk --release
+        working-directory: app
+
+  # The image people run, with the web app in it. Pushes to main publish it once the tests have passed.
   image:
     needs: [test, server]
     runs-on: ubuntu-latest

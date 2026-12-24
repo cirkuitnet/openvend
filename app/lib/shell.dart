@@ -55,7 +55,16 @@ class AppShell extends ConsumerWidget {
     return Poll(
       every: const Duration(seconds: 30),
       onTick: () => ref.invalidate(statsProvider),
-      child: context.isWide ? _wide(badge) : _narrow(context, badge),
+      // Android's back button: to the items first, and only from there out of the app.
+      child: PopScope(
+        canPop: location.startsWith('/items'),
+        onPopInvokedWithResult: (popped, _) {
+          if (popped) return;
+          final underMore = !context.isWide && location != '/more' && !_selling.any((d) => location.startsWith(d.path));
+          context.go(underMore ? '/more' : '/items');
+        },
+        child: context.isWide ? _wide(badge) : _narrow(context, badge),
+      ),
     );
   }
 

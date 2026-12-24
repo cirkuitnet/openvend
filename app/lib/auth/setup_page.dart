@@ -5,6 +5,7 @@ import '../core/session.dart';
 import '../theme.dart';
 import '../widgets/dialogs.dart';
 import 'gate.dart';
+import 'server_page.dart';
 
 /// First run: create the admin.
 class SetupPage extends ConsumerStatefulWidget {
@@ -41,6 +42,7 @@ class _SetupPageState extends ConsumerState<SetupPage> {
           email: _email.text.trim(),
           password: _password.text,
         ),
+    footer: const ServerFooter(),
     children: [
       Field(
         _code,

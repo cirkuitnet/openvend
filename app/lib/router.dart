@@ -9,6 +9,7 @@ import 'admin/users_page.dart';
 import 'admin/workers_page.dart';
 import 'alerts/alerts_page.dart';
 import 'auth/login_page.dart';
+import 'auth/server_page.dart';
 import 'auth/setup_page.dart';
 import 'core/session.dart';
 import 'items/item_form_page.dart';
@@ -22,10 +23,12 @@ const _adminOnly = {'/workers', '/users'};
 /// Where to send someone, given who they are. Null: stay.
 String? redirectFor(SessionState? session, Uri uri) {
   final path = uri.path;
-  final atGate = path == '/login' || path == '/welcome';
+  final atGate = path == '/login' || path == '/welcome' || path == '/server';
   switch (session) {
     case null:
       return null;
+    case NoServer():
+      return path == '/server' ? null : '/server';
     case SetupRequired():
       return path == '/welcome' ? null : '/welcome';
     case SignedOut():
@@ -59,6 +62,7 @@ final routerProvider = Provider<GoRouter>((ref) {
     redirect: (_, state) => redirectFor(session.value, state.uri),
     routes: [
       GoRoute(path: '/', redirect: (_, _) => '/items'),
+      GoRoute(path: '/server', builder: (_, _) => const ServerPage()),
       GoRoute(path: '/welcome', builder: (_, _) => const SetupPage()),
       GoRoute(path: '/login', builder: (_, _) => const LoginPage()),
       ShellRoute(

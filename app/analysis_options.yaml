@@ -5,6 +5,7 @@ analyzer:
     - lib/api/**
     - build/**
     - web/**
+    - android/**
   language:
     strict-casts: true
     strict-raw-types: true

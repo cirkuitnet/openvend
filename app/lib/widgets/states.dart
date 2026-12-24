@@ -20,17 +20,30 @@ class LoadingState extends StatelessWidget {
 }
 
 class ErrorState extends StatelessWidget {
-  const ErrorState({super.key, this.title = "Couldn't load this", required this.message, required this.onRetry});
+  const ErrorState({
+    super.key,
+    this.title = "Couldn't load this",
+    required this.message,
+    required this.onRetry,
+    this.secondary,
+  });
   final String title;
   final String message;
   final VoidCallback onRetry;
+  final Widget? secondary;
 
   @override
   Widget build(BuildContext context) => EmptyState(
     icon: Icons.cloud_off_outlined,
     title: title,
     message: message,
-    action: OutlinedButton(onPressed: onRetry, child: const Text('Try again')),
+    action: Column(
+      spacing: 8,
+      children: [
+        OutlinedButton(onPressed: onRetry, child: const Text('Try again')),
+        ?secondary,
+      ],
+    ),
   );
 }
 

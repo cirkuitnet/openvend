@@ -1,7 +1,7 @@
 # OpenVend app
 
 The Flutter app. The server serves its web build at `/`. The iPhone and Android apps will
-come from the same code; only the web platform is set up so far.
+come from the same code. The web and Android apps work; iOS isn't set up yet.
 
 ## Develop
 
@@ -22,14 +22,39 @@ flutter build web --no-web-resources-cdn
 WEB_DIR=../app/build/web  # in the server's environment
 ```
 
+## Android
+
+Needs the Android SDK and JDK 17 or later besides Flutter.
+
+```sh
+flutter build apk --release --build-number 2   # build/app/outputs/flutter-apk/app-release.apk
+```
+
+Give every build you hand out a higher build number. Android only installs an update that is
+signed with the same key as the app it replaces, so releases need one lasting key. Describe it in
+`android/key.properties` (ignored by git, like the key itself):
+
+```properties
+storeFile=/path/to/openvend.jks
+storePassword=...
+keyAlias=openvend
+keyPassword=...
+```
+
+Without that file the build uses the machine's debug key.
+
+On first start the app asks for the server's address. It keeps the address and the session token
+in encrypted storage. An address without `http://` or `https://` means HTTP on a home network
+(like `192.168.1.20:2290`) and HTTPS anywhere else.
+
 ## Layout
 
 ```
 lib/
   api/         generated from openapi.json, don't edit
-  core/        API access, session, providers (data.dart), formatting
+  core/        API access, server connection, session, providers (data.dart), formatting
   widgets/     shared pieces: price tag, status dot, forms, dialogs
-  auth/        first-run setup, login
+  auth/        server address (phone app), first-run setup, login
   items/  review/  alerts/
   admin/       marketplaces, activity, workers, users, your account
   router.dart  shell.dart  theme.dart

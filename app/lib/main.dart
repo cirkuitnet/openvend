@@ -1,17 +1,28 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'core/connection.dart';
 import 'core/errors.dart';
 import 'core/session.dart';
 import 'router.dart';
 import 'theme.dart';
 import 'widgets/states.dart';
 
-void main() {
+Future<void> main() async {
   usePathUrlStrategy();
+  WidgetsFlutterBinding.ensureInitialized();
+  final connection = await loadConnection();
   // Failures show a message with a retry button; silent automatic retries would hide them.
-  runApp(ProviderScope(retry: (_, _) => null, child: const OpenVendApp()));
+  runApp(
+    ProviderScope(
+      retry: (_, _) => null,
+      overrides: [initialConnectionProvider.overrideWithValue(connection)],
+      child: const OpenVendApp(),
+    ),
+  );
 }
 
 class OpenVendApp extends ConsumerWidget {
@@ -27,17 +38,28 @@ class OpenVendApp extends ConsumerWidget {
       darkTheme: buildTheme(Brightness.dark),
       routerConfig: ref.watch(routerProvider),
       // Nothing routes until we know whether this server has been set up and who is signed in.
-      builder: (context, child) => switch (session) {
-        AsyncData() => child!,
-        AsyncError(:final error) => Scaffold(
-          body: ErrorState(
-            title: "Can't reach OpenVend",
-            message: errorText(error),
-            onRetry: () => ref.invalidate(sessionProvider),
+      // Screens without an app bar need the status bar's colors from here.
+      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+        value: (Theme.brightnessOf(context) == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+            .copyWith(statusBarColor: Colors.transparent),
+        child: switch (session) {
+          AsyncData() => child!,
+          AsyncError(:final error) => Scaffold(
+            body: ErrorState(
+              title: "Can't reach OpenVend",
+              message: errorText(error),
+              onRetry: () => ref.invalidate(sessionProvider),
+              secondary: kIsWeb
+                  ? null
+                  : TextButton(
+                      onPressed: () => ref.read(sessionProvider.notifier).changeServer(),
+                      child: const Text('Use a different server'),
+                    ),
+            ),
           ),
-        ),
-        _ => const Scaffold(body: LoadingState()),
-      },
+          _ => const Scaffold(body: LoadingState()),
+        },
+      ),
     );
   }
 }

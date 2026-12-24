@@ -22,6 +22,9 @@ String errorText(Object error) {
     }
     if (data['message'] case final String message) return message;
   }
+  if ('${error.error}'.contains('HandshakeException')) {
+    return "Couldn't make a secure connection. If your server has no HTTPS, start its address with http://.";
+  }
   return switch (error.type) {
     DioExceptionType.connectionTimeout ||
     DioExceptionType.sendTimeout ||
