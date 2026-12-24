@@ -38,6 +38,7 @@ const SUGGESTED = { openai: 'gpt-6.2-sol', claude: 'claude-opus-5-6', custom: nu
 /** A model at home may first have to load, and then think on slow hardware. */
 const TIMEOUT_MS = { openai: 120_000, claude: 120_000, custom: 300_000 } as const;
 const LIST_TIMEOUT_MS = 15_000;
+const REACH_TIMEOUT_MS = 10_000;
 const MAX_TOKENS = 16_000;
 
 /** Talks to OpenAI, Claude, or any server with an OpenAI-compatible API. */
@@ -135,6 +136,10 @@ export class ModelClient {
     };
     if (!custom) return send({ ...structured, max_completion_tokens: MAX_TOKENS });
 
+    // An answer may take minutes, but a server that is there lists its models at once. Without this,
+    // people would wait just as long for one that is off or behind a VPN that isn't connected.
+    await this.reach();
+
     // Servers differ in what they accept: start with everything that helps, then ask for less.
     // Long thinking takes minutes at home and adds nothing here. Ollama reads the first switch,
     // llama.cpp and vLLM the second.
@@ -149,6 +154,16 @@ export class ModelClient {
       }
     }
     throw new Error('unreachable');
+  }
+
+  /** Throws if nobody answers. Any answer will do, also an error. */
+  private async reach(): Promise<void> {
+    try {
+      await this.openai().models.list({ timeout: REACH_TIMEOUT_MS, maxRetries: 0 });
+    } catch (err) {
+      if (err instanceof OpenAI.APIConnectionTimeoutError) throw new OpenAI.APIConnectionError({ cause: err });
+      if (err instanceof OpenAI.APIConnectionError) throw err;
+    }
   }
 
   private openai(): OpenAI {
@@ -192,8 +207,12 @@ export class ModelClient {
         throw new AiError(`${name} took too long to answer.`, { cause: err });
       }
       if (err instanceof OpenAI.APIConnectionError || err instanceof Anthropic.APIConnectionError) {
-        const where = baseUrl ? ` at ${baseUrl}. Check the address, and that the server accepts connections from other computers` : '';
-        throw new AiError(`Couldn’t reach ${provider === 'custom' ? 'an AI server' : name}${where}.`, { cause: err });
+        throw new AiError(
+          provider === 'custom'
+            ? `Couldn’t reach an AI server at ${baseUrl}. Is it on, is the address right, and is the network or VPN to it connected?`
+            : `Couldn’t reach ${name}.`,
+          { cause: err },
+        );
       }
       if (err instanceof OpenAI.APIError || err instanceof Anthropic.APIError) {
         const status = err.status as number | undefined;

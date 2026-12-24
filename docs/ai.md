@@ -71,8 +71,9 @@ print. So OpenVend asks you to compare a brand it read from a photo with the lab
 
 ## If it doesn't work
 
-- **"didn't answer"**: open `http://<address>/v1/models` from the machine that runs OpenVend. If that
-  fails, it's the address, the firewall, or the server only listens on itself.
+- **"Couldn't reach an AI server"**: open `http://<address>/v1/models` from the machine that runs OpenVend. If that
+  fails, it's the address, the firewall, a VPN that isn't connected, or the server only listens on
+  itself. Everything else in OpenVend keeps working meanwhile.
 - **It takes too long.** The first request loads the model, which can take a minute. OpenVend waits
   longer than that, but Cloudflare ends requests after about 100 seconds. If you use OpenVend
   through a [tunnel](remote-access.md), use it on your home address for the first one, or choose a

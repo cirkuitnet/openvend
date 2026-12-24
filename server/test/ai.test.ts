@@ -190,6 +190,15 @@ describe('connecting', () => {
     expect(net.calls.every((c) => c.url.origin === HOME_AI)).toBe(true);
   });
 
+  it('says so at once when nobody is there, without asking the question', async () => {
+    await useHome();
+    net.on(() => true, () => { throw new TypeError('fetch failed'); });
+    const res = await call('POST', '/ai/search', { text: 'blue dress' }, user);
+    expect(res.statusCode).toBe(424);
+    expect(res.json().message).toMatch(/^Couldn’t reach an AI server at .*VPN/);
+    expect(net.calls.map((c) => c.url.pathname)).toEqual(['/v1/models']);
+  });
+
   it('finds out whether the model sees photos', async () => {
     await useHome();
     homeServer(() => ({ colour: 'Red' }));
