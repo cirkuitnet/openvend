@@ -54,6 +54,8 @@ export interface AiSettingsTable {
   model: string;
   /** Sealed. */
   api_key: Buffer | null;
+  /** Extra headers for a custom server, sealed. */
+  headers: Buffer | null;
   /** Null: not checked. */
   reads_photos: boolean | null;
   auto_draft: Generated<boolean>;

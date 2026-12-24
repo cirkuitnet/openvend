@@ -51,7 +51,7 @@
 | `import_run` | Stats of each import. |
 | `alert` | Things a human should see: `auth_required`, `checkpoint`, `import_review`, `delist_failed`, `manual_delist`, `double_sale`, `unmatched_sale`, `sale_cancelled`, ... The hook for push notifications. |
 | `worker` | Registered workers: hashed token, optional account scope, last seen. |
-| `ai_settings` | At most one row: provider, address, model, sealed API key, and which AI features are on. No row means off. |
+| `ai_settings` | At most one row: provider, address, model, sealed API key and extra headers, and which AI features are on. No row means off. |
 | `sku_settings` | Prefix for SKUs, and whether new items get one by themselves (no row: yes, with `OV-`). |
 | `app_user`, `session` | Household users; everyone shares one inventory. |
 
@@ -196,7 +196,8 @@ The AI features are optional ([ai.md](ai.md)). Code: `server/src/ai/`.
   filters the app has, which stay visible and can be changed. So it costs the same with ten items
   or ten thousand, and can't make up results.
 - Photos are shrunk and re-encoded, which drops their location, before they leave the server.
-- A saved key is only used for the provider and address it was saved with.
+- A saved key and extra headers are only used for the provider and address they were saved with.
+  Redirects aren't followed, because they would go along.
 
 ## Duplicates
 

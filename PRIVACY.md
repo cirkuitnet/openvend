@@ -13,8 +13,8 @@ project, control the data in it. The project operates no service and receives no
   marketplaces (Facebook, ...) keep their login in the worker's browser profile or your
   own browser, never on the server. What you type while signing in passes through the server
   to that browser and is not stored.
-- **AI features, if you turn them on:** which model you use, and its API key, encrypted at rest.
-  Suggestions are saved only as part of an item, when you save it.
+- **AI features, if you turn them on:** which model you use, and its API key and extra headers,
+  encrypted at rest. Suggestions are saved only as part of an item, when you save it.
 - **Checks of your photos:** whether each one is dark or blurry, and a short code that recognises
   the same picture. Both are worked out on your server.
 - **Users of the server:** email, name, password hash, session tokens.

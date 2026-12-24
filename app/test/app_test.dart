@@ -561,6 +561,7 @@ void main() {
       'baseUrl': 'http://192.168.1.60:11434/v1',
       'model': 'qwen',
       'hasKey': false,
+      'headers': <Object?>[],
       'autoDraft': true,
       'smartSearch': true,
       'readsPhotos': true,
@@ -719,11 +720,55 @@ void main() {
       expect(server.sent('PUT /api/ai/settings'), {
         'provider': 'custom',
         'baseUrl': 'http://192.168.1.60:11434/v1',
+        'headers': <Object?>[],
         'model': 'qwen',
         'autoDraft': true,
         'smartSearch': true,
       });
       expect(find.textContaining('go to http://192.168.1.60:11434/v1'), findsOneWidget);
+    });
+
+    testWidgets('extra headers for a server behind a proxy', (t) async {
+      final connected = settings({
+        'headers': ['X-Id', 'X-Secret'],
+      });
+      server
+        ..on('GET /api/ai/settings', {'settings': connected})
+        ..on('POST /api/ai/models', {
+          'baseUrl': 'http://192.168.1.60:11434/v1',
+          'models': [
+            {'id': 'qwen', 'name': 'qwen'},
+          ],
+        })
+        ..on('PUT /api/ai/settings', connected)
+        ..on('POST /api/ai/check', {'readsPhotos': true});
+      await t.pumpApp(server);
+      await t.tap(find.text('AI features'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Edit'));
+      await t.pumpAndSettle();
+
+      // One is saved and stays, one goes, one is new.
+      await t.ensureVisible(find.byTooltip('Remove this header').last);
+      await t.tap(find.byTooltip('Remove this header').last);
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('Add a header'));
+      await t.tap(find.text('Add a header'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Next'));
+      await t.pumpAndSettle();
+      expect(find.text('Enter header'), findsOneWidget);
+      expect(find.text('Enter value'), findsOneWidget);
+      await t.enterText(find.widgetWithText(TextFormField, 'Header').last, 'X-New');
+      await t.enterText(find.widgetWithText(TextFormField, 'Value').last, 'hush');
+      await t.tap(find.text('Next'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Save'));
+      await t.pumpAndSettle();
+      expect((server.sent('PUT /api/ai/settings')! as Map)['headers'], [
+        {'name': 'X-Id'},
+        {'name': 'X-New', 'value': 'hush'},
+      ]);
     });
   });
 

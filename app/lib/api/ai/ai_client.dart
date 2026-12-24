@@ -102,7 +102,7 @@ class AiClient {
     return models.Ok.fromJson(response.data as Map<String, Object?>);
   }
 
-  /// Try an address and key, and list the models there, the suggested one first. Saves nothing.
+  /// Try an address, key and headers, and list the models there, the suggested one first. Saves nothing.
   Future<models.AiModels> findAiModels({
     Map<String, Object?> extra = const {},
     CancelToken? cancelToken,

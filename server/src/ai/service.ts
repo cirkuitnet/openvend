@@ -3,7 +3,7 @@ import type { TextRules } from '@openvend/contract';
 import type { Database } from '../db/index.js';
 import type { AiSettings } from '../db/schema.js';
 import type { Sealer } from '../lib/crypto.js';
-import { AiError, type Connection, ModelClient } from './models.js';
+import { AiError, type Connection, type ExtraHeaders, ModelClient } from './models.js';
 import { redSquare } from './photo.js';
 
 /** eBay's and Poshmark's limit, the tightest of the marketplaces. */
@@ -97,10 +97,21 @@ export class AiService {
     return new ModelClient(connection, this.fetchImpl);
   }
 
-  /** The saved key, if it was saved for this very provider and address. It must not reach another. */
-  savedKey(current: AiSettings | null, provider: string, baseUrl: string | null): string | null {
-    if (!current?.api_key || current.provider !== provider || current.base_url !== baseUrl) return null;
-    return this.sealer.open<string>(current.api_key);
+  /** The saved key and headers, if saved for this very provider and address. They must not reach another. */
+  saved(current: AiSettings | null, provider: string, baseUrl: string | null): { apiKey: string | null; headers: ExtraHeaders } {
+    if (!current || current.provider !== provider || current.base_url !== baseUrl) return { apiKey: null, headers: {} };
+    return this.secrets(current);
+  }
+
+  private secrets(s: AiSettings): { apiKey: string | null; headers: ExtraHeaders } {
+    return {
+      apiKey: s.api_key ? this.sealer.open<string>(s.api_key) : null,
+      headers: s.headers ? this.sealer.open<ExtraHeaders>(s.headers) : {},
+    };
+  }
+
+  headerNames(s: AiSettings): string[] {
+    return Object.keys(this.secrets(s).headers);
   }
 
   /** Find the API at the address someone typed: many leave out the /v1 at the end. */
@@ -223,8 +234,7 @@ export class AiService {
   private async connected(): Promise<{ client: ModelClient; model: string }> {
     const s = await this.settings();
     if (!s) throw new AiError('AI features are off. An admin can turn them on under AI.');
-    const apiKey = s.api_key ? this.sealer.open<string>(s.api_key) : null;
-    return { client: this.client({ provider: s.provider, baseUrl: s.base_url, apiKey }), model: s.model };
+    return { client: this.client({ provider: s.provider, baseUrl: s.base_url, ...this.secrets(s) }), model: s.model };
   }
 }
 

@@ -25,6 +25,7 @@ export 'ai/models/adapted_text.dart';
 export 'ai/models/adapted_texts.dart';
 export 'ai/models/ai_check.dart';
 export 'ai/models/ai_features.dart';
+export 'ai/models/ai_header.dart';
 export 'ai/models/ai_model.dart';
 export 'ai/models/ai_models.dart';
 export 'ai/models/ai_provider.dart';

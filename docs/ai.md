@@ -46,6 +46,10 @@ Enter its address as the **OpenVend server** reaches it, for example `http://192
 `localhost` doesn't work: inside Docker that is the OpenVend container itself. OpenVend adds the
 `/v1` at the end if it's needed. Leave the key empty if your server has none.
 
+Is there a proxy in front of it that wants more, such as Cloudflare Access? **Add a header** sends
+extra headers along with every request, for example `CF-Access-Client-Id` and
+`CF-Access-Client-Secret`.
+
 The AI server has to accept connections from other machines:
 
 | Server | Usual port | Listen on the network |
@@ -86,5 +90,5 @@ To the provider you chose, and nobody else:
   the form, and which marketplaces are switched on. No photos.
 - **For a search**: the sentence, the names of your marketplaces and your tags. Not your items.
 
-Never prices, costs, notes, sales, or anything about buyers. The key is encrypted with `SECRET_KEY` and
-never shown again. **Turn off AI features** deletes it.
+Never prices, costs, notes, sales, or anything about buyers. The key and any extra headers are encrypted with
+`SECRET_KEY`, never shown again, and only sent to the address you saved them for. **Turn off AI features** deletes it.

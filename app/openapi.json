@@ -98,6 +98,25 @@
           "custom"
         ]
       },
+      "AiHeader": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^[\\w!#$%&'*+.^`|~-]+$"
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000,
+            "pattern": "^[\\x20-\\x7e]+$"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
       "MarketplaceChoice": {
         "type": "object",
         "properties": {
@@ -1432,6 +1451,12 @@
           "hasKey": {
             "type": "boolean"
           },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "readsPhotos": {
             "nullable": true,
             "type": "boolean"
@@ -1448,6 +1473,7 @@
           "baseUrl",
           "model",
           "hasKey",
+          "headers",
           "readsPhotos",
           "autoDraft",
           "smartSearch"
@@ -5618,6 +5644,13 @@
                     "minLength": 1,
                     "maxLength": 1000
                   },
+                  "headers": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/AiHeader"
+                    }
+                  },
                   "model": {
                     "type": "string",
                     "minLength": 1,
@@ -5679,7 +5712,7 @@
         "tags": [
           "ai"
         ],
-        "description": "Try an address and key, and list the models there, the suggested one first. Saves nothing.",
+        "description": "Try an address, key and headers, and list the models there, the suggested one first. Saves nothing.",
         "requestBody": {
           "required": true,
           "content": {
@@ -5699,6 +5732,13 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 1000
+                  },
+                  "headers": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/AiHeader"
+                    }
                   }
                 },
                 "required": [

@@ -148,6 +148,48 @@ describe('connecting', () => {
     expect(await s.ai.settings()).toBeNull();
   });
 
+  it('sends extra headers to a server behind a proxy, and keeps their values to itself', async () => {
+    homeServer(() => ({ colour: 'Red' }));
+    const headers = [{ name: 'CF-Access-Client-Id', value: 'id-1' }, { name: 'CF-Access-Client-Secret', value: 'hush' }];
+    await call('POST', '/ai/models', { provider: 'custom', baseUrl: HOME_AI, headers });
+    expect(net.calls.at(-1)!.headers.get('cf-access-client-secret')).toBe('hush');
+    const saved = await useHome({ headers });
+    expect(saved.json().headers).toEqual(['CF-Access-Client-Id', 'CF-Access-Client-Secret']);
+    expect((await call('GET', '/ai/settings')).body).not.toContain('hush');
+    expect((await s.ai.settings())!.headers!.toString('latin1')).not.toContain('hush');
+
+    // Changing a switch keeps them, and they go along with every question.
+    await useHome({ autoDraft: false });
+    await call('POST', '/ai/check');
+    expect(net.calls.at(-1)!.headers.get('cf-access-client-id')).toBe('id-1');
+    // But never to another address.
+    await call('POST', '/ai/models', { provider: 'custom', baseUrl: 'http://192.168.1.99/v1' });
+    expect(net.calls.at(-1)!.headers.get('cf-access-client-secret')).toBeNull();
+    expect((await call('POST', '/ai/models', { provider: 'custom', baseUrl: 'http://192.168.1.99/v1', headers: [{ name: 'CF-Access-Client-Id' }] })).json().message)
+      .toBe('Enter a value for CF-Access-Client-Id');
+
+    // One stays as it is, the other goes. A header can also take the place of the key.
+    const changed = await useHome({ headers: [{ name: 'CF-Access-Client-Id' }, { name: 'Authorization', value: 'Basic abc' }] });
+    expect(changed.json().headers).toEqual(['CF-Access-Client-Id', 'Authorization']);
+    await call('POST', '/ai/check');
+    expect(net.calls.at(-1)!.headers.get('cf-access-client-id')).toBe('id-1');
+    expect(net.calls.at(-1)!.headers.get('cf-access-client-secret')).toBeNull();
+    expect(net.calls.at(-1)!.headers.get('authorization')).toBe('Basic abc');
+    expect((await useHome({ headers: [] })).json().headers).toEqual([]);
+
+    for (const bad of [{ name: 'Two words', value: 'x' }, { name: 'Host', value: 'x' }, { name: 'X-A', value: 'a\r\nX-B: c' }]) {
+      expect((await useHome({ headers: [bad] })).statusCode).toBe(400);
+    }
+  });
+
+  it('does not follow a proxy to its sign-in page', async () => {
+    net.on(() => true, () => new Response(null, { status: 302, headers: { location: 'https://login.example.com/' } }));
+    const res = await call('POST', '/ai/models', { provider: 'custom', baseUrl: HOME_AI, headers: [{ name: 'X-Pass', value: 'no' }] });
+    expect(res.statusCode).toBe(424);
+    expect(res.json().message).toMatch(/sends OpenVend on to another address/);
+    expect(net.calls.every((c) => c.url.origin === HOME_AI)).toBe(true);
+  });
+
   it('finds out whether the model sees photos', async () => {
     await useHome();
     homeServer(() => ({ colour: 'Red' }));

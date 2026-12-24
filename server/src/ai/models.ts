@@ -10,7 +10,11 @@ export interface Connection {
   /** For `custom`: where its OpenAI-compatible API lives, usually ending in /v1. */
   baseUrl: string | null;
   apiKey: string | null;
+  /** For `custom`: what a proxy in front of it asks for. */
+  headers?: ExtraHeaders;
 }
+
+export type ExtraHeaders = Record<string, string>;
 
 export interface ModelChoice {
   id: string;
@@ -148,13 +152,16 @@ export class ModelClient {
   }
 
   private openai(): OpenAI {
-    const { provider, baseUrl, apiKey } = this.connection;
+    const { provider, baseUrl, apiKey, headers } = this.connection;
     return new OpenAI({
       // The SDK insists on a key; servers at home ignore it. Null: don't pick these up from the environment.
       apiKey: apiKey ?? 'none',
       organization: null,
       project: null,
       baseURL: baseUrl ?? 'https://api.openai.com/v1',
+      defaultHeaders: headers,
+      // The headers would go along to wherever it points, such as the sign-in page of a proxy.
+      fetchOptions: { redirect: 'manual' },
       timeout: TIMEOUT_MS[provider],
       maxRetries: 1,
       fetch: this.fetchImpl,
@@ -176,7 +183,7 @@ export class ModelClient {
 
   /** Provider errors in words that say what to do. */
   private async explain<R>(run: () => Promise<R>): Promise<R> {
-    const { provider, baseUrl } = this.connection;
+    const { provider, baseUrl, headers } = this.connection;
     const name = provider === 'openai' ? 'OpenAI' : provider === 'claude' ? 'Claude' : 'The AI server';
     try {
       return await run();
@@ -191,7 +198,13 @@ export class ModelClient {
       if (err instanceof OpenAI.APIError || err instanceof Anthropic.APIError) {
         const status = err.status as number | undefined;
         const said = messageOf(err.error) ?? `error ${status ?? ''}`.trim();
-        if (status === 401 || status === 403) throw new AiError(`${name} didn’t accept the API key.`, { cause: err });
+        if (status === 401 || status === 403) {
+          const secrets = Object.keys(headers ?? {}).length ? 'API key or the headers' : 'API key';
+          throw new AiError(`${name} didn’t accept the ${secrets}.`, { cause: err });
+        }
+        if (status && status >= 300 && status < 400) {
+          throw new AiError(`${name} sends OpenVend on to another address, maybe to sign in. Check the address and the headers.`, { cause: err });
+        }
         if (status === 429) throw new AiError(`${name} says you reached a limit: ${said}`, { cause: err });
         if (status && status >= 500) throw new AiError(`${name} has a problem right now: ${said}`, { cause: err });
         throw new AiError(`${name} refused the request: ${said}`, { cause: err });

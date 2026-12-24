@@ -200,6 +200,20 @@ class _On extends ConsumerWidget {
   }
 }
 
+class _Header {
+  _Header(String name, {bool saved = false}) : name = TextEditingController(text: name), saved = saved ? name : null;
+  final TextEditingController name;
+  final value = TextEditingController();
+
+  /// The name it was saved under. The server never shows its value.
+  final String? saved;
+
+  void dispose() {
+    name.dispose();
+    value.dispose();
+  }
+}
+
 /// Two steps: prove that the connection works, then pick one of the models found there.
 class _ConnectDialog extends ConsumerStatefulWidget {
   const _ConnectDialog(this.current);
@@ -213,6 +227,7 @@ class _ConnectDialogState extends ConsumerState<_ConnectDialog> {
   late AiProvider _provider = widget.current?.provider ?? AiProvider.openai;
   late final _address = TextEditingController(text: widget.current?.baseUrl);
   final _key = TextEditingController();
+  late final _headers = [for (final name in widget.current?.headers ?? const <String>[]) _Header(name, saved: true)];
   AiModels? _found;
   String? _model;
 
@@ -220,24 +235,41 @@ class _ConnectDialogState extends ConsumerState<_ConnectDialog> {
   void dispose() {
     _address.dispose();
     _key.dispose();
+    for (final h in _headers) {
+      h.dispose();
+    }
     super.dispose();
   }
 
   bool get _own => _provider == AiProvider.custom;
   String? get _newKey => _key.text.trim().isEmpty ? null : _key.text.trim();
 
-  /// The saved key goes with one provider and address.
-  bool get _hasKey {
+  /// The saved key and headers go with one provider and address.
+  bool get _same {
     final c = widget.current;
-    return c != null && c.hasKey && c.provider == _provider && (!_own || c.baseUrl == _address.text.trim());
+    return c != null && c.provider == _provider && (!_own || c.baseUrl == _address.text.trim());
   }
+
+  bool get _hasKey => _same && widget.current!.hasKey;
+
+  List<AiHeader>? get _sentHeaders => _own
+      ? [
+          for (final h in _headers)
+            AiHeader(name: h.name.text.trim(), value: h.value.text.trim().isEmpty ? null : h.value.text.trim()),
+        ]
+      : null;
 
   Future<AiSettings?> _submit() async {
     final ai = ref.read(apiProvider).ai;
     final found = _found;
     if (found == null) {
       final models = await ai.findAiModels(
-        body: FindAiModelsRequest(provider: _provider, baseUrl: _own ? _address.text.trim() : null, apiKey: _newKey),
+        body: FindAiModelsRequest(
+          provider: _provider,
+          baseUrl: _own ? _address.text.trim() : null,
+          apiKey: _newKey,
+          headers: _sentHeaders,
+        ),
       );
       if (!mounted) return null;
       final ids = [for (final m in models.models) m.id];
@@ -252,6 +284,7 @@ class _ConnectDialogState extends ConsumerState<_ConnectDialog> {
         provider: _provider,
         baseUrl: found.baseUrl,
         apiKey: _newKey,
+        headers: _sentHeaders,
         model: _model!,
         autoDraft: widget.current?.autoDraft ?? true,
         smartSearch: widget.current?.smartSearch ?? true,
@@ -315,6 +348,22 @@ class _ConnectDialogState extends ConsumerState<_ConnectDialog> {
                   'subscription.',
       ),
     ),
+    if (_own) ...[
+      for (final h in _headers) _headerRow(h),
+      Row(
+        children: [
+          TextButton.icon(
+            onPressed: () => setState(() => _headers.add(_Header(''))),
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('Add a header'),
+          ),
+          const InfoTip(
+            'Only if something in front of the server asks for it, such as a proxy or Cloudflare Access. It is sent '
+            'along with every request.',
+          ),
+        ],
+      ),
+    ],
     _Sent(_provider),
     Align(
       alignment: Alignment.centerLeft,
@@ -325,6 +374,40 @@ class _ConnectDialogState extends ConsumerState<_ConnectDialog> {
       ),
     ),
   ];
+
+  Widget _headerRow(_Header h) => Row(
+    key: ObjectKey(h),
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Expanded(
+        child: Field(
+          h.name,
+          'Header',
+          required: true,
+          validator: (v) => v.contains(RegExp(r'[\s:]')) ? 'No spaces or colons' : null,
+        ),
+      ),
+      const SizedBox(width: 8),
+      Expanded(
+        child: ListenableBuilder(
+          listenable: Listenable.merge([_address, h.name]),
+          builder: (_, _) {
+            final kept = h.saved == h.name.text.trim() && _same;
+            return Field(h.value, 'Value', required: !kept, help: kept ? 'Leave empty to keep the saved one' : null);
+          },
+        ),
+      ),
+      IconButton(
+        tooltip: 'Remove this header',
+        icon: const Icon(Icons.close),
+        onPressed: () {
+          setState(() => _headers.remove(h));
+          // Its fields are still on screen until the next frame.
+          WidgetsBinding.instance.addPostFrameCallback((_) => h.dispose());
+        },
+      ),
+    ],
+  );
 
   List<Widget> _models(BuildContext context, AiModels found) => [
     DropdownButtonFormField<String>(

@@ -8,6 +8,7 @@ class AiSettings {
     required this.baseUrl,
     required this.model,
     required this.hasKey,
+    required this.headers,
     required this.readsPhotos,
     required this.autoDraft,
     required this.smartSearch,
@@ -26,6 +27,7 @@ class AiSettings {
       baseUrl: json["baseUrl"] as String?,
       model: json["model"] as String,
       hasKey: json["hasKey"] as bool,
+      headers: (json["headers"] as List<Object?>).map((item) => item as String).toList(),
       readsPhotos: json["readsPhotos"] as bool?,
       autoDraft: json["autoDraft"] as bool,
       smartSearch: json["smartSearch"] as bool,
@@ -44,6 +46,8 @@ class AiSettings {
 
   final bool hasKey;
 
+  final List<String> headers;
+
   final bool? readsPhotos;
 
   final bool autoDraft;
@@ -55,6 +59,7 @@ class AiSettings {
     "baseUrl",
     "model",
     "hasKey",
+    "headers",
     "readsPhotos",
     "autoDraft",
     "smartSearch",
@@ -69,6 +74,7 @@ class AiSettings {
     "baseUrl": this.baseUrl,
     "model": this.model,
     "hasKey": this.hasKey,
+    "headers": this.headers.map((item) => item).toList(),
     "readsPhotos": this.readsPhotos,
     "autoDraft": this.autoDraft,
     "smartSearch": this.smartSearch,
