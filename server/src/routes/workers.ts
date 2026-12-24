@@ -112,6 +112,12 @@ export const workerRoutes =
         async (req) => toWorkerDto(req.worker!),
       );
 
+      // Waiting workers would hold up a shutdown, so send them away; they ask again once the server is back.
+      let closing = false;
+      app.addHook('preClose', async () => {
+        closing = true;
+      });
+
       w.post(
         '/worker/jobs/claim',
         {
@@ -157,8 +163,11 @@ export const workerRoutes =
                 leaseExpiresAt: job.lease_expires_at!.toISOString(),
               };
             }
-            if (Date.now() >= deadline || req.raw.destroyed) return reply.code(204).send(null);
+            if (Date.now() >= deadline) return reply.code(204).send(null);
             await new Promise((r) => setTimeout(r, 1000));
+            // Stop if the worker hung up. Not req.raw.destroyed: that is also true once the body has been read.
+            if (reply.raw.destroyed) return reply.code(204).send(null);
+            if (closing) return reply.code(204).header('connection', 'close').send(null);
           }
         },
       );

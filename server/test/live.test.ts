@@ -1,4 +1,5 @@
 import { mkdtemp, readFile } from 'node:fs/promises';
+import { request } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -298,4 +299,71 @@ it('keeps the built-in worker\'s token across restarts', async () => {
   const first = await bundledWorkerHash(path);
   expect(hashToken((await readFile(path, 'utf8')).trim())).toBe(first);
   expect(await bundledWorkerHash(path)).toBe(first);
+});
+
+describe('waiting for work', () => {
+  // Over a real connection: app.inject() can't show whether the server holds the request open.
+  const claimRequest = (waitSeconds: number) => ({
+    method: 'POST',
+    headers: { authorization: `Bearer ${tokens.bundled}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ capabilities: [{ marketplace: 'facebook', jobTypes: ['import_listings'] }], waitSeconds }),
+  });
+  const claim = (waitSeconds: number, to = port) =>
+    fetch(`http://127.0.0.1:${to}/api/worker/jobs/claim`, claimRequest(waitSeconds));
+
+  /** An account that is ready for jobs. */
+  async function connected() {
+    const id = await addAccount();
+    await t.db.updateTable('marketplace_account').set({ status: 'connected' }).where('id', '=', id).execute();
+    return id;
+  }
+
+  const queueImport = async (accountId: string) => {
+    const r = await app.inject({ method: 'POST', url: `/api/accounts/${accountId}/import`, headers: { authorization: `Bearer ${tokens.sam}` } });
+    return r.json().id as string;
+  };
+
+  it('holds an idle request open for as long as the worker asked', async () => {
+    const started = Date.now();
+    expect((await claim(2)).status).toBe(204);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1900);
+  });
+
+  it('hands over a job that is queued during the wait', async () => {
+    const accountId = await connected();
+    const waiting = claim(10);
+    await new Promise((r) => setTimeout(r, 300));
+    const jobId = await queueImport(accountId);
+    const res = await waiting;
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ id: jobId, type: 'import_listings' });
+  });
+
+  it("doesn't give a job to a worker that hung up", async () => {
+    const accountId = await connected();
+    // Not fetch(): after an abort it opens a spare connection that keeps the server from closing.
+    const { body, ...options } = claimRequest(10);
+    let answered = false;
+    const req = request(`http://127.0.0.1:${port}/api/worker/jobs/claim`, { ...options, agent: false }, () => (answered = true));
+    req.on('error', () => {});
+    req.end(body);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(answered).toBe(false);
+    req.destroy();
+    await new Promise((r) => setTimeout(r, 100));
+    const jobId = await queueImport(accountId);
+    await new Promise((r) => setTimeout(r, 1500));
+    const job = await t.db.selectFrom('job').select('status').where('id', '=', jobId).executeTakeFirstOrThrow();
+    expect(job.status).toBe('queued');
+  });
+  it('lets the server shut down while a worker is waiting', async () => {
+    const { app: other } = await testApp(s);
+    await other.listen({ port: 0, host: '127.0.0.1' });
+    const waiting = claim(20, (other.server.address() as AddressInfo).port);
+    await new Promise((r) => setTimeout(r, 300));
+    const started = Date.now();
+    await other.close();
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect((await waiting).status).toBe(204);
+  });
 });

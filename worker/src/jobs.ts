@@ -6,6 +6,8 @@ import { errorText, log } from './log.js';
 import type { BrowserAdapter, PageContext } from './marketplaces/adapter.js';
 
 const HEARTBEAT_MS = 60_000;
+/** The server normally holds an idle claim open; if it doesn't, still ask no more often than this. */
+const MIN_IDLE_MS = 1000;
 
 /** Claims jobs from the server's queue and runs them, one at a time. */
 export class JobLoop {
@@ -31,9 +33,11 @@ export class JobLoop {
           await this.sleep(2000);
           continue;
         }
+        const asked = Date.now();
         const job = await this.claim();
         retryMs = 2000;
         if (job) await this.run(job);
+        else await this.sleep(Math.max(0, asked + MIN_IDLE_MS - Date.now()));
       } catch (err) {
         if (this.stopping.signal.aborted) return;
         log(`couldn't get work: ${errorText(err)}`);
@@ -83,8 +87,14 @@ export class JobLoop {
 
   private sleep(ms: number): Promise<void> {
     return new Promise((r) => {
-      const timer = setTimeout(r, ms);
-      this.stopping.signal.addEventListener('abort', () => (clearTimeout(timer), r()), { once: true });
+      const { signal } = this.stopping;
+      const done = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', done);
+        r();
+      };
+      const timer = setTimeout(done, ms);
+      signal.addEventListener('abort', done, { once: true });
     });
   }
 }
