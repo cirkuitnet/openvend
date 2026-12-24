@@ -270,7 +270,15 @@ export const itemRoutes =
                 delistsCalledOff: z.number().int(),
                 relistOn: z.array(
                   z
-                    .object({ listingId: z.uuid(), marketplace: z.string(), title: z.string(), url: z.string().nullable() })
+                    .object({
+                      listingId: z.uuid(),
+                      marketplace: z.string(),
+                      title: z.string(),
+                      url: z.string().nullable(),
+                      byHand: z
+                        .boolean()
+                        .describe('You were asked to take it down by hand: relist it only if you did.'),
+                    })
                     .meta({ id: 'RelistTarget' }),
                 ),
               })

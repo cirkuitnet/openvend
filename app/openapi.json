@@ -1500,13 +1500,18 @@
           "url": {
             "nullable": true,
             "type": "string"
+          },
+          "byHand": {
+            "type": "boolean",
+            "description": "You were asked to take it down by hand: relist it only if you did."
           }
         },
         "required": [
           "listingId",
           "marketplace",
           "title",
-          "url"
+          "url",
+          "byHand"
         ]
       },
       "CancelSaleResult": {

@@ -186,7 +186,9 @@ When eBay reports the order cancelled, OpenVend puts the item back:
 1. adds back the quantity the sale took, and sets a sold item back to active,
 2. calls off delist jobs that haven't run yet,
 3. raises a `sale_cancelled` alert that names the marketplaces it already came down from, so
-   you can relist there. OpenVend doesn't relist by itself: the item may have been sold in
+   you can relist there. Where OpenVend had asked you to take a listing down by hand, it can't
+   tell whether you did: the alert says to relist there only if you took it down, and the
+   listing's take-down request is cleared. OpenVend doesn't relist by itself: the item may have been sold in
    person or damaged in the meantime. An archived item is left alone.
 
 To have eBay cancel unpaid orders for you, turn on automatic cancellation under

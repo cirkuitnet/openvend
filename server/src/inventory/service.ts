@@ -35,6 +35,11 @@ export interface RelistTarget {
   marketplace: string;
   title: string;
   url: string | null;
+  /**
+   * OpenVend asked you to take this one down by hand, so it can't tell whether it is down:
+   * relist it only if you did.
+   */
+  byHand: boolean;
 }
 
 export interface CancelOutcome {
@@ -341,10 +346,19 @@ export class InventoryService {
         .where('listing_id', 'is not', null)
         .execute();
       await resolveAlerts(trx, { kinds: ['manual_delist'], itemId: item.id });
-      const byHandIds = byHand.map((a) => a.listing_id!);
+      const byHandIds = [...new Set(byHand.map((a) => a.listing_id!))];
+      if (byHandIds.length) {
+        // No longer waiting to come down (this also brings back its take-down action).
+        await trx
+          .updateTable('listing')
+          .set({ delist_requested_at: null, updated_at: new Date() })
+          .where('id', 'in', byHandIds)
+          .where('delist_requested_at', 'is not', null)
+          .execute();
+      }
       const ended = await trx
         .selectFrom('listing')
-        .select(['id', 'marketplace', 'title', 'url'])
+        .select(['id', 'marketplace', 'title', 'url', 'status'])
         .where('item_id', '=', item.id)
         .where((eb) =>
           eb.or([
@@ -354,14 +368,24 @@ export class InventoryService {
         )
         .orderBy('marketplace')
         .execute();
-      done.relistOn = ended.map((l) => ({ listingId: l.id, marketplace: l.marketplace, title: l.title, url: l.url }));
+      done.relistOn = ended.map((l) => ({
+        listingId: l.id,
+        marketplace: l.marketplace,
+        title: l.title,
+        url: l.url,
+        // Ended is ended, whoever ended it; still "active" means only you know.
+        byHand: l.status !== 'ended' && byHandIds.includes(l.id),
+      }));
     }
 
-    const names = [...new Set(done.relistOn.map((l) => this.registry.get(l.marketplace)?.displayName ?? l.marketplace))];
+    const nameOf = (m: string) => this.registry.get(m)?.displayName ?? m;
+    const sure = [...new Set(done.relistOn.filter((l) => !l.byHand).map((l) => nameOf(l.marketplace)))];
+    const maybe = [...new Set(done.relistOn.filter((l) => l.byHand).map((l) => nameOf(l.marketplace)))];
     const message = !available
       ? `${why}. "${item.title}" still has no quantity left, so it stays sold.`
       : `${why}. "${item.title}" is available again (quantity ${quantity}).` +
-        (names.length ? ` Relist it on ${names.join(', ')}.` : '');
+        (sure.length ? ` Relist it on ${sure.join(', ')}.` : '') +
+        (maybe.length ? ` If you took it down from ${maybe.join(', ')} by hand, put it back up there.` : '');
     await raiseAlert(trx, {
       kind: 'sale_cancelled',
       message,

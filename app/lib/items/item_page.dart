@@ -99,16 +99,17 @@ class _ItemView extends ConsumerWidget {
       final r = await ref.read(apiProvider).items.cancelSale(id: sale.id);
       refreshInventory(ref.invalidate);
       if (!context.mounted) return;
-      final where = {for (final l in r.relistOn) marketplaceName(l.marketplace)}.join(', ');
+      final where = {for (final l in r.relistOn.where((l) => !l.byHand)) marketplaceName(l.marketplace)}.join(', ');
+      final maybe = {for (final l in r.relistOn.where((l) => l.byHand)) marketplaceName(l.marketplace)}.join(', ');
       showMessage(
         context,
         !r.cancelled
             ? 'That sale was already cancelled.'
             : !r.itemAvailable
             ? 'Sale cancelled. Nothing was left to put back, so the item stays sold.'
-            : where.isEmpty
-            ? 'Available again.'
-            : 'Available again. Relist it on $where.',
+            : 'Available again.'
+                  '${where.isEmpty ? '' : ' Relist it on $where.'}'
+                  '${maybe.isEmpty ? '' : ' If you took it down from $maybe, put it back up.'}',
       );
     });
   }

@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Services } from '../src/app.js';
 import type { Account } from '../src/db/schema.js';
 import { ServerJobRunner } from '../src/jobs/runner.js';
+import { facebookDescriptor } from '../src/marketplaces/registry.js';
 import {
   FetchMock,
   type TestDb,
@@ -333,6 +334,25 @@ describe('sales and delisting', () => {
     expect(alert.message).toContain('Relist it on eBay, Facebook Marketplace');
 
     expect(await s.inventory.cancelSale(sale.id)).toMatchObject({ cancelled: false, restoredQuantity: 0 });
+  });
+
+  it('after a hand delist, clears the take-down mark and says to relist only if it came down', async () => {
+    // Facebook as it ships today: no automated delist, so a person is asked to do it.
+    s.registry.registerWorkerMarketplace(facebookDescriptor);
+    const { item, fbl } = await crossListed();
+    await record(order);
+    expect(await listingRow(fbl.id)).toMatchObject({ status: 'active' });
+    expect((await listingRow(fbl.id)).delist_requested_at).toBeInstanceOf(Date);
+    expect((await t.db.selectFrom('alert').select('kind').execute()).map((a) => a.kind)).toContain('manual_delist');
+
+    await record({ ...order, cancelled: true });
+    expect(await itemRow(item.id)).toMatchObject({ status: 'active', quantity: 1 });
+    expect(await listingRow(fbl.id)).toMatchObject({ status: 'active', delist_requested_at: null });
+    const open = await t.db.selectFrom('alert').select(['kind', 'message']).where('resolved_at', 'is', null).execute();
+    expect(open.map((a) => a.kind)).not.toContain('manual_delist');
+    const msg = open.find((a) => a.kind === 'sale_cancelled')!.message;
+    expect(msg).toContain('Relist it on eBay.');
+    expect(msg).toContain('If you took it down from Facebook Marketplace by hand, put it back up there.');
   });
 
   it('records an unpaid eBay order as a sale awaiting payment, then clears it once paid', async () => {

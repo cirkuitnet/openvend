@@ -6,6 +6,9 @@ class RelistTarget {
     required this.marketplace,
     required this.title,
     required this.url,
+
+    /// You were asked to take it down by hand: relist it only if you did.
+    required this.byHand,
     this.additionalProperties = const {},
   });
 
@@ -18,6 +21,7 @@ class RelistTarget {
       marketplace: json["marketplace"] as String,
       title: json["title"] as String,
       url: json["url"] as String?,
+      byHand: json["byHand"] as bool,
       additionalProperties: {
         for (final entry in json.entries)
           if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -33,7 +37,10 @@ class RelistTarget {
 
   final String? url;
 
-  static const _knownKeys = <String>{"listingId", "marketplace", "title", "url"};
+  /// You were asked to take it down by hand: relist it only if you did.
+  final bool byHand;
+
+  static const _knownKeys = <String>{"listingId", "marketplace", "title", "url", "byHand"};
 
   final Map<String, Object?> additionalProperties;
 
@@ -44,5 +51,6 @@ class RelistTarget {
     "marketplace": this.marketplace,
     "title": this.title,
     "url": this.url,
+    "byHand": this.byHand,
   };
 }
