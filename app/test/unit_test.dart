@@ -1,4 +1,8 @@
+import 'dart:typed_data';
+import 'dart:ui' show Size;
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:openvend/admin/live_sign_in.dart';
 import 'package:openvend/core/api.dart';
 import 'package:openvend/core/format.dart';
 import 'package:openvend/core/session.dart';
@@ -21,6 +25,14 @@ void main() {
     expect(money(6500, 'USD'), r'$65');
     expect(money(6550, 'USD'), r'$65.50');
     expect(money(null, 'USD'), 'No price');
+  });
+
+  test('a sign-in picture gets a buffer of its own', () {
+    final picture = readPicture(Uint8List.fromList([0x04, 0x4c, 0x02, 0xd1, 0xff, 0xd8, 0xff]));
+    expect(picture.page, const Size(1100, 721));
+    expect(picture.jpeg, [0xff, 0xd8, 0xff]);
+    // Over plain HTTP, Flutter web decodes the whole buffer and ignores where a view starts.
+    expect(picture.jpeg.buffer.lengthInBytes, 3);
   });
 
   group('redirects', () {

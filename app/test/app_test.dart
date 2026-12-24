@@ -257,6 +257,21 @@ void main() {
       expect(find.text('Connected'), findsOneWidget);
     });
 
+    testWidgets("says so when the browser can't show the pictures, and can try again", (t) async {
+      await connect(t);
+      live.tell({'type': 'status', 'status': 'live'});
+      for (var n = 0; n < 3; n++) {
+        live.toApp.add(Uint8List.fromList([4, 0, 3, 0, 1, 2, 3]));
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+        await t.pump();
+      }
+      expect(live.sent.map((m) => m['type']), ['ack', 'ack', 'cancel']);
+      expect(find.textContaining("Your browser couldn't show the page"), findsOneWidget);
+      await t.tap(find.text('Try again'));
+      await t.pump();
+      expect(live.uris, hasLength(2));
+    });
+
     testWidgets('leaves nothing behind when cancelled', (t) async {
       await connect(t);
       server.on('DELETE /api/accounts/$accountId', {'ok': true});

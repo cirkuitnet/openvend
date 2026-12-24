@@ -23,6 +23,16 @@ final liveChannelProvider = Provider<WebSocketChannel Function(Uri uri)>((_) => 
 
 enum _Phase { connecting, waitingForWorker, starting, live, failed }
 
+/// Splits a picture message: the page's size (two 16-bit numbers), then the JPEG.
+({Size page, Uint8List jpeg}) readPicture(Uint8List message) {
+  final head = ByteData.sublistView(message);
+  return (
+    page: Size(head.getUint16(0).toDouble(), head.getUint16(2).toDouble()),
+    // A copy, not a view: over plain HTTP, Flutter decodes the whole buffer behind a view, header included.
+    jpeg: message.sublist(4),
+  );
+}
+
 /// Shows the worker's browser so a person can sign in to a marketplace in it. Pops with true
 /// once they are signed in. Messages: packages/contract/src/live.ts.
 class LiveSignInDialog extends ConsumerStatefulWidget {
@@ -40,6 +50,7 @@ class _LiveSignInDialogState extends ConsumerState<LiveSignInDialog> {
   Timer? _resize;
   Size? _size;
   int _failures = 0;
+  int _badPictures = 0;
   _Phase _phase = _Phase.connecting;
   String? _error;
   String? _notice;
@@ -79,6 +90,7 @@ class _LiveSignInDialogState extends ConsumerState<LiveSignInDialog> {
       _error = null;
       _notice = null;
       _failures = 0;
+      _badPictures = 0;
     });
     _connect();
   }
@@ -123,15 +135,20 @@ class _LiveSignInDialogState extends ConsumerState<LiveSignInDialog> {
   }
 
   Future<void> _onPicture(Uint8List data) async {
-    final head = ByteData.sublistView(data);
-    final page = Size(head.getUint16(0).toDouble(), head.getUint16(2).toDouble());
+    final (:page, :jpeg) = readPicture(data);
     ui.Image image;
     try {
-      image = await decodeImageFromList(Uint8List.sublistView(data, 4));
+      image = await decodeImageFromList(jpeg);
     } catch (_) {
-      return _send({'type': 'ack'});
+      if (!mounted || _phase == _Phase.failed) return;
+      // One bad picture doesn't matter, the next one replaces it.
+      if (++_badPictures < 3) return _send({'type': 'ack'});
+      _messages?.cancel().ignore();
+      _send({'type': 'cancel'});
+      return _fail("Your browser couldn't show the page. Try again, or use another browser.");
     }
     if (!mounted) return image.dispose();
+    _badPictures = 0;
     final old = _picture;
     setState(() {
       _picture = image;
