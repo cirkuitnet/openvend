@@ -181,6 +181,7 @@ export class Importer {
           .returning('id')
           .executeTakeFirstOrThrow();
         stats.linkedBySku++;
+        await this.inventory.fillMissingFromListing(trx, bySku.id, ext);
         if (bySku.status === 'sold' && ext.status === 'active') {
           await raiseAlert(trx, {
             kind: 'listing_for_sold_item',
@@ -206,6 +207,7 @@ export class Importer {
     if (decision.kind === 'link') {
       await trx.insertInto('listing').values({ ...base, item_id: decision.itemId, link_state: 'linked' }).execute();
       stats.linkedBySku++;
+      await this.inventory.fillMissingFromListing(trx, decision.itemId, ext);
       return;
     }
     const item = await this.inventory.createItem(trx, ext, ext.status);

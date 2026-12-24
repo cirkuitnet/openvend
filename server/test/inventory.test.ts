@@ -123,6 +123,40 @@ describe('import', () => {
     expect(linked).toMatchObject({ item_id: lookAlike!.id, link_state: 'linked', match_candidates: [] });
   });
 
+  it('fills in photos and empty details on an item linked by SKU, without overwriting', async () => {
+    const item = await t.db
+      .insertInto('item')
+      .values({ title: 'My own title', sku: 'OV-9', brand: 'Mine' })
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    await workerCompletes('import_listings', fb.id, {
+      complete: true,
+      listings: [
+        fbListing({
+          externalId: 'fb1',
+          title: 'Their title',
+          sku: 'ov-9',
+          brand: 'Theirs',
+          size: 'L',
+          description: '<p>Soft wool</p>',
+          photoUrls: ['https://scontent.example/9.jpg'],
+        }),
+      ],
+    });
+    const after = await t.db.selectFrom('item').selectAll().where('id', '=', item.id).executeTakeFirstOrThrow();
+    expect(after).toMatchObject({ title: 'My own title', brand: 'Mine', size: 'L', description: 'Soft wool', price_cents: 2500 });
+    const photos = await t.db.selectFrom('photo').select('source_url').where('item_id', '=', item.id).execute();
+    expect(photos.map((p) => p.source_url)).toEqual(['https://scontent.example/9.jpg']);
+    expect(await t.db.selectFrom('job').select('id').where('type', '=', 'fetch_photo').execute()).toHaveLength(1);
+
+    // An item that already has photos keeps only its own.
+    await workerCompletes('import_listings', fb.id, {
+      complete: true,
+      listings: [fbListing({ externalId: 'fb2', title: 'Again', sku: 'OV-9', photoUrls: ['https://scontent.example/10.jpg'] })],
+    });
+    expect(await t.db.selectFrom('photo').select('id').where('item_id', '=', item.id).execute()).toHaveLength(1);
+  });
+
   it('can turn a reviewed listing into a new item instead', async () => {
     await t.db.insertInto('item').values({ title: 'Red wool coat' }).execute();
     await workerCompletes('import_listings', fb.id, { complete: true, listings: [fbListing({ externalId: 'fb1', title: 'Red wool coat size L' })] });

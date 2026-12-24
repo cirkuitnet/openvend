@@ -150,12 +150,12 @@ An import pulls every active listing and reconciles it with the inventory:
 | Listing | What happens |
 |---|---|
 | Already tracked | Title, price, quantity and status are refreshed. A change to *sold* is recorded as a sale. |
-| New, its SKU (eBay "Custom label") matches an item's SKU | Linked to that item. |
+| New, its SKU (eBay "Custom label") matches an item's SKU | Linked to that item. If the item has no photos, the listing's photos are added; empty fields (description, price, condition, brand, size, category) are filled in. Nothing the item already has is overwritten. |
 | New, looks like an existing item (title, brand, size, price) | Parked in the review queue (`GET /api/listings/review`) with up to three candidate items. Nothing is linked automatically: a wrong link would later delist the wrong item. |
 | New, matches nothing | A new item is created from it, with photos downloaded in the background. |
 | Tracked as active, missing from a complete import | Marked ended. |
 
-In the app this is **Review**. Its actions: `POST /api/listings/:id/link {itemId}`, `POST /api/listings/:id/create-item`,
+In the app this is **Review**. Linking from review fills in missing photos and details the same way. Its actions: `POST /api/listings/:id/link {itemId}`, `POST /api/listings/:id/create-item`,
 `POST /api/listings/:id/ignore`.
 
 Imports run when an account is connected, every 6 hours, and on demand

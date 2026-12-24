@@ -7,7 +7,7 @@ import type {
   ListingStatus,
 } from '@openvend/contract';
 import { type Database, json } from '../db/index.js';
-import type { Item, Listing, SaleSource } from '../db/schema.js';
+import type { Item, ItemUpdate, Listing, SaleSource } from '../db/schema.js';
 import type { JobQueue } from '../jobs/queue.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { listingReviewed, raiseAlert } from './alerts.js';
@@ -358,6 +358,7 @@ export class InventoryService {
         .returningAll()
         .executeTakeFirst();
       if (!listing) throw new NotFoundError('listing');
+      await this.fillMissingFromListing(trx, itemId, listing.data as Partial<ExternalListing>);
       await this.afterLink(trx, listing, item.status);
       await listingReviewed(trx, listing);
       return listing;
@@ -429,11 +430,16 @@ export class InventoryService {
       })
       .returningAll()
       .executeTakeFirstOrThrow();
-    const urls = ext.photoUrls ?? [];
+    await this.addPhotosFromUrls(trx, item.id, ext.photoUrls ?? []);
+    return item;
+  }
+
+  /** Photo records (downloaded later by `fetch_photo` jobs) for a marketplace's photo URLs. */
+  private async addPhotosFromUrls(trx: Database, itemId: string, urls: readonly string[]): Promise<void> {
     for (const [position, url] of urls.entries()) {
       const photo = await trx
         .insertInto('photo')
-        .values({ item_id: item.id, position, source_url: url })
+        .values({ item_id: itemId, position, source_url: url })
         .returning('id')
         .executeTakeFirstOrThrow();
       await this.queue.enqueue(
@@ -441,14 +447,37 @@ export class InventoryService {
           type: 'fetch_photo',
           executor: 'server',
           payload: { photoId: photo.id },
-          itemId: item.id,
+          itemId,
           priority: -5,
           dedupeKey: `photo:${photo.id}`,
         },
         trx,
       );
     }
-    return item;
+  }
+
+  /**
+   * When a listing links to an existing item, fill in what the item is missing from the
+   * listing: photos if it has none, and empty detail fields. Never overwrites anything.
+   */
+  async fillMissingFromListing(trx: Database, itemId: string, ext: Partial<ExternalListing>): Promise<void> {
+    const item = await trx.selectFrom('item').selectAll().where('id', '=', itemId).executeTakeFirst();
+    if (!item) return;
+    const set: ItemUpdate = {};
+    if (!item.description && ext.description) set.description = htmlToText(ext.description);
+    if (item.price_cents === null && ext.price) {
+      set.price_cents = ext.price.amountCents;
+      set.currency = ext.price.currency;
+    }
+    if (!item.condition && ext.condition) set.condition = ext.condition;
+    if (!item.brand && ext.brand) set.brand = ext.brand;
+    if (!item.size && ext.size) set.size = ext.size;
+    if (!item.category && ext.category) set.category = ext.category;
+    if (Object.keys(set).length) {
+      await trx.updateTable('item').set({ ...set, updated_at: new Date() }).where('id', '=', itemId).execute();
+    }
+    const hasPhoto = await trx.selectFrom('photo').select('id').where('item_id', '=', itemId).limit(1).executeTakeFirst();
+    if (!hasPhoto && ext.photoUrls?.length) await this.addPhotosFromUrls(trx, itemId, ext.photoUrls);
   }
 
   async enqueueImport(trx: Database, accountId: string): Promise<void> {
