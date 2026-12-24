@@ -4,8 +4,8 @@
   "description": "Self-hosted crosslisting for resellers.",
   "start_url": ".",
   "display": "standalone",
-  "background_color": "#F1F4F2",
-  "theme_color": "#F1F4F2",
+  "background_color": "#F2F4F0",
+  "theme_color": "#F2F4F0",
   "icons": [
     { "src": "icons/Icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icons/Icon-512.png", "sizes": "512x512", "type": "image/png" },

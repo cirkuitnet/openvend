@@ -47,7 +47,7 @@ class _LogoPainter extends CustomPainter {
       ..close();
     canvas
       ..drawPath(body, Paint()..color = color)
-      ..drawCircle(Offset(h * 0.52, h / 2), h * 0.13, Paint()..color = const Color(0xFF17211C));
+      ..drawCircle(Offset(h * 0.52, h / 2), h * 0.13, Paint()..color = const Color(0xFF182117));
   }
 
   @override
