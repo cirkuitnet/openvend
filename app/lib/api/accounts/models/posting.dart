@@ -5,6 +5,7 @@ import 'posting_hold.dart';
 
 class Posting {
   const Posting({
+    required this.canList,
     required this.listItems,
     required this.hold,
     required this.markupPercent,
@@ -30,6 +31,7 @@ class Posting {
       throw ArgumentError("Missing required property: doneAt");
     }
     return Posting(
+      canList: json["canList"] as bool,
       listItems: json["listItems"] as bool,
       hold: PostingHold.fromJson(json["hold"]),
       markupPercent: json["markupPercent"] as num,
@@ -50,6 +52,8 @@ class Posting {
       },
     );
   }
+
+  final bool canList;
 
   final bool listItems;
 
@@ -80,6 +84,7 @@ class Posting {
   final int incomplete;
 
   static const _knownKeys = <String>{
+    "canList",
     "listItems",
     "hold",
     "markupPercent",
@@ -101,6 +106,7 @@ class Posting {
   Map<String, Object?> toJson() => {
     for (final entry in additionalProperties.entries)
       if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
+    "canList": this.canList,
     "listItems": this.listItems,
     "hold": this.hold.toJson(),
     "markupPercent": this.markupPercent,

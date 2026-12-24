@@ -9,7 +9,7 @@ import { Browsers } from '../src/browsers.js';
 import type { BrowserAdapter, PageContext } from '../src/marketplaces/adapter.js';
 import { FacebookAdapter } from '../src/marketplaces/facebook/index.js';
 import { LiveSignIn } from '../src/sign-in.js';
-import { type FakeFacebook, fakeFacebook } from './fake-facebook.js';
+import { type FakeFacebook, fakeFacebook, newForm } from './fake-facebook.js';
 
 let fb: FakeFacebook;
 let adapter: FacebookAdapter;
@@ -36,7 +36,8 @@ beforeEach(() => {
   fb.onSold = null;
   fb.sellingPage = null;
   fb.details = {};
-  fb.opened.length = 0;
+  fb.opened.length = fb.published.length = 0;
+  fb.form = newForm();
   fb.asked.length = fb.clicked.length = fb.answers.length = 0;
 });
 
@@ -245,6 +246,87 @@ describe('an account with many listings', () => {
       };
       await expect(delist('5', { acting })).rejects.toThrow('called off');
       expect(fb.clicked).toEqual([]);
+    });
+  });
+
+  describe('listing an item', () => {
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(2000)]);
+    const coat = {
+      title: "Wool coat, women's M",
+      description: 'Warm.\n\nNot subject to unusual activity.',
+      price: { amountCents: 125_050, currency: 'USD' },
+      details: { categoryId: "Women's clothing & shoes", conditionId: 'Used - Good' },
+    };
+    const posting = async (o: object = {}, extra: Partial<PageContext> = {}) => {
+      const post = { accountId: account, itemId: randomUUID(), quantity: 1, photoIds: Array.from({ length: 12 }, () => randomUUID()), ...coat, ...o };
+      let asked = 0;
+      const publishing = async () => void asked++;
+      const done = run((ctx) => adapter.postListing({ ...ctx, photo: async () => jpeg, publishing, ...extra }, post));
+      return { result: await done.catch((err: unknown) => err), asked: () => asked };
+    };
+
+    it('fills in the form, asks before it publishes, and finds the listing', async () => {
+      const { result, asked } = await posting();
+      expect(result).toEqual({ externalId: '7001', url: 'https://www.facebook.com/marketplace/item/7001/' });
+      expect(asked()).toBe(1);
+      expect(fb.published).toHaveLength(1);
+      const sent = fb.published[0]!;
+      expect(sent).toMatchObject({ title: coat.title, description: coat.description, price: '$1,250.50', category: coat.details.categoryId, condition: 'Used - Good' });
+      expect(sent.photos).toHaveLength(10);
+      expect(sent.photos).toContainEqual({ name: 'photo-1.jpg', size: 2002, head: [0xff, 0xd8] });
+    });
+
+    it('lists the first one of an account, on a form without further pages', async () => {
+      fb.listings = [];
+      fb.form.pages = 1;
+      expect((await posting({ description: '' })).result).toMatchObject({ externalId: '7001' });
+    });
+
+    it('leaves it alone when a listing with that title is there', async () => {
+      fb.listings[3]!.marketplace_listing_title = coat.title.toUpperCase();
+      const { result, asked } = await posting();
+      expect(result).toMatchObject({ code: 'unsupported', message: expect.stringContaining('already have') });
+      expect(asked()).toBe(0);
+      // A sold one is history.
+      fb.listings[3]!.is_sold = true;
+      expect((await posting()).result).toMatchObject({ externalId: '7001' });
+    });
+
+    it.each([
+      ['a price it can’t have', { cents: false }, 'unsupported', 'didn\'t take the price'],
+      ['a category that is gone', { categories: ['Furniture'] }, 'error', 'the category "Women'],
+      ['no way to publish', { pages: 9 }, 'error', '"Publish" wasn\'t there'],
+      ['another page', { goTo: '/marketplace/' }, 'error', 'different page'],
+      ['a security check', { goTo: '/checkpoint/1/' }, 'checkpoint', 'security check'],
+    ])('publishes nothing at %s', async (_, form, code, message) => {
+      Object.assign(fb.form, form);
+      const { result, asked } = await posting();
+      expect(result).toMatchObject({ code, message: expect.stringContaining(message) });
+      expect(asked()).toBe(0);
+      expect(fb.published).toEqual([]);
+    });
+
+    it('publishes nothing without a yes', async () => {
+      const publishing = async () => {
+        throw new Error('called off');
+      };
+      expect((await posting({}, { publishing })).result).toMatchObject({ message: 'called off' });
+      expect(fb.published).toEqual([]);
+    });
+
+    it("doesn't take the click for proof, nor another listing for the new one", async () => {
+      fb.form.onPublish = () => {};
+      expect((await posting()).result).toMatchObject({ code: 'error', message: expect.stringContaining("doesn't show up") });
+      // One further down that OpenVend knows about, and that only shows now.
+      fb.form.onPublish = (sent) => fb.listings.unshift({ id: '55', marketplace_listing_title: sent.title, is_sold: false, is_live: true });
+      expect((await posting({ knownExternalIds: ['55'] })).result).toMatchObject({ code: 'error' });
+      expect(fb.published).toHaveLength(2);
+    });
+
+    it('stops at a warning after publishing', async () => {
+      fb.form.onPublish = () => void (fb.sellingPage = '/checkpoint/1/');
+      expect((await posting()).result).toMatchObject({ code: 'checkpoint' });
+      expect(fb.published).toHaveLength(1);
     });
   });
 

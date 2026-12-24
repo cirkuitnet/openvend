@@ -20,7 +20,7 @@ import type { PostingService } from '../inventory/posting.js';
 import type { InventoryService } from '../inventory/service.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { nextBatchAt, pacingOf } from './pacing.js';
-import { ALREADY_DOWN, type JobQueue, mayHaveActed } from './queue.js';
+import { ALREADY_DOWN, type JobQueue, mayBeUp, mayHaveActed } from './queue.js';
 
 /** Re-read window for sale checks, so a sale reported slightly late isn't skipped. */
 const SALES_OVERLAP_MS = 15 * 60_000;
@@ -101,7 +101,12 @@ export class JobService {
     } else if (job.type === 'post_listing') {
       const post = job.item_id ? await this.posting.payload(account, job.item_id) : null;
       if (!post) throw new AdapterError('not_found', NOT_WANTED);
-      payload = post;
+      const prepared = this.registry.preparePost(account.marketplace)?.(post);
+      if (prepared?.missing.length) {
+        const name = this.registry.get(account.marketplace)!.displayName;
+        throw new AdapterError('unsupported', `${name} needs ${prepared.missing.join(' and ')}. Add it to the item`);
+      }
+      payload = prepared ? { ...post, details: prepared.details } : post;
     } else if (job.type === 'read_details') {
       payload = await this.details.payload(account);
     } else if (job.type === 'delist' && pacing) {
@@ -116,7 +121,7 @@ export class JobService {
   }
 
   /** Save part of a visit that is still running. Returns false if the caller lost its lease. */
-  async progress(job: Job, owner: string, part: ProgressRequest): Promise<boolean> {
+  async progress(job: Job, owner: string, part: Exclude<ProgressRequest, { publishing: true }>): Promise<boolean> {
     return this.db.transaction().execute(async (trx) => {
       const held = await trx
         .selectFrom('job')
@@ -141,6 +146,21 @@ export class JobService {
       await trx.updateTable('job').set({ result: json({ stats }), updated_at: new Date() }).where('id', '=', job.id).execute();
       return true;
     });
+  }
+
+  /**
+   * A worker filled in a new listing and is about to publish it. No, unless the item is still wanted
+   * there and nobody was told yes for this job before.
+   */
+  async publishing(job: Job, owner: string): Promise<boolean> {
+    if (job.type !== 'post_listing' || !job.account_id) return false;
+    const account = await this.db.selectFrom('marketplace_account').selectAll().where('id', '=', job.account_id).executeTakeFirstOrThrow();
+    if (!job.item_id || account.status !== 'connected' || !(await this.posting.payload(account, job.item_id))) {
+      // Sold or switched off while the form was filled in.
+      if (!mayBeUp(job)) await this.fail(job, owner, new AdapterError('not_found', NOT_WANTED).toJobError());
+      return false;
+    }
+    return this.queue.publishing(job.id, owner);
   }
 
   /** Put what an interrupted visit did in the import history. */
@@ -259,11 +279,13 @@ export class JobService {
         .returning(['label'])
         .executeTakeFirst();
       // The job waits in the queue: once the account is reconnected it runs again.
-      await trx
-        .updateTable('job')
-        .set({ status: 'queued', finished_at: null, attempts: 0, updated_at: new Date() })
-        .where('id', '=', job.id)
-        .execute();
+      if (!mayBeUp(job)) {
+        await trx
+          .updateTable('job')
+          .set({ status: 'queued', finished_at: null, attempts: 0, updated_at: new Date() })
+          .where('id', '=', job.id)
+          .execute();
+      }
       await raiseAlert(trx, {
         kind: error.code,
         message:
@@ -273,9 +295,9 @@ export class JobService {
         accountId: job.account_id,
         jobId: job.id,
       });
-      return;
+      if (!mayBeUp(job)) return;
     }
-    if (job.type === 'post_listing' && error.code === 'rate_limited') {
+    if (job.type === 'post_listing' && error.code === 'rate_limited' && !mayBeUp(job)) {
       // Nobody needs to do anything, but nothing goes up for a while.
       await raiseAlert(trx, { kind: 'post_limit', message: `${error.message} OpenVend tries again later.`, accountId: job.account_id });
     }
@@ -293,7 +315,7 @@ export class JobService {
       });
     } else if (job.type === 'post_listing') {
       // Not the item's fault: it keeps its place in line.
-      if (error.code === 'rate_limited' || error.message === NOT_WANTED) return;
+      if (!mayBeUp(job) && (error.code === 'rate_limited' || error.message === NOT_WANTED)) return;
       await this.posting.failed(trx, job, error.message);
       const marketplace = this.registry.get(job.marketplace!);
       const item = job.item_id ? await trx.selectFrom('item').select('title').where('id', '=', job.item_id).executeTakeFirst() : null;
@@ -301,7 +323,8 @@ export class JobService {
         kind: 'post_failed',
         message:
           `Couldn't list "${item?.title ?? 'an item'}" on ${marketplace?.displayName ?? job.marketplace}: ${error.message.replace(/\.$/, '')}.` +
-          (marketplace?.safeToRepost ? '' : " Check that it isn't up there before you try again."),
+          // Workers say when they publish: before that, nothing can be up.
+          (marketplace?.safeToRepost || (job.executor === 'worker' && !mayBeUp(job)) ? '' : " Check that it isn't up there before you try again."),
         accountId: job.account_id,
         itemId: job.item_id,
         jobId: job.id,

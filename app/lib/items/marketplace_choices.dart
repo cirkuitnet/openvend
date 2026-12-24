@@ -13,6 +13,7 @@ import '../widgets/money_field.dart';
 import '../widgets/states.dart';
 import '../widgets/stickers.dart';
 import 'ebay_details.dart';
+import 'facebook_details.dart';
 
 /// Where an item is for sale and at what price, while someone edits it.
 class MarketplaceChoices {
@@ -71,8 +72,8 @@ class _Choice {
   late final title = TextEditingController(text: saved?.ownTitle);
   late final description = TextEditingController(text: saved?.ownDescription);
 
-  /// What eBay asked, answered since the form opened.
-  EbayAnswers? answers;
+  /// What the marketplace asked, answered since the form opened.
+  ListingAnswers? answers;
 
   PostingDetailsInput? get details =>
       answers?.details ??
@@ -199,11 +200,12 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
     if (found.texts.isEmpty) showMessage(context, 'The AI had no suggestions.');
   }
 
-  Future<void> _ebayDetails(_Choice c) async {
+  Future<void> _details(_Choice c) async {
     String? known(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
     final title = c.ownTitle ?? known(widget.title);
     if (title == null) return showMessage(context, 'Enter a title for the item first.');
-    final answers = await showEbayDetails(context, (
+    final ask = c.account.marketplace == 'ebay' ? showEbayDetails : showFacebookDetails;
+    final answers = await ask(context, (
       title: title,
       brand: known(widget.brand),
       size: known(widget.size),
@@ -292,6 +294,16 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
     );
   }
 
+  /// What there is to fill in for a marketplace besides the item itself. Null: nothing.
+  static String? _asks(Account a) => switch (a.marketplace) {
+    'ebay' =>
+      'Category, condition and item specifics like color. If you skip this, OpenVend fills them in from the item '
+          "and eBay's own suggestions.",
+    'facebook' when a.posting.canList =>
+      'Category and condition. If you skip this, OpenVend fills them in from the item.',
+    _ => null,
+  };
+
   Widget _row(List<Account> accounts, _Choice c, int? titleMax) {
     final name = accountName(accounts, id: c.account.id, marketplace: c.account.marketplace, label: c.account.label);
     if (c.listed) {
@@ -358,23 +370,19 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
             ),
           ),
         ),
-        if (c.enabled && c.account.marketplace == 'ebay')
+        if (c.enabled && _asks(c.account) != null)
           ListTile(
-            title: const TipTitle(
-              'eBay details',
-              'Category, condition and item specifics like color. If you skip this, OpenVend fills them in from the item '
-                  "and eBay's own suggestions.",
-            ),
+            title: TipTitle('${marketplaceName(c.account.marketplace)} details', _asks(c.account)),
             subtitle: switch ((c.answers?.missing, c.details?.categoryName)) {
               (final missing?, _) when missing.isNotEmpty => Text(
-                'eBay still needs ${missing.join(', ')}',
+                '${marketplaceName(c.account.marketplace)} still needs ${missing.join(', ')}',
                 style: TextStyle(color: context.colors.error),
               ),
               (_, final category?) => Text(categoryLeaf(category)),
               _ => null,
             },
             trailing: const Icon(Icons.chevron_right),
-            onTap: () => _ebayDetails(c),
+            onTap: () => _details(c),
           ),
         if (c.enabled && _choices._separate)
           Padding(

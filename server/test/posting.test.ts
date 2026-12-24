@@ -353,13 +353,16 @@ describe('posting', () => {
 
   it('gives a browser worker the next job when one is no longer needed', async () => {
     s.registry.registerWorkerMarketplace({ ...facebookDescriptor, jobTypes: ['import_listings', 'post_listing'] });
+    const poster = await seedWorker(s, ['post_listing']);
     await settings(facebook, { listItems: true, postHours: { from: 0, to: 0 }, quietHours: null });
     const id = await add({ marketplaces: [{ accountId: facebook, enabled: true }] });
     await scheduler.tick();
+    expect(await t.db.selectFrom('job').select('id').where('type', '=', 'post_listing').execute()).toHaveLength(1);
     await call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: facebook, enabled: false }] });
     const claim = (type: string) =>
       app.inject({ method: 'POST', url: '/api/worker/jobs/claim', headers: { authorization: 'Bearer ovw_worker' }, payload: { capabilities: [{ marketplace: 'facebook', jobTypes: [type] }] } });
     expect((await claim('post_listing')).statusCode).toBe(204);
     expect(await t.db.selectFrom('alert').select('id').execute()).toEqual([]);
+    await t.db.deleteFrom('worker').where('id', '=', poster).execute();
   });
 });

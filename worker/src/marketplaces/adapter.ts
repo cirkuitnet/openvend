@@ -8,6 +8,13 @@ export interface PageContext {
   signal?: AbortSignal;
   /** Call right before changing anything there: a visit that fails after this may have worked. */
   acting?(): void;
+  /**
+   * Call right before the step that makes a new listing public. Throws unless the server agrees,
+   * which it does only once per job.
+   */
+  publishing?(): Promise<void>;
+  /** One of the item's photos, as a JPEG. */
+  photo?(id: string): Promise<Buffer>;
   /** Save part of an import. Resolves to false if that didn't work: send those listings again. */
   report?(listings: ExternalListingInput[], scanned: number): Promise<boolean>;
   /** The same for the details of a listing. */

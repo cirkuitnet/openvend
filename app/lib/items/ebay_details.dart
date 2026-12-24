@@ -9,18 +9,18 @@ import '../widgets/dialogs.dart';
 import '../widgets/info_tip.dart';
 import '../widgets/states.dart';
 
-/// What the form says about an item, for eBay to find a category and answers from.
+/// What the form says about an item, for a marketplace to find a category and answers from.
 typedef ItemFacts = ({String title, String? brand, String? size, String? condition, String? category});
 
-/// What someone settled on, and what eBay still asks for.
-typedef EbayAnswers = ({PostingDetailsInput details, List<String> missing});
+/// What someone settled on, and what the marketplace still asks for.
+typedef ListingAnswers = ({PostingDetailsInput details, List<String> missing});
 
 /// The last part of "Clothing > Women > Coats".
 String categoryLeaf(String path) => path.split(' > ').last;
 
 /// Category, condition and item specifics for one listing on eBay. Null when cancelled.
-Future<EbayAnswers?> showEbayDetails(BuildContext context, ItemFacts facts, PostingDetailsInput? details) =>
-    showDialog<EbayAnswers>(
+Future<ListingAnswers?> showEbayDetails(BuildContext context, ItemFacts facts, PostingDetailsInput? details) =>
+    showDialog<ListingAnswers>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _EbayDetailsDialog(facts, details),
@@ -150,7 +150,7 @@ class _EbayDetailsDialogState extends ConsumerState<_EbayDetailsDialog> {
     final suggested = {...?form.details.aspects?.keys, ...?widget.details?.aspects?.keys};
     final weight = (int.tryParse(_pounds.text.trim()) ?? 0) * 16 + (int.tryParse(_ounces.text.trim()) ?? 0);
     final answers = _answers;
-    Navigator.pop<EbayAnswers>(context, (
+    Navigator.pop<ListingAnswers>(context, (
       details: PostingDetailsInput(
         categoryId: form.details.categoryId,
         categoryName: form.details.categoryName,

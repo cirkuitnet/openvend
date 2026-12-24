@@ -53,7 +53,8 @@ export type DelistPayload = z.infer<typeof DelistPayload>;
 
 /**
  * Put an item up as a new listing. The server sends one at a time, and repeats one whose answer got
- * lost only where the descriptor says that is safe.
+ * lost only where the descriptor says that is safe. A worker reports `publishing` right before the
+ * step that makes the listing public, and stops there unless the server agrees (ProgressRequest).
  */
 export const PostListingPayload = z.object({
   accountId: z.uuid(),
@@ -72,6 +73,8 @@ export const PostListingPayload = z.object({
   category: z.string().optional(),
   /** What a person filled in for this marketplace. */
   details: PostingDetails.optional(),
+  /** Workers: this account's listings with the same title. The new one is none of these. */
+  knownExternalIds: z.array(z.string()).optional(),
 });
 export type PostListingPayload = z.infer<typeof PostListingPayload>;
 
@@ -191,6 +194,7 @@ export const JobError = z.object({
   /**
    * The worker had begun changing the listing when this failed, so the change may have gone
    * through. A retry that finds the listing sold then takes it for its own work, not a sale.
+   * A new listing may be up, so nobody but a person tries that again.
    */
   acted: z.boolean().optional(),
 });
@@ -265,6 +269,11 @@ export const ProgressRequest = z.union([
   }),
   /** read_details */
   ReadDetailsResult,
+  /**
+   * post_listing: about to publish. Go on only if the server says yes, which it does once per job:
+   * any other answer means someone else may have published it, or it isn't wanted any more.
+   */
+  z.object({ publishing: z.literal(true) }),
 ]);
 export type ProgressRequest = z.infer<typeof ProgressRequest>;
 /** POST /api/worker/jobs/:id/heartbeat */

@@ -654,6 +654,68 @@ void main() {
       });
     });
 
+    testWidgets('Facebook asks for a category and condition, once it can be listed on', (t) async {
+      Map<String, Object?> facebook(bool canList) => accountJson({
+        'id': facebookId,
+        'marketplace': 'facebook',
+        'label': 'Facebook: Robin',
+        'posting': postingJson({'canList': canList, 'hold': 'check', 'waiting': 2}),
+      });
+      server
+        ..on('GET /api/accounts', [facebook(false)])
+        ..on('POST /api/marketplaces/facebook/prepare', {
+          'details': {'categoryId': 'Furniture', 'categoryName': 'Furniture'},
+          'missing': ['a condition'],
+          'categories': ['Furniture', 'Household'],
+          'conditions': ['New', 'Used - Good'],
+        })
+        ..on('POST /api/items', itemJson())
+        ..on('GET /api/items/$itemId', detail());
+      await t.pumpApp(server, size: const Size(1200, 2400));
+      await t.tap(find.text('Marketplaces'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('until someone has looked into the open alerts'), findsOneWidget);
+      await t.tap(find.text('Settings').first);
+      await t.pumpAndSettle();
+      expect(find.text('List items on Facebook'), findsNothing);
+      await t.tap(find.text('Items').first);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Add item'));
+      await t.pumpAndSettle();
+      expect(find.text('Facebook details'), findsNothing);
+
+      server.on('GET /api/accounts', [facebook(true)]);
+      await t.pumpApp(server, size: const Size(1200, 2400));
+      await t.tap(find.text('Add item'));
+      await t.pumpAndSettle();
+      await enter(t, 'Title', 'Oak table');
+      await t.tap(find.text('Facebook details'));
+      await t.pumpAndSettle();
+      expect(server.sent('POST /api/marketplaces/facebook/prepare'), containsPair('title', 'Oak table'));
+      await t.tap(find.text('Done'));
+      await t.pumpAndSettle();
+      expect(find.text('Facebook still needs a condition'), findsOneWidget);
+      await t.tap(find.text('Facebook details'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Condition on Facebook'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Used - Good').last);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Done'));
+      await t.pumpAndSettle();
+      expect(find.text('Furniture'), findsOneWidget);
+      await t.tap(find.widgetWithText(FilledButton, 'Add item'));
+      await t.pumpAndSettle();
+      expect((server.sent('POST /api/items')! as Map)['marketplaces'], [
+        {
+          'accountId': facebookId,
+          'enabled': true,
+          'priceCents': null,
+          'details': {'categoryId': 'Furniture', 'categoryName': 'Furniture', 'conditionId': 'Used - Good'},
+        },
+      ]);
+    });
+
     testWidgets('listing on eBay is off until someone switches it on and picks policies', (t) async {
       final account = accountJson({
         'posting': postingJson({'listItems': false, 'hold': 'off', 'waiting': 3, 'incomplete': 2}),

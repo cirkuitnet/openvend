@@ -47,6 +47,17 @@ export function mayHaveActed(job: Pick<Job, 'error'>): boolean {
   return (job.error as { acted?: boolean } | null)?.acted === true;
 }
 
+/**
+ * Is a new listing perhaps up although the job didn't succeed? A worker says when it is about to
+ * publish; from then on nobody but a person may try again.
+ */
+export function mayBeUp(job: Pick<Job, 'type' | 'executor' | 'error'>): boolean {
+  return job.type === 'post_listing' && job.executor === 'worker' && mayHaveActed(job);
+}
+
+/** The same in SQL, for `job`. */
+export const MAY_BE_UP = sql<boolean>`(type = 'post_listing' AND executor = 'worker' AND COALESCE((error->>'acted')::boolean, false))`;
+
 /** Backoff for retryable failures: 30s, 2m, 8m, 32m, ... capped at 6h. */
 export function backoffSeconds(attempt: number): number {
   return Math.min(30 * 4 ** Math.max(0, attempt - 1), 6 * 3600);
@@ -168,6 +179,24 @@ export class JobQueue {
     );
   }
 
+  /**
+   * A worker is about to publish a listing. Says yes once per job: a second worker that took the job
+   * over, or a second try, gets a no.
+   */
+  async publishing(jobId: string, owner: string, db: Database = this.db): Promise<boolean> {
+    const r = await db
+      .updateTable('job')
+      // Kept if the worker is never heard from again.
+      .set({ error: json({ code: 'error', message: 'Stopped while the listing was being published', acted: true }), updated_at: new Date() })
+      .where('id', '=', jobId)
+      .where('type', '=', 'post_listing')
+      .where('status', '=', 'running')
+      .where('lease_owner', '=', owner)
+      .where(sql<boolean>`NOT ${MAY_BE_UP}`)
+      .executeTakeFirst();
+    return r.numUpdatedRows > 0n;
+  }
+
   /** Mark succeeded. Returns null if the caller no longer holds the lease. */
   async complete(
     jobId: string,
@@ -215,13 +244,14 @@ export class JobQueue {
       .executeTakeFirst();
     if (!current) return null;
     const retryable = error.retryable ?? defaultRetryable(error.code);
-    const final = !retryable || current.attempts >= current.max_attempts;
+    const stored = mayHaveActed(current) ? { ...error, acted: true } : error;
+    const final = !retryable || current.attempts >= current.max_attempts || mayBeUp({ ...current, error: stored });
     const delay = error.retryAfterSeconds ?? backoffSeconds(current.attempts);
     const job = await db
       .updateTable('job')
       .set({
         status: final ? 'failed' : 'queued',
-        error: json(mayHaveActed(current) ? { ...error, acted: true } : error),
+        error: json(stored),
         lease_owner: null,
         lease_expires_at: null,
         run_after: final ? current.run_after : new Date(Date.now() + delay * 1000),
@@ -236,11 +266,15 @@ export class JobQueue {
 
   /** Requeue (or fail) running jobs whose lease ran out. Returns the affected jobs. */
   async reapExpired(): Promise<Job[]> {
+    const final = sql`(attempts >= max_attempts OR ${MAY_BE_UP})`;
+    const error = (acted: boolean) => json({ code: 'transient', message: 'Lease expired before the job finished', ...(acted ? { acted } : {}) });
     const result = await sql<Job>`
       UPDATE job SET
-        status = CASE WHEN attempts >= max_attempts THEN 'failed'::job_status ELSE 'queued'::job_status END,
-        finished_at = CASE WHEN attempts >= max_attempts THEN now() ELSE NULL END,
-        error = ${json({ code: 'transient', message: 'Lease expired before the job finished', acted: true })}::jsonb,
+        status = CASE WHEN ${final} THEN 'failed'::job_status ELSE 'queued'::job_status END,
+        finished_at = CASE WHEN ${final} THEN now() ELSE NULL END,
+        -- A worker would have said that it was publishing. Anything else may have been under way.
+        error = CASE WHEN type = 'post_listing' AND executor = 'worker' AND NOT ${MAY_BE_UP}
+          THEN ${error(false)}::jsonb ELSE ${error(true)}::jsonb END,
         lease_owner = NULL,
         lease_expires_at = NULL,
         updated_at = now()
@@ -250,7 +284,10 @@ export class JobQueue {
     return result.rows;
   }
 
-  /** Take running worker jobs of an account back, to run once it is resumed. The worker notices at its next call. */
+  /**
+   * Take running worker jobs of an account back, to run once it is resumed. The worker notices at its
+   * next call. One that is publishing a listing gets to finish, so that we learn what became of it.
+   */
   async releaseAccount(accountId: string, db: Database = this.db): Promise<void> {
     await db
       .updateTable('job')
@@ -258,6 +295,7 @@ export class JobQueue {
       .where('account_id', '=', accountId)
       .where('executor', '=', 'worker')
       .where('status', '=', 'running')
+      .where(sql<boolean>`NOT ${MAY_BE_UP}`)
       .execute();
   }
 
@@ -291,6 +329,8 @@ export class JobQueue {
         .set({ status: 'cancelled', finished_at: new Date(), updated_at: new Date(), lease_owner: null })
         .where('id', '=', jobId)
         .where('status', 'in', ['queued', 'running'])
+        // Too late: the listing is going up right now.
+        .where(sql<boolean>`NOT ${MAY_BE_UP}`)
         .returningAll()
         .executeTakeFirst()) ?? null
     );

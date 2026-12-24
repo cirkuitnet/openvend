@@ -26,6 +26,7 @@ On a phone you can switch to another app for a login code. The sign-in stays ope
 | Import listings, detect sales | Yes. Opens "Your listings", scrolls, reads. Clicks nothing. |
 | Copy descriptions, photos and condition | Yes, slowly. Opens each listing once (below). Clicks nothing. |
 | Mark a listing sold when its item sells elsewhere | Off until you switch it on (below). Until then, an alert asks you to do it. |
+| List items | Off until you switch it on (below). |
 | Delete listings, mark them pending | No. |
 
 Marketplaces may restrict accounts that use automation, and Facebook's terms don't allow it. The
@@ -49,6 +50,31 @@ condition, and its category, brand and size where Facebook has them.
 - What you change on Facebook after that isn't copied again.
 
 This has only been tested against a stand-in for Facebook.
+
+## Listing items
+
+OpenVend can fill in Facebook's form for a new listing and publish it. Switch it on per account:
+**Marketplaces → Settings → List items on Facebook**. The switch appears once the account's worker is
+new enough. So far this has only been tested against a stand-in for Facebook, and the names of the
+fields on it come from descriptions of the real form, not from a look at it. Try it with a
+throwaway item first. Posting may draw more attention to an account than reading does.
+
+- It uses the title, description and price for Facebook where an item has its own, up to 10 photos
+  (without the location phones add to them), and a category and condition. Those two come from the
+  item. Check or change them on the item under **Facebook details**. Without a condition
+  it can use, the item isn't listed, and an alert says so.
+- Location, delivery and groups stay as Facebook fills them in.
+- One at a time, 10 a day between 9 AM and 9 PM unless you change that, never in the quiet hours.
+- Every field is read back. If the form looks different than expected, the worker leaves without
+  publishing, and an alert says why.
+
+**Never twice.** Before it starts, the worker looks at your newest listings, and leaves an item alone
+when an unsold one has the same title. Right before it clicks **Publish** it asks the server, which says
+yes once. After that it looks for the new listing in your list. If it can't find it, or anything else
+goes wrong from there on, nobody tries again by itself: an alert asks you to check on Facebook, and
+nothing else goes up on that account until the alert is closed. If the listing is up, the next import
+finds it. If it isn't, choose **Try again** under **Activity**. The account also waits for you after three
+failures of any other kind.
 
 ## Marking items sold
 
@@ -74,7 +100,8 @@ for Facebook, and clicking may draw more attention to an account than reading do
 | First import | 500 more listings a day, until the end of the list. Each visit is saved as it goes. |
 | Sales check | Every 4 hours, the first 250 listings of the list |
 | Import after that | Once a day, the whole list. This also finds sales further down. |
-| Copying details | Up to 100 listings a day, 10 per visit, 15 to 45 seconds between them. Listings marked sold that day count too. |
+| Copying details | Up to 100 listings a day, 10 per visit, 15 to 45 seconds between them. Listings put up or marked sold that day count too. |
+| New listings | At most 10 a day, evenly between 9 AM and 9 PM |
 | Marking sold | At most 20 in 24 hours, 10 minutes apart |
 | Photos | One every 15 seconds, one at a time |
 | Quiet hours | 11 PM to 7 AM (time zone: `TZ` in `.env`). What you ask for yourself still runs. |

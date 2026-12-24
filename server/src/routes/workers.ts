@@ -1,4 +1,4 @@
-import { AdapterError, ClaimRequest, ClaimedJob, CompleteRequest, FailRequest, HeartbeatRequest, ProgressRequest } from '@openvend/contract';
+import { AdapterError, ClaimRequest, ClaimedJob, CompleteRequest, FailRequest, HeartbeatRequest, type PostListingPayload, ProgressRequest } from '@openvend/contract';
 import type { FastifyPluginAsyncZod, ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Services } from '../app.js';
@@ -9,6 +9,7 @@ import { IdParams, Ok, WorkerDto, WorkerKindDto, toWorkerDto } from '../http/dto
 import { hashToken, newToken } from '../lib/crypto.js';
 import { raiseAlert } from '../inventory/alerts.js';
 import { NotFoundError } from '../inventory/service.js';
+import { photoForListing } from '../inventory/photos.js';
 import { isQuiet, pacingOf } from '../jobs/pacing.js';
 import { InvalidResultError } from '../jobs/service.js';
 
@@ -224,7 +225,7 @@ export const workerRoutes =
             operationId: 'workerJobProgress',
             tags: ['worker protocol'],
             description:
-              'Save part of a running import, or of a visit that reads details. 409 when the job was cancelled or its account paused: stop, and report nothing more.',
+              'Save part of a running import, or of a visit that reads details. Or say that a new listing is about to be published, and publish only after a 200. 409 when the job was cancelled or its account paused: stop, and report nothing more.',
             params: IdParams,
             body: ProgressRequest,
             response: { 200: Ok },
@@ -232,8 +233,36 @@ export const workerRoutes =
         },
         async (req) => {
           const job = await ownedRunningJob(req.params.id, req.worker!.id);
+          if ('publishing' in req.body) {
+            if (!(await jobs.publishing(job, owner(req.worker!.id)))) throw new HttpError(409, "Don't publish: the item isn't wanted any more, or may be up already");
+            return { ok: true as const };
+          }
           if (!(await jobs.progress(job, owner(req.worker!.id), req.body))) throw new HttpError(409, 'Lease lost');
           return { ok: true as const };
+        },
+      );
+
+      w.get(
+        '/worker/jobs/:id/photos/:photoId',
+        {
+          schema: {
+            operationId: 'workerJobPhoto',
+            tags: ['worker protocol'],
+            description: 'A photo of the item that a running post_listing job is about, as a JPEG without location or other camera data.',
+            params: IdParams.extend({ photoId: z.uuid() }),
+          },
+        },
+        async (req, reply) => {
+          const job = await ownedRunningJob(req.params.id, req.worker!.id);
+          const ids = job.type === 'post_listing' ? ((job.payload as Partial<PostListingPayload>).photoIds ?? []) : [];
+          const body = ids.includes(req.params.photoId) ? await s.photos.read(req.params.photoId) : null;
+          if (!body) throw new NotFoundError('photo');
+          try {
+            return await reply.type('image/jpeg').send(await photoForListing(body));
+          } catch (err) {
+            if (err instanceof AdapterError) throw new HttpError(422, err.message);
+            throw err;
+          }
         },
       );
 

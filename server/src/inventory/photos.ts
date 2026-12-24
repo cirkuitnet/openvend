@@ -1,11 +1,29 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { AdapterError } from '@openvend/contract';
+import sharp from 'sharp';
 import type { Database } from '../db/index.js';
 import { sha256Hex } from '../lib/crypto.js';
 import { checkPhoto } from './photo-check.js';
 
 export const MAX_PHOTO_BYTES = 25 * 1024 * 1024;
+
+/** Large enough to zoom in on, small enough to upload many. */
+const LISTING_SIDE = 2048;
+
+/** For a marketplace that takes files: a JPEG of a sensible size, without what phones add to a photo, like where it was taken. */
+export async function photoForListing(file: Buffer, side = LISTING_SIDE): Promise<Buffer> {
+  try {
+    return await sharp(file)
+      .rotate()
+      .resize(side, side, { fit: 'inside', withoutEnlargement: true })
+      .flatten({ background: '#ffffff' })
+      .jpeg({ quality: 90 })
+      .toBuffer();
+  } catch (cause) {
+    throw new AdapterError('error', "One of the photos can't be read. Save it as a JPEG and add it again", { cause });
+  }
+}
 
 const EXT_BY_TYPE: Record<string, string> = {
   'image/jpeg': 'jpg',

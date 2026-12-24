@@ -2,8 +2,11 @@ import type {
   MarketplaceActions,
   MarketplaceDescriptor,
   MarketplaceJobType,
+  PostListingPayload,
+  PostingDetails,
 } from '@openvend/contract';
 import type { Account } from '../db/schema.js';
+import { prepareFacebookListing } from './facebook/listing.js';
 
 /** An adapter that runs inside the server, usually against an official API. */
 export interface ServerAdapter<Ctx = unknown> extends MarketplaceActions<Ctx> {
@@ -14,6 +17,9 @@ export interface ServerAdapter<Ctx = unknown> extends MarketplaceActions<Ctx> {
   readyToPost?(account: Pick<Account, 'settings'>): boolean;
 }
 
+/** Completes what the marketplace asks about an item, before a worker sets out to list it. `missing`: what a person has to say. */
+export type PreparePost = (post: PostListingPayload) => { details: PostingDetails; missing: string[] };
+
 /**
  * Marketplaces the server knows about. A worker-executed marketplace only needs a
  * descriptor here; its code lives in the browser worker / extension.
@@ -21,6 +27,7 @@ export interface ServerAdapter<Ctx = unknown> extends MarketplaceActions<Ctx> {
 export class MarketplaceRegistry {
   private readonly descriptors = new Map<string, MarketplaceDescriptor>();
   private readonly adapters = new Map<string, ServerAdapter>();
+  private readonly prepares = new Map<string, PreparePost>();
 
   registerServerAdapter<Ctx>(adapter: ServerAdapter<Ctx>): this {
     this.descriptors.set(adapter.descriptor.id, adapter.descriptor);
@@ -28,8 +35,9 @@ export class MarketplaceRegistry {
     return this;
   }
 
-  registerWorkerMarketplace(descriptor: MarketplaceDescriptor & { executor: 'worker' }): this {
+  registerWorkerMarketplace(descriptor: MarketplaceDescriptor & { executor: 'worker' }, preparePost?: PreparePost): this {
     this.descriptors.set(descriptor.id, descriptor);
+    if (preparePost) this.prepares.set(descriptor.id, preparePost);
     return this;
   }
 
@@ -45,20 +53,25 @@ export class MarketplaceRegistry {
     return this.adapters.get(id);
   }
 
+  preparePost(id: string): PreparePost | undefined {
+    return this.prepares.get(id);
+  }
+
   supports(id: string, jobType: MarketplaceJobType): boolean {
     return this.descriptors.get(id)?.jobTypes.includes(jobType) ?? false;
   }
 }
 
 /**
- * Facebook Marketplace runs in the browser worker (worker/src/marketplaces/facebook). Taking
- * listings down is off until someone switches it on for an account (inventory/take-down.ts).
+ * Facebook Marketplace runs in the browser worker (worker/src/marketplaces/facebook). Putting
+ * listings up (inventory/posting.ts) and taking them down (inventory/take-down.ts) are both off
+ * until someone switches them on for an account.
  */
 export const facebookDescriptor = {
   id: 'facebook',
   displayName: 'Facebook Marketplace',
   executor: 'worker',
-  jobTypes: ['import_listings', 'check_sales', 'delist', 'read_details'],
+  jobTypes: ['import_listings', 'check_sales', 'delist', 'post_listing', 'read_details'],
   // Slow on purpose: a person checking a few times a day, not a bot.
   salesPollMinutes: 240,
   importPollMinutes: 1440,
@@ -82,3 +95,5 @@ export const facebookDescriptor = {
     quietHours: { from: 23, to: 7 },
   },
 } as const satisfies MarketplaceDescriptor;
+
+export const prepareFacebookPost: PreparePost = (post) => prepareFacebookListing(post, post.details ?? {});

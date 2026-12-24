@@ -3,13 +3,16 @@ import { type RawBuilder, sql } from 'kysely';
 import { type Database, json } from '../db/index.js';
 import type { Account, Item, Job } from '../db/schema.js';
 import { afterQuiet } from '../jobs/pacing.js';
-import type { JobQueue } from '../jobs/queue.js';
+import { type JobQueue, MAY_BE_UP } from '../jobs/queue.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { resolveAlerts } from './alerts.js';
 import { type DetailsService, MAX_TRIES } from './details.js';
 import type { InventoryService } from './service.js';
+import { workerCan } from './take-down.js';
 
 const DAY_MS = 24 * 3600_000;
+/** A browser marketplace that fails this often probably looks different now. Trying on only adds visits. */
+const MAX_FAILURES = 3;
 
 /** How an account wants to be used for listing items. Stored in `marketplace_account.settings`. */
 export interface PostingSettings {
@@ -67,7 +70,7 @@ export function nextPostAt(s: Pick<PostingSettings, 'postsPerDay' | 'postHours'>
 }
 
 export const POSTING_HOLDS = [
-  /** Nothing in the way, or this marketplace can't be posted to at all. */
+  /** Nothing in the way, or this account can't be posted to at all. */
   'none',
   /** Nobody switched it on. */
   'off',
@@ -75,6 +78,8 @@ export const POSTING_HOLDS = [
   'setup',
   /** Until its first import is done, OpenVend doesn't know what is listed there already. */
   'first_import',
+  /** Browser marketplaces: a listing may or may not be up, or several failed. A person has to look first. */
+  'check',
 ] as const;
 export type PostingHold = (typeof POSTING_HOLDS)[number];
 
@@ -206,14 +211,16 @@ export class PostingService {
   /** Save what a person chose. For an item they are adding, the next one starts out the same. */
   async choose(trx: Database, itemId: string, choices: ChoiceInput[], opts: { newItem: boolean }): Promise<void> {
     for (const c of choices) {
+      const unclear = !opts.newItem && (await this.unclear(trx, itemId, c.accountId));
       const row = {
         enabled: c.enabled,
         price_cents: c.priceCents ?? null,
         ...(c.title !== undefined ? { title: c.title } : {}),
         ...(c.description !== undefined ? { description: c.description } : {}),
         ...(c.details !== undefined ? { details: c.details && json(c.details) } : {}),
-        post_error: null,
         updated_at: new Date(),
+        // Another title or price doesn't settle whether it went up. Only "Try again" does.
+        ...(unclear ? {} : { post_error: null }),
       };
       await trx
         .insertInto('item_marketplace')
@@ -223,8 +230,21 @@ export class PostingService {
       if (opts.newItem) {
         await trx.updateTable('marketplace_account').set({ last_choice: c.enabled }).where('id', '=', c.accountId).execute();
       }
-      await resolveAlerts(trx, { kinds: ['post_failed'], itemId, accountId: c.accountId });
+      if (!unclear) await resolveAlerts(trx, { kinds: ['post_failed'], itemId, accountId: c.accountId });
     }
+  }
+
+  /** Did a worker stop while it was publishing this item, so that it may be up? */
+  private async unclear(db: Database, itemId: string, accountId: string): Promise<boolean> {
+    const row = await db
+      .selectFrom('job')
+      .select('id')
+      .where('item_id', '=', itemId)
+      .where('account_id', '=', accountId)
+      .where('status', '=', 'failed')
+      .where(MAY_BE_UP)
+      .executeTakeFirst();
+    return !!row;
   }
 
   /** A person wants a failed post tried again. */
@@ -245,28 +265,49 @@ export class PostingService {
     `.execute(this.db);
     const count = (...states: ChoiceState[]) => rows.reduce((n, r) => (states.includes(r.state) ? n + Number(r.n) : n), 0);
     const waiting = count('waiting');
+    const hold = await this.hold(account);
     const counts = {
-      hold: this.hold(account),
+      canList: await this.canList(account),
+      hold,
       waiting,
       copying: count('copying'),
       incomplete: count('needs_price', 'needs_photo', 'needs_title', 'needs_description'),
     };
-    if (!waiting || !this.ready(account)) return { ...counts, nextAt: null, doneAt: null };
+    if (!waiting || hold !== 'none' || !(await this.ready(account))) return { ...counts, nextAt: null, doneAt: null };
     const s = postingSettings(account);
     const nextAt = nextPostAt(s, await this.lastPost(account.id), now);
     return { ...counts, nextAt, doneAt: new Date(nextAt.getTime() + Math.floor((waiting - 1) / s.postsPerDay) * DAY_MS) };
   }
 
   /** Why nothing goes up on this account, whatever is in line. */
-  hold(account: Account): PostingHold {
-    if (!this.registry.supports(account.marketplace, 'post_listing')) return 'none';
+  async hold(account: Account): Promise<PostingHold> {
+    if (!(await this.canList(account))) return 'none';
     if (!postingSettings(account).listItems) return 'off';
     if (this.registry.serverAdapter(account.marketplace)?.readyToPost?.(account) === false) return 'setup';
-    return account.import_finished_at ? 'none' : 'first_import';
+    if (!account.import_finished_at) return 'first_import';
+    return (await this.needsALook(account)) ? 'check' : 'none';
   }
 
-  private ready(account: Account): boolean {
-    return account.status === 'connected' && this.registry.supports(account.marketplace, 'post_listing') && this.hold(account) === 'none';
+  /** Can anything post here? Older workers can't. */
+  async canList(account: Account): Promise<boolean> {
+    if (!this.registry.supports(account.marketplace, 'post_listing')) return false;
+    return this.registry.get(account.marketplace)!.executor === 'server' || workerCan(this.db, account, 'post_listing');
+  }
+
+  /** Stop at one that may be up, or at several failures that weren't about the item itself, until someone closes the alerts. */
+  private async needsALook(account: Account): Promise<boolean> {
+    if (this.registry.get(account.marketplace)?.executor !== 'worker') return false;
+    const { rows } = await sql<{ failed: string; unclear: string }>`
+      SELECT count(*) AS failed, count(*) FILTER (WHERE ${MAY_BE_UP}) AS unclear
+      FROM job
+      WHERE type = 'post_listing' AND account_id = ${account.id} AND status = 'failed' AND error->>'code' <> 'unsupported'
+        AND EXISTS (SELECT 1 FROM alert a WHERE a.job_id = job.id AND a.kind = 'post_failed' AND a.resolved_at IS NULL)
+    `.execute(this.db);
+    return Number(rows[0]!.unclear) > 0 || Number(rows[0]!.failed) >= MAX_FAILURES;
+  }
+
+  private async ready(account: Account): Promise<boolean> {
+    return account.status === 'connected' && (await this.canList(account)) && (await this.hold(account)) === 'none';
   }
 
   private async lastPost(accountId: string): Promise<Date | null> {
@@ -282,7 +323,7 @@ export class PostingService {
 
   /** Queue the next post for an account if its time has come. One at a time. */
   async postNext(account: Account, descriptor: MarketplaceDescriptor, now = new Date()): Promise<boolean> {
-    if (!this.ready(account)) return false;
+    if (!(await this.ready(account))) return false;
     if (nextPostAt(postingSettings(account), await this.lastPost(account.id), now) > now) return false;
     // What someone chose goes first, then the newest. Imported items wait for their photos.
     const { rows } = await sql<Choice>`
@@ -302,7 +343,8 @@ export class PostingService {
       itemId: next.itemId,
       payload: { accountId: account.id, itemId: next.itemId },
       // Elsewhere a second try could put the item up twice: when the answer got lost, a person has to look.
-      maxAttempts: descriptor.safeToRepost ? 5 : 1,
+      // A worker says when it publishes, and nothing is tried again after that (see mayBeUp).
+      maxAttempts: descriptor.safeToRepost ? 5 : descriptor.executor === 'worker' ? 3 : 1,
       dedupeKey: `post:${account.id}`,
     });
     return created;
@@ -310,8 +352,9 @@ export class PostingService {
 
   /** What to post, as the item is now. Null when it shouldn't go up any more. */
   async payload(account: Account, itemId: string): Promise<PostListingPayload | null> {
-    // Switched off while this was in line.
-    if (this.hold(account) !== 'none') return null;
+    // Switched off while this was in line. Someone may ask for one again while others still need a look.
+    const hold = await this.hold(account);
+    if (!(await this.canList(account)) || (hold !== 'none' && hold !== 'check')) return null;
     const { rows } = await this.states(account, await this.details.copying(), itemId).execute(this.db);
     const choice = rows[0];
     if (choice?.state !== 'waiting') return null;
@@ -323,16 +366,22 @@ export class PostingService {
       .where('storage_key', 'is not', null)
       .orderBy('position')
       .execute();
+    const listed =
+      this.registry.get(account.marketplace)?.executor === 'worker'
+        ? await this.db.selectFrom('listing').select(['external_id', 'title']).where('account_id', '=', account.id).execute()
+        : null;
     const optional = { sku: item.sku, condition: item.condition, brand: item.brand, size: item.size, category: item.category };
+    const title = choice.ownTitle ?? item.title;
     return {
       accountId: account.id,
       itemId,
-      title: choice.ownTitle ?? item.title,
+      title,
       description: choice.ownDescription ?? item.description,
       price: { amountCents: priceOn(item, choice, account)!, currency: item.currency.trim() },
       quantity: item.quantity,
       photoIds: photos.map((p) => p.id),
       ...(choice.details ? { details: choice.details } : {}),
+      ...(listed ? { knownExternalIds: listed.filter((l) => sameTitle(l.title, title)).map((l) => l.external_id) } : {}),
       ...Object.fromEntries(Object.entries(optional).filter(([, v]) => v !== null)),
     };
   }
@@ -362,6 +411,8 @@ export class PostingService {
         sku: sent.sku ?? null,
         data: json(result.extra ? { extra: result.extra } : {}),
         listed_at: new Date(),
+        // Nothing to copy: it has the item's own description and photos.
+        ...(job.executor === 'worker' ? { details_read_at: new Date() } : {}),
       })
       // An import can see the listing before we do.
       .onConflict((oc) => oc.columns(['account_id', 'external_id']).doUpdateSet({ ...link, updated_at: new Date() }))
@@ -395,3 +446,6 @@ export function priceOn(
 ): number | null {
   return choice.ownPriceCents ?? markedUp(item.price_cents, postingSettings(account).markupPercent);
 }
+
+const sameTitle = (a: string, b: string) => squash(a) === squash(b);
+const squash = (title: string) => title.replace(/\s+/g, ' ').trim().toLowerCase();

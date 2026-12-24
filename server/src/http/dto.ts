@@ -255,6 +255,8 @@ export const NewItemsDto = z.enum(['last', 'always', 'never']).meta({ id: 'NewIt
 
 /** How items get listed on an account. */
 export const PostingDto = z.object({
+  /** Whether anything can put items up here. No: the marketplace has no adapter for it, or the account's worker is too old. */
+  canList: z.boolean(),
   /** Whether OpenVend puts anything up here. */
   listItems: z.boolean(),
   /** Why nothing goes up, whatever is in line. */
@@ -277,6 +279,7 @@ export const PostingDto = z.object({
   incomplete: z.number().int(),
 }).meta({ id: 'Posting' });
 export interface PostingQueue {
+  canList: boolean;
   hold: PostingHold;
   copying: number;
   incomplete: number;
@@ -322,6 +325,7 @@ const toPostingDto = (a: Account, queue: PostingQueue): z.infer<typeof PostingDt
     postHoursFrom: postHours.from,
     postHoursTo: postHours.to,
     onForNewItems: onForNewItems(a),
+    canList: queue.canList,
     hold: queue.hold,
     waiting: queue.waiting,
     copying: queue.copying,
@@ -333,7 +337,7 @@ const toPostingDto = (a: Account, queue: PostingQueue): z.infer<typeof PostingDt
 export const toAccountDto = (
   a: Account,
   importProgress: ImportProgress | null = null,
-  queue: PostingQueue = { hold: 'none', copying: 0, incomplete: 0, waiting: 0, nextAt: null, doneAt: null },
+  queue: PostingQueue = { canList: false, hold: 'none', copying: 0, incomplete: 0, waiting: 0, nextAt: null, doneAt: null },
   takeDown: z.infer<typeof TakeDownDto> | null = null,
   detailsPerDay: number | null = null,
 ): z.infer<typeof AccountDto> => ({

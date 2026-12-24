@@ -66,7 +66,7 @@ export const jobRoutes =
       { schema: { operationId: 'cancelJob', tags: ['jobs'], params: IdParams, response: { 200: JobDto } } },
       async (req) => {
         const j = await queue.cancel(req.params.id);
-        if (!j) throw new HttpError(409, 'Only queued or running jobs can be cancelled');
+        if (!j) throw new HttpError(409, 'Only queued or running jobs can be cancelled, and not while a listing is being published');
         return toJobDto(j);
       },
     );

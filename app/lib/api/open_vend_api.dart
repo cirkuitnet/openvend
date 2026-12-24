@@ -10,6 +10,7 @@ import 'exports.dart'
         AlertsClient,
         AuthClient,
         EbayClient,
+        FacebookClient,
         ItemsClient,
         JobsClient,
         ListingsClient,
@@ -37,6 +38,7 @@ final class OpenVendApi {
   late final clients.AlertsClient alerts = clients.AlertsClient(_client);
   late final clients.AuthClient auth = clients.AuthClient(_client);
   late final clients.EbayClient ebay = clients.EbayClient(_client);
+  late final clients.FacebookClient facebook = clients.FacebookClient(_client);
   late final clients.ItemsClient items = clients.ItemsClient(_client);
   late final clients.JobsClient jobs = clients.JobsClient(_client);
   late final clients.ListingsClient listings = clients.ListingsClient(_client);

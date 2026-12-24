@@ -8,10 +8,13 @@ import {
   type ImportListingsPayload,
   type ImportListingsResultInput,
   type ListingDetailsInput,
+  type PostListingPayload,
+  type PostListingResult,
   type ReadDetailsPayload,
   type ReadDetailsResultInput,
 } from '@openvend/contract';
 import type { BrowserAdapter, PageContext } from '../adapter.js';
+import { CREATE_ITEM, CreateForm } from './create.js';
 import { DetailsCollector } from './details.js';
 import { ListingCollector } from './listings.js';
 import type { PageData } from './page-data.js';
@@ -24,15 +27,21 @@ const SETTLE_MS = 5000;
 /** Listings per save, as many as the server takes at once. */
 const MAX_PART = 500;
 
+/** How far down the list to look for a listing that just went up. New ones come first. */
+const RECENT = 40;
+/** Looks at the list before giving up on finding it. */
+const LOOKS = 3;
+
 const YOUR_LISTINGS = '/marketplace/you/selling';
 
 /**
- * Facebook Marketplace. It opens "Your listings" or a listing, scrolls, and reads. The one thing it clicks is
- * "Mark as sold", and the questions that follow. It never signs in (a person does, see sign-in.ts).
+ * Facebook Marketplace. It opens "Your listings" or a listing, scrolls, and reads. It clicks "Mark as sold"
+ * and the questions that follow, and fills in the form for a new listing, where someone switched
+ * that on. It never signs in (a person does, see sign-in.ts).
  */
 export class FacebookAdapter implements BrowserAdapter {
   readonly id = 'facebook';
-  readonly jobTypes = ['import_listings', 'check_sales', 'delist', 'read_details'] as const;
+  readonly jobTypes = ['import_listings', 'check_sales', 'delist', 'post_listing', 'read_details'] as const;
 
   constructor(
     private readonly origin = 'https://www.facebook.com',
@@ -150,6 +159,66 @@ export class FacebookAdapter implements BrowserAdapter {
     } catch {
       // Whether it worked is checked next.
     }
+  }
+
+  /**
+   * Put an item up. The list is the proof, before and after: a listing with this title that is there
+   * already may be this very item, and only one that wasn't there before counts as the new one.
+   */
+  async postListing(ctx: PageContext, post: PostListingPayload): Promise<PostListingResult> {
+    const { page, signal } = ctx;
+    if (!ctx.publishing || !ctx.photo) throw new Error('post_listing needs a server');
+    const photos: Buffer[] = [];
+    for (const id of post.photoIds.slice(0, 10)) photos.push(await ctx.photo(id));
+
+    const recent = async (collector: ListingCollector, found: () => boolean, fromHome: boolean) =>
+      this.read(ctx, collector, { enough: () => found() || collector.size >= RECENT }, { fromHome });
+    const title = squash(post.title).toLowerCase();
+    const named = (c: ListingCollector) => c.listings.filter((l) => squash(l.title).toLowerCase() === title && l.status !== 'sold');
+    const before = new ListingCollector();
+    await recent(before, () => false, true);
+    if (named(before).length) throw new AdapterError('unsupported', 'You already have a Facebook listing with this title');
+
+    // Whatever Facebook says while the form is open.
+    const watch = new ListingCollector();
+    const stop = watch.listen(page);
+    const own = `${post.title}\n${post.description}`;
+    const check = () => this.check(ctx, watch, own);
+    const pause = (min: number, max: number) => this.pause(min, max, signal);
+    try {
+      await this.open(page, CREATE_ITEM);
+      await this.pause(4, 8, signal);
+      await check();
+      if (new URL(page.url()).pathname.replace(/\/$/, '') !== CREATE_ITEM) {
+        throw new AdapterError('error', "Couldn't start a new listing: Facebook opened a different page.");
+      }
+      const form = new CreateForm(page, pause, check, Math.max(20_000 * this.pace, 1500));
+      await form.fillIn(post, photos);
+      const publish = await form.toPublish();
+      await this.pause(2, 5, signal);
+      await check();
+      await ctx.publishing();
+      // From here on it may be up, whatever goes wrong.
+      await publish.click({ timeout: 10_000 });
+      // Leaving early could cut it off. Facebook moves on by itself when it's done.
+      await page.waitForURL((url) => !url.pathname.startsWith('/marketplace/create'), { timeout: Math.max(60_000 * this.pace, 3000) }).catch(() => {});
+      await this.pause(4, 8);
+      await check();
+    } finally {
+      stop();
+    }
+
+    const known = new Set([...before.listings.map((l) => l.externalId), ...(post.knownExternalIds ?? [])]);
+    for (let look = 1; look <= LOOKS; look++) {
+      const after = new ListingCollector();
+      const fresh = () => named(after).filter((l) => !known.has(l.externalId));
+      await recent(after, () => fresh().length > 0, false);
+      const [listing, ...others] = fresh();
+      if (others.length) throw new AdapterError('error', 'More than one new Facebook listing has this title');
+      if (listing) return { externalId: listing.externalId, ...(listing.url ? { url: listing.url } : {}) };
+      if (look < LOOKS) await this.pause(15, 30);
+    }
+    throw new AdapterError('error', 'Clicked "Publish", but the listing doesn\'t show up among yours');
   }
 
   /** Open listings one after the other, at the pace of someone looking through them. */

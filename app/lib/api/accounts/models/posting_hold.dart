@@ -4,7 +4,8 @@ enum PostingHoldValue {
   none("none"),
   off("off"),
   setup("setup"),
-  firstImport("first_import");
+  firstImport("first_import"),
+  check("check");
 
   const PostingHoldValue(this.value);
   final String value;
@@ -16,6 +17,7 @@ sealed class PostingHold {
   static const off = PostingHoldKnown(PostingHoldValue.off);
   static const setup = PostingHoldKnown(PostingHoldValue.setup);
   static const firstImport = PostingHoldKnown(PostingHoldValue.firstImport);
+  static const check = PostingHoldKnown(PostingHoldValue.check);
   factory PostingHold.fromJson(Object? json) {
     if (!(json is String)) {
       throw ArgumentError.value(json, "PostingHold");

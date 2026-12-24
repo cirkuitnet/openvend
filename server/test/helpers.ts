@@ -36,6 +36,12 @@ export async function createTestDb(): Promise<TestDb> {
       await db.destroy();
       const a = new pg.Client({ connectionString: ADMIN_URL });
       await a.connect();
+      // Closed connections take a moment to go. Cutting one off would be an error in a random test.
+      for (let i = 0; i < 40; i++) {
+        const { rowCount } = await a.query('SELECT 1 FROM pg_stat_activity WHERE datname = $1', [name]);
+        if (!rowCount) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
       await a.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
       await a.end();
     },

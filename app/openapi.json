@@ -967,12 +967,16 @@
           "none",
           "off",
           "setup",
-          "first_import"
+          "first_import",
+          "check"
         ]
       },
       "Posting": {
         "type": "object",
         "properties": {
+          "canList": {
+            "type": "boolean"
+          },
           "listItems": {
             "type": "boolean"
           },
@@ -1035,6 +1039,7 @@
           }
         },
         "required": [
+          "canList",
           "listItems",
           "hold",
           "markupPercent",
@@ -2854,6 +2859,38 @@
           "shipping",
           "payment",
           "returns"
+        ]
+      },
+      "FacebookForm": {
+        "type": "object",
+        "properties": {
+          "details": {
+            "$ref": "#/components/schemas/PostingDetails"
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "details",
+          "missing",
+          "categories",
+          "conditions"
         ]
       }
     }
@@ -5510,7 +5547,7 @@
         "tags": [
           "worker protocol"
         ],
-        "description": "Save part of a running import, or of a visit that reads details. 409 when the job was cancelled or its account paused: stop, and report nothing more.",
+        "description": "Save part of a running import, or of a visit that reads details. Or say that a new listing is about to be published, and publish only after a 200. 409 when the job was cancelled or its account paused: stop, and report nothing more.",
         "requestBody": {
           "required": true,
           "content": {
@@ -5706,6 +5743,20 @@
                     "required": [
                       "details"
                     ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "publishing": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      }
+                    },
+                    "required": [
+                      "publishing"
+                    ]
                   }
                 ]
               }
@@ -5734,6 +5785,42 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/worker/jobs/{id}/photos/{photoId}": {
+      "get": {
+        "operationId": "workerJobPhoto",
+        "tags": [
+          "worker protocol"
+        ],
+        "description": "A photo of the item that a running post_listing job is about, as a JPEG without location or other camera data.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "photoId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
           }
         }
       }
@@ -6536,6 +6623,63 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/EbayForm"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/marketplaces/facebook/prepare": {
+      "post": {
+        "operationId": "prepareFacebookListing",
+        "tags": [
+          "facebook"
+        ],
+        "description": "What Facebook asks about an item, with the answers OpenVend would give. Saves nothing and lists nothing.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "condition": {
+                    "nullable": true,
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "category": {
+                    "nullable": true,
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "details": {
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/PostingDetailsInput"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "title"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacebookForm"
                 }
               }
             }

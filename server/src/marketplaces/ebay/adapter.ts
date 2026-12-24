@@ -12,11 +12,10 @@ import {
   type PostListingPayload,
   type PostListingResult,
 } from '@openvend/contract';
-import sharp from 'sharp';
 import type { EbayConfig } from '../../config.js';
 import type { Database } from '../../db/index.js';
 import type { Account } from '../../db/schema.js';
-import type { PhotoStore } from '../../inventory/photos.js';
+import { type PhotoStore, photoForListing } from '../../inventory/photos.js';
 import type { Sealer } from '../../lib/crypto.js';
 import type { ServerAdapter } from '../registry.js';
 import { EbayCatalog } from './catalog.js';
@@ -204,7 +203,7 @@ export class EbayAdapter implements ServerAdapter<EbayContext> {
     const photoUrls: string[] = [];
     for (const id of payload.photoIds.slice(0, MAX_PHOTOS)) {
       const file = await this.deps.photos.read(id);
-      if (file) photoUrls.push(await ctx.client.uploadPhoto(await photoForEbay(file)));
+      if (file) photoUrls.push(await ctx.client.uploadPhoto(await photoForListing(file, PHOTO_SIDE)));
     }
     if (!photoUrls.length) throw new AdapterError('error', "The item's photos are gone");
 
@@ -268,19 +267,5 @@ export class EbayAdapter implements ServerAdapter<EbayContext> {
     const user = res.User as { UserID?: string } | undefined;
     if (!user?.UserID) throw new AdapterError('error', 'eBay GetUser returned no user id');
     return user.UserID;
-  }
-}
-
-/** As a JPEG of a sensible size, without what phones add to a photo, like where it was taken. */
-async function photoForEbay(file: Buffer): Promise<Buffer> {
-  try {
-    return await sharp(file)
-      .rotate()
-      .resize(PHOTO_SIDE, PHOTO_SIDE, { fit: 'inside', withoutEnlargement: true })
-      .flatten({ background: '#ffffff' })
-      .jpeg({ quality: 90 })
-      .toBuffer();
-  } catch (cause) {
-    throw new AdapterError('error', "One of the photos can't be read. Save it as a JPEG and add it again", { cause });
   }
 }

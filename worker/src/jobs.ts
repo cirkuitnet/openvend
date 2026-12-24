@@ -9,6 +9,8 @@ import type { BrowserAdapter, PageContext } from './marketplaces/adapter.js';
 class CalledOff extends Error {}
 
 const HEARTBEAT_MS = 60_000;
+/** A result is worth a few tries: without it, nobody knows what became of the visit. */
+const RESULT_TRIES = 5;
 /** The server normally holds an idle claim open; if it doesn't, still ask no more often than this. */
 const MIN_IDLE_MS = 1000;
 
@@ -92,14 +94,37 @@ export class JobLoop {
       visit.signal.throwIfAborted();
       acted = true;
     };
+    const publishing: PageContext['publishing'] = async () => {
+      visit.signal.throwIfAborted();
+      try {
+        await this.post(`/${job.id}/progress`, { publishing: true });
+      } catch (cause) {
+        callOff(cause);
+        visit.signal.throwIfAborted();
+        throw new AdapterError('transient', "Couldn't ask the OpenVend server before publishing.", { cause });
+      }
+      acted = true;
+      visit.signal.throwIfAborted();
+    };
+    const photo: PageContext['photo'] = async (id) => {
+      try {
+        const res = await this.request(`/${job.id}/photos/${id}`);
+        return Buffer.from(await res.arrayBuffer());
+      } catch (cause) {
+        callOff(cause);
+        visit.signal.throwIfAborted();
+        const bad = cause instanceof HttpError && cause.status < 500;
+        throw new AdapterError(bad ? 'unsupported' : 'transient', "Couldn't get the item's photos.", { cause });
+      }
+    };
     try {
       const adapter = this.adapters.get(job.marketplace)!;
       const result = await this.browsers.use(job.accountId, async (context) => {
         visit.signal.throwIfAborted();
         const page = context.pages()[0] ?? (await context.newPage());
-        return perform(adapter, job, { context, page, signal: visit.signal, report, reportDetails, acting });
+        return perform(adapter, job, { context, page, signal: visit.signal, report, reportDetails, acting, publishing, photo });
       });
-      await this.post(`/${job.id}/complete`, { result });
+      await this.deliver(`/${job.id}/complete`, { result });
       log(`${job.type} on ${job.marketplace} done in ${Math.round((Date.now() - started) / 1000)}s`);
     } catch (thrown) {
       // Whatever broke when the visit was cut short, the reason is what cut it.
@@ -114,11 +139,27 @@ export class JobLoop {
     }
   }
 
-  private async post(path: string, body: unknown): Promise<Response> {
+  /** `post`, again if the server can't be reached for a moment. */
+  private async deliver(path: string, body: unknown): Promise<void> {
+    for (let tries = 1; ; tries++) {
+      try {
+        await this.post(path, body);
+        return;
+      } catch (err) {
+        if ((err instanceof HttpError && err.status < 500) || tries === RESULT_TRIES || this.stopping.signal.aborted) throw err;
+        await this.sleep(1000 * 2 ** tries);
+      }
+    }
+  }
+
+  private post(path: string, body: unknown): Promise<Response> {
+    return this.request(path, { method: 'POST', body: JSON.stringify(body) });
+  }
+
+  private async request(path: string, init: { method?: string; body?: string } = {}): Promise<Response> {
     const res = await fetch(`${this.config.serverUrl}/api/worker/jobs${path}`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${await this.config.token()}`, 'content-type': 'application/json' },
-      body: JSON.stringify(body),
+      ...init,
+      headers: { authorization: `Bearer ${await this.config.token()}`, ...(init.body ? { 'content-type': 'application/json' } : {}) },
       signal: AbortSignal.timeout(60_000),
     });
     if (!res.ok) throw new HttpError(res.status, (await res.text()).slice(0, 300));

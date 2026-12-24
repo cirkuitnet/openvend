@@ -93,9 +93,9 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
 
   String get _name => marketplaceName(widget.account.marketplace);
 
-  /// Checking a website too often looks like a bot; only offer API marketplaces short gaps.
-  bool get _canList => widget.marketplace?.jobTypes.contains('post_listing') ?? false;
+  bool get _canList => _posting.canList;
 
+  /// Checking a website too often looks like a bot; only offer API marketplaces short gaps.
   bool get _api => widget.marketplace?.executor != Executor.worker;
 
   @override
@@ -374,7 +374,8 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                 if (_canList) ...[
                   _toggle(
                     'List items on $_name',
-                    'OpenVend puts up the items that are switched on for $_name, spread over the day as set below.',
+                    'OpenVend puts up the items that are switched on for $_name, spread over the day as set below.'
+                        '${_api ? '' : ' It fills in the form in its own browser. $_name may restrict accounts that use automation.'}',
                     _listItems,
                     (v) => _listItems = v,
                   ),

@@ -24,6 +24,20 @@ export interface FakeFacebook {
   details: Record<string, Record<string, unknown> | string>;
   /** Ids of the listing pages that were opened. */
   opened: string[];
+  /** The form for a new listing. */
+  form: {
+    /** Where the form sends you instead. */
+    goTo: string | null;
+    /** Whether a price can have cents. */
+    cents: boolean;
+    /** Pages between the first and "Publish". */
+    pages: number;
+    categories: string[];
+    /** What publishing does with what was filled in. By default it adds a listing to the top. */
+    onPublish: ((sent: Record<string, unknown>) => void) | null;
+  };
+  /** What was published. */
+  published: Record<string, unknown>[];
   /** Further pages asked for, by offset. */
   asked: number[];
   close(): Promise<void>;
@@ -34,9 +48,76 @@ const html = (body: string) =>
   <style>body{font:16px sans-serif;margin:0;padding:40px;background:#f0f2f5;overflow-anchor:none}form{background:#fff;padding:24px;max-width:340px;display:grid;gap:12px;border-radius:8px}
   input,button{font:inherit;padding:12px}</style>${body}`;
 
+export const newForm = (): FakeFacebook['form'] => ({ goTo: null, cents: true, pages: 2, categories: ["Women's clothing & shoes", 'Furniture', 'Miscellaneous'], onPublish: null });
+
+/** Built from descriptions of the real form: fields that show up late, and dropdowns that aren't selects. */
+const formPage = (form: FakeFacebook['form']) => `
+  <h1>Item for sale</h1><style>label{display:block;margin:12px 0}[hidden]{display:none!important}[role=option],[role=combobox],[role=button]{cursor:pointer;padding:8px}</style>
+  <p>Photos · <span id="count">0</span> / 10</p>
+  <input type="file" accept="image/*,image/heif,image/heic" multiple hidden>
+  <div id="fields"><label><span>Title</span><input id="title"></label></div>
+  <div id="rest" hidden>
+    <label><span>Price</span><input id="price"></label>
+    <label role="combobox" aria-expanded="false" id="category" tabindex="0"><span>Category</span> <b></b></label>
+    <label role="combobox" aria-expanded="false" id="condition" tabindex="0"><span>Condition</span> <b></b></label>
+    <div role="button" tabindex="0" id="more">More details <small>Attract more interest</small></div>
+    <label id="about" hidden><span>Description</span><textarea></textarea></label>
+  </div>
+  <div role="listbox" hidden></div>
+  <div role="button" tabindex="0" id="go" aria-label="Next" aria-disabled="true">Next</div>
+  <script>
+    const form = ${JSON.stringify(form)}, $ = (q) => document.querySelector(q);
+    const sent = { photos: [] };
+    let step = 0;
+    addEventListener('beforeunload', (e) => { if (!sent.done && $('#title').value) e.preventDefault(); });
+    const refresh = () => {
+      $('#rest').hidden = !$('#title').value;
+      const ok = $('#title').value && $('#price').value && sent.category && sent.condition && +$('#count').textContent === sent.photos.length;
+      $('#go').setAttribute('aria-disabled', String(!ok));
+    };
+    $('#title').oninput = refresh;
+    $('#price').oninput = () => {
+      const digits = $('#price').value.replace(form.cents ? /[^\\d.]/g : /\\D/g, '');
+      const [whole, part] = digits.split('.');
+      $('#price').value = digits && '$' + Number(whole).toLocaleString('en-US') + (part === undefined ? '' : '.' + part);
+      refresh();
+    };
+    $('[type=file]').onchange = async (e) => {
+      for (const f of e.target.files) sent.photos.push({ name: f.name, size: f.size, head: [...new Uint8Array(await f.slice(0, 2).arrayBuffer())] });
+      setTimeout(() => { $('#count').textContent = sent.photos.length; refresh(); }, 300);
+    };
+    const choices = { category: form.categories, condition: ['New', 'Used - Like New', 'Used - Good', 'Used - Fair'] };
+    for (const name in choices) $('#' + name).onclick = () => setTimeout(() => {
+      const list = $('[role=listbox]');
+      list.hidden = false;
+      list.replaceChildren(...choices[name].map((c) => {
+        const o = document.createElement('div');
+        o.setAttribute('role', 'option');
+        o.tabIndex = 0;
+        o.textContent = c;
+        o.onclick = () => { sent[name] = c; $('#' + name + ' b').textContent = c; list.hidden = true; refresh(); };
+        return o;
+      }));
+    }, 100);
+    $('#more').onclick = () => { $('#about').hidden = !$('#about').hidden; };
+    $('#go').onclick = async () => {
+      if ($('#go').getAttribute('aria-disabled') === 'true') return;
+      if (++step <= form.pages) {
+        $('#rest').hidden = $('#fields').hidden = true;
+        const last = step === form.pages;
+        $('#go').textContent = last ? 'Publish' : 'Next';
+        $('#go').setAttribute('aria-label', last ? 'Publish' : 'Next');
+        return;
+      }
+      sent.title = $('#title').value; sent.price = $('#price').value; sent.description = $('textarea').value; sent.done = true;
+      await fetch('/api/publish', { method: 'POST', body: JSON.stringify(sent) });
+      location = '/marketplace/you/selling';
+    };
+  </script>`;
+
 /** Stands in for Facebook: password, then a code, then "Your listings" with its data in JSON. */
 export async function fakeFacebook(port = 0): Promise<FakeFacebook> {
-  const fb: Omit<FakeFacebook, 'origin' | 'close'> = { posted: [], listings: [], emptyText: true, user: '1000123', pageSize: 20, onMore: null, onSold: null, clicked: [], answers: [], sellingPage: null, details: {}, opened: [], asked: [] };
+  const fb: Omit<FakeFacebook, 'origin' | 'close'> = { posted: [], listings: [], emptyText: true, user: '1000123', pageSize: 20, onMore: null, onSold: null, clicked: [], answers: [], sellingPage: null, details: {}, opened: [], published: [], form: newForm(), asked: [] };
   const server: Server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://x');
     const signedIn = /xs=/.test(req.headers.cookie ?? '');
@@ -94,6 +175,14 @@ export async function fakeFacebook(port = 0): Promise<FakeFacebook> {
          <script>fetch('/api/graphql/?data=' + encodeURIComponent(${JSON.stringify(late)}), { method: 'POST' })</script><div style="height:1500px"></div>`,
       );
     }
+    if (url.pathname === '/api/publish') {
+      const sent = JSON.parse(body) as Record<string, unknown>;
+      fb.published.push(sent);
+      if (fb.form.onPublish) fb.form.onPublish(sent);
+      else fb.listings.unshift({ id: String(7000 + fb.published.length), marketplace_listing_title: sent.title, is_sold: false, is_live: true });
+      return res.end('{}');
+    }
+    if (url.pathname === '/marketplace/create/item') return fb.form.goTo ? go(fb.form.goTo) : page(formPage(fb.form));
     if (url.pathname === '/marketplace/you/selling' && fb.sellingPage) return go(fb.sellingPage);
     if (url.pathname === '/marketplace/you/selling' || url.pathname === fb.sellingPage) {
       return page(

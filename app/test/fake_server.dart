@@ -76,6 +76,7 @@ Map<String, Object?> listingJson([Map<String, Object?> changes = const {}]) => {
 };
 
 Map<String, Object?> postingJson([Map<String, Object?> changes = const {}]) => {
+  'canList': true,
   'listItems': true,
   'hold': 'none',
   'copying': 0,

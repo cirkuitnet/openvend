@@ -76,7 +76,7 @@ lease. Marketplace job types, identical for every adapter:
 | `import_listings` | `accountId`, `knownExternalIds`, `maxListings?` | `listings: ExternalListing[]`, `complete`, `scanned?`, `reachedEnd` |
 | `check_sales` | `accountId`, `since`, `activeExternalIds`, `maxListings?` | `sales: ExternalSale[]`, `statusUpdates[]`, `checkedUntil` |
 | `delist` | `accountId`, `listingId`, `externalId`, `url`, `reason`, `extra` | `outcome: ended / already_ended / sold` |
-| `post_listing` | `accountId`, `itemId`, `title`, `description`, `price`, `quantity`, `photoIds`, item fields, `details` | `externalId`, `url?`, `extra?` |
+| `post_listing` | `accountId`, `itemId`, `title`, `description`, `price`, `quantity`, `photoIds`, item fields, `details`, `knownExternalIds?` | `externalId`, `url?`, `extra?` |
 | `read_details` | `accountId`, `externalIds` | `details: ListingDetails[]`, `unread` |
 
 Payload fields that must be fresh (known listing ids, the sales window) are filled in when
@@ -129,6 +129,12 @@ relist what was up there before, and tries each post only once, unless the adapt
 can't make a second listing (`safeToRepost`). A failed one raises `post_failed` and waits for a
 person.
 
+Workers can do a little better, since they report `publishing` right before the step that makes a
+listing public. The server says yes once per job, and only while the item is still wanted there. Up to
+then, a post that failed or got lost is safe to repeat. From then on it never is, whatever the error,
+the lease or a pause says (`mayBeUp` in `server/src/jobs/queue.ts`): the item keeps its error until a
+person retries the job, and the account's posting is on hold (`check`) while the alert is open.
+
 ## Worker protocol
 
 Workers authenticate with a token from `POST /api/workers` (`ovw_...`), optionally limited
@@ -139,6 +145,8 @@ POST /api/worker/jobs/claim      { capabilities: [{ marketplace, jobTypes }], wa
                                  → 200 ClaimedJob | 204
 POST /api/worker/jobs/:id/heartbeat  { extendSeconds }
 POST /api/worker/jobs/:id/progress   { listings, scanned } or { details, unread }   (saves a part)
+                                     or { publishing: true }   (200: go ahead and publish, 409: don't)
+GET  /api/worker/jobs/:id/photos/:photoId   (a photo for post_listing, as a JPEG)
 POST /api/worker/jobs/:id/complete   { result }     (validated against the job type's schema)
 POST /api/worker/jobs/:id/fail       { error: { code, message, retryable?, retryAfterSeconds? } }
 ```

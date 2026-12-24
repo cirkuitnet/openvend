@@ -1,0 +1,305 @@
+import type { JobError } from '@openvend/contract';
+import type { FastifyInstance } from 'fastify';
+import sharp from 'sharp';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Services } from '../src/app.js';
+import type { Scheduler } from '../src/jobs/scheduler.js';
+import { hashToken } from '../src/lib/crypto.js';
+import { FACEBOOK_CATEGORIES, prepareFacebookListing } from '../src/marketplaces/facebook/listing.js';
+import { FetchMock, type TestDb, createTestDb, seedFacebookAccount, testApp, testServices } from './helpers.js';
+
+const HOUR = 3600_000;
+let t: TestDb;
+let s: Services;
+let app: FastifyInstance;
+let scheduler: Scheduler;
+let facebook: string;
+let photoFile: Buffer;
+
+beforeAll(async () => {
+  t = await createTestDb();
+  s = await testServices(t.db, new FetchMock().fetch);
+  ({ app, scheduler } = await testApp(s));
+  const u = await t.db.insertInto('app_user').values({ email: 'robin@example.com', name: 'Robin', password_hash: 'x' }).returning('id').executeTakeFirstOrThrow();
+  await t.db.insertInto('session').values({ user_id: u.id, token_hash: hashToken('ovs_user'), expires_at: new Date(Date.now() + HOUR * 1000) }).execute();
+  // Taken with a phone that notes the place.
+  photoFile = await sharp({ create: { width: 40, height: 30, channels: 3, background: '#123456' } })
+    .withExif({ IFD0: { Model: 'Phone' }, IFD3: { GPSLatitudeRef: 'N' } })
+    .png()
+    .toBuffer();
+});
+afterAll(async () => {
+  await app.close();
+  await t.drop();
+});
+beforeEach(async () => {
+  for (const table of ['alert', 'job', 'listing', 'photo', 'item', 'marketplace_account', 'worker'] as const) await t.db.deleteFrom(table).execute();
+  facebook = (await seedFacebookAccount(s)).id;
+  await t.db.updateTable('marketplace_account').set({ import_finished_at: new Date(), last_import_at: new Date(), sales_checked_until: new Date() }).execute();
+  await seedWorker(['post_listing']);
+  await settings({ listItems: true, postHours: { from: 0, to: 0 }, quietHours: null });
+});
+
+const seedWorker = (jobTypes: string[]) =>
+  t.db
+    .insertInto('worker')
+    .values({ name: 'w', kind: 'browser', token_hash: hashToken('ovw_worker'), capabilities: JSON.stringify([{ marketplace: 'facebook', jobTypes }]) })
+    .execute();
+const request = (method: 'GET' | 'POST' | 'PATCH', path: string, payload?: object, token = 'ovs_user') =>
+  app.inject({ method, url: `/api${path}`, headers: { authorization: `Bearer ${token}` }, ...(payload ? { payload } : {}) });
+const call = async (method: 'GET' | 'POST' | 'PATCH', path: string, payload?: object) => {
+  const res = await request(method, path, payload);
+  expect(res.statusCode, res.body).toBe(200);
+  return res.json();
+};
+const settings = (values: object) => call('PATCH', `/accounts/${facebook}`, { settings: values });
+const posting = async () => (await call('GET', '/accounts'))[0].posting;
+const state = async (id: string) => (await call('GET', `/items/${id}`)).marketplaces[0].state;
+const alerts = () => t.db.selectFrom('alert').select(['kind', 'message']).where('resolved_at', 'is', null).orderBy('kind').execute();
+const jobRow = (id: string) => t.db.selectFrom('job').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
+
+async function add(fields: object = {}, choice: object = {}): Promise<string> {
+  const { id } = await call('POST', '/items', {
+    title: 'Wool coat',
+    description: 'Warm.',
+    priceCents: 2000,
+    condition: 'Good',
+    category: "Women's coats",
+    marketplaces: [{ accountId: facebook, enabled: true, ...choice }],
+    ...fields,
+  });
+  const p = await t.db.insertInto('photo').values({ item_id: id }).returning('id').executeTakeFirstOrThrow();
+  await s.photos.write(id, p.id, photoFile, 'image/png');
+  return id;
+}
+
+// The worker's side.
+const claim = async () => {
+  const res = await request('POST', '/worker/jobs/claim', { capabilities: [{ marketplace: 'facebook', jobTypes: ['post_listing'] }] }, 'ovw_worker');
+  return res.statusCode === 204 ? null : res.json();
+};
+const tell = async (id: string, what: string, body: object) => (await request('POST', `/worker/jobs/${id}/${what}`, body, 'ovw_worker')).statusCode;
+const publish = (id: string) => tell(id, 'progress', { publishing: true });
+const fail = (id: string, error: Partial<JobError>) => tell(id, 'fail', { error: { code: 'error', message: 'Lost the page', ...error } });
+/** A job whose time has come. */
+async function nextPost(hours = 0) {
+  await scheduler.tick(new Date(Date.now() + hours * HOUR));
+  return claim();
+}
+const expireLease = async (id: string) => {
+  await t.db.updateTable('job').set({ lease_expires_at: new Date(Date.now() - 1000) }).where('id', '=', id).execute();
+  await s.jobs.reapExpired();
+};
+
+it('hands the worker everything the form asks, and tracks the listing', async () => {
+  const id = await add({ sku: 'A1' }, { title: 'Coat for a neighbour', priceCents: 1800, description: 'Come and see.' });
+  await t.db.insertInto('listing').values({ account_id: facebook, marketplace: 'facebook', external_id: '9', title: 'COAT for a  neighbour', status: 'sold', link_state: 'ignored' }).execute();
+  const job = await nextPost();
+  expect(job.payload).toMatchObject({
+    itemId: id,
+    title: 'Coat for a neighbour',
+    description: 'Come and see.',
+    price: { amountCents: 1800, currency: 'USD' },
+    details: { categoryId: "Women's clothing & shoes", conditionId: 'Used - Good' },
+    knownExternalIds: ['9'],
+  });
+
+  const photo = await request('GET', `/worker/jobs/${job.id}/photos/${job.payload.photoIds[0]}`, undefined, 'ovw_worker');
+  expect(photo.headers['content-type']).toBe('image/jpeg');
+  const meta = await sharp(photo.rawPayload).metadata();
+  expect(meta).toMatchObject({ format: 'jpeg', width: 40 });
+  expect(meta.exif).toBeUndefined();
+  expect((await request('GET', `/worker/jobs/${job.id}/photos/${id}`, undefined, 'ovw_worker')).statusCode).toBe(404);
+
+  expect(await publish(job.id)).toBe(200);
+  expect(await tell(job.id, 'complete', { result: { externalId: '77' } })).toBe(200);
+  expect(await state(id)).toBe('listed');
+  const listing = await t.db.selectFrom('listing').selectAll().where('external_id', '=', '77').executeTakeFirstOrThrow();
+  expect(listing).toMatchObject({ item_id: id, status: 'active', title: 'Coat for a neighbour', price_cents: 1800 });
+  // It came from here, so there is nothing to copy from it.
+  expect(listing.details_read_at).not.toBeNull();
+  expect(await alerts()).toEqual([]);
+  expect(await nextPost(30)).toBeNull();
+});
+
+it('is off until someone switches it on, and no choice where the worker is too old', async () => {
+  const id = await add();
+  await settings({ listItems: false });
+  expect(await posting()).toMatchObject({ canList: true, listItems: false, hold: 'off' });
+  expect(await nextPost()).toBeNull();
+  await settings({ listItems: true });
+  await t.db.deleteFrom('worker').execute();
+  await seedWorker(['import_listings', 'check_sales']);
+  expect(await posting()).toMatchObject({ canList: false, hold: 'none', nextAt: null });
+  await scheduler.tick();
+  expect(await t.db.selectFrom('job').select('id').where('type', '=', 'post_listing').execute()).toEqual([]);
+  expect(await state(id)).toBe('waiting');
+});
+
+it('keeps to the quiet hours and the daily pace', async () => {
+  await add();
+  await add({ title: 'Hat' });
+  const h = new Date().getHours();
+  await settings({ quietHours: { from: h, to: (h + 2) % 24 }, postsPerDay: 2 });
+  expect(await nextPost()).toBeNull();
+  await settings({ quietHours: null });
+  const job = await claim();
+  await publish(job.id);
+  await tell(job.id, 'complete', { result: { externalId: '1' } });
+  expect(await nextPost(11)).toBeNull();
+  expect(await nextPost(12.1)).not.toBeNull();
+});
+
+describe('never a second listing', () => {
+  it('says yes to publishing once, whoever asks', async () => {
+    await add();
+    const { id } = await nextPost();
+    expect(await Promise.all([publish(id), publish(id)]).then((a) => a.sort())).toEqual([200, 409]);
+    expect(await publish(id)).toBe(409);
+  });
+
+  it('tries again by itself only what failed before that', async () => {
+    const item = await add();
+    const { id } = await nextPost();
+    await fail(id, { code: 'transient' });
+    expect(await jobRow(id)).toMatchObject({ status: 'queued', attempts: 1 });
+    await t.db.updateTable('job').set({ run_after: new Date() }).execute();
+    expect((await claim()).id).toBe(id);
+    // The worker went away without a word, but it hadn't begun to publish.
+    await expireLease(id);
+    expect(await jobRow(id)).toMatchObject({ status: 'queued' });
+    expect((await claim()).id).toBe(id);
+    expect(await publish(id)).toBe(200);
+    // Even a failure that is worth a retry otherwise, from a worker that doesn't mention that it acted.
+    await fail(id, { code: 'transient', message: 'Timed out' });
+    expect(await jobRow(id)).toMatchObject({ status: 'failed', error: { acted: true } });
+    expect(await state(item)).toBe('failed');
+    expect(await alerts()).toEqual([{ kind: 'post_failed', message: expect.stringMatching(/Timed out\. Check that it isn't up there/) }]);
+    expect(await nextPost(48)).toBeNull();
+  });
+
+  it.each(['rate_limited', 'checkpoint', 'auth_required'] as const)('not after %s either', async (code) => {
+    const item = await add();
+    const { id } = await nextPost();
+    await publish(id);
+    await fail(id, { code, acted: true });
+    expect(await jobRow(id)).toMatchObject({ status: 'failed' });
+    expect(await state(item)).toBe('failed');
+    expect((await alerts()).map((a) => a.kind)).toEqual(code === 'rate_limited' ? ['post_failed'] : [code, 'post_failed']);
+    await call('PATCH', `/accounts/${facebook}`, { status: 'connected' });
+    expect(await nextPost(48)).toBeNull();
+  });
+
+  it('waits for the account at a security check before that', async () => {
+    await add();
+    const { id } = await nextPost();
+    await fail(id, { code: 'checkpoint' });
+    expect(await jobRow(id)).toMatchObject({ status: 'queued' });
+    expect(await claim()).toBeNull();
+    await call('PATCH', `/accounts/${facebook}`, { status: 'connected' });
+    expect((await claim()).id).toBe(id);
+  });
+
+  it('nor when the worker is never heard from again', async () => {
+    const item = await add();
+    const { id } = await nextPost();
+    await publish(id);
+    await expireLease(id);
+    expect(await jobRow(id)).toMatchObject({ status: 'failed' });
+    expect(await state(item)).toBe('failed');
+  });
+
+  it('lets a visit that is publishing finish when the account is paused or the job cancelled', async () => {
+    const item = await add();
+    const { id } = await nextPost();
+    await publish(id);
+    await call('PATCH', `/accounts/${facebook}`, { status: 'paused' });
+    expect((await request('POST', `/jobs/${id}/cancel`)).statusCode).toBe(409);
+    expect(await tell(id, 'complete', { result: { externalId: '5' } })).toBe(200);
+    expect(await state(item)).toBe('listed');
+  });
+
+  it('takes one back that is not that far, and then says no', async () => {
+    await add();
+    const { id } = await nextPost();
+    await call('PATCH', `/accounts/${facebook}`, { status: 'paused' });
+    expect(await publish(id)).toBe(409);
+    expect(await jobRow(id)).toMatchObject({ status: 'queued' });
+  });
+
+  it('says no when the item sold or was switched off while the form was filled in', async () => {
+    const item = await add();
+    const first = await nextPost();
+    await call('POST', `/items/${item}/sold`, {});
+    expect(await publish(first.id)).toBe(409);
+    expect(await jobRow(first.id)).toMatchObject({ status: 'failed' });
+    const other = await add({ title: 'Hat' });
+    const second = await nextPost(30);
+    await call('PATCH', `/items/${other}`, { marketplaces: [{ accountId: facebook, enabled: false }] });
+    expect(await publish(second.id)).toBe(409);
+    expect((await alerts()).filter((a) => a.kind === 'post_failed')).toEqual([]);
+  });
+
+  it('editing the item is no answer to whether it is up; "Try again" is', async () => {
+    const item = await add();
+    const { id } = await nextPost();
+    await publish(id);
+    await fail(id, { acted: true });
+    await call('PATCH', `/items/${item}`, { title: 'Another title', marketplaces: [{ accountId: facebook, enabled: true, priceCents: 1000 }] });
+    expect(await state(item)).toBe('failed');
+    expect(await posting()).toMatchObject({ hold: 'check' });
+    // Closing the alert lets the others go on, not this one.
+    const other = await add({ title: 'Hat' });
+    expect(await nextPost(48)).toBeNull();
+    await t.db.updateTable('alert').set({ resolved_at: new Date() }).execute();
+    const next = await nextPost(48);
+    expect(next.payload.itemId).toBe(other);
+    await publish(next.id);
+    await tell(next.id, 'complete', { result: { externalId: '3' } });
+    expect(await nextPost(96)).toBeNull();
+
+    await call('POST', `/jobs/${id}/retry`);
+    expect((await claim()).id).toBe(id);
+    expect(await publish(id)).toBe(200);
+  });
+});
+
+it('stops after several failures in a row, but not for what an item lacks', async () => {
+  for (let i = 0; i < 4; i++) await add({ title: `No condition ${i}`, condition: null });
+  // The claim turns each of them down before a visit.
+  for (let i = 0; i < 4; i++) expect(await nextPost(i * 30)).toBeNull();
+  const open = await alerts();
+  expect(open).toHaveLength(4);
+  expect(open[0]!.message).toMatch(/needs a condition\. Add it to the item\.$/);
+  expect(await posting()).toMatchObject({ hold: 'none' });
+
+  for (let i = 0; i < 4; i++) await add({ title: `Fine ${i}` });
+  for (let i = 0; i < 3; i++) await fail((await nextPost(200 + i * 30)).id, { message: 'Looks different' });
+  expect((await alerts()).at(-1)!.message).toMatch(/Looks different\.$/);
+  expect(await posting()).toMatchObject({ hold: 'check', nextAt: null });
+  expect(await nextPost(400)).toBeNull();
+});
+
+describe('what Facebook asks', () => {
+  const of = (title: string, category?: string, condition?: string) => prepareFacebookListing({ title, category, condition }, {}).details;
+
+  it('comes from the item, never better than it says', () => {
+    expect(of('x', 'Furniture').categoryId).toBe('Furniture');
+    expect(of('x', "Clothing, Shoes & Accessories:Women:Women's Clothing:Coats, Jackets & Vests").categoryId).toBe("Women's clothing & shoes");
+    expect(of('Levis 501 jeans mens 34').categoryId).toBe("Men's clothing & shoes");
+    expect(of('Toddler dress 3T').categoryId).toBe('Baby & kids');
+    expect(of('Black dress size 8').categoryId).toBe("Women's clothing & shoes");
+    expect(of('Venus fly trap saplings').categoryId).toBe('Garden');
+    expect(of('Thing').categoryId).toBe('Miscellaneous');
+    const condition = (c: string) => of('x', undefined, c).conditionId;
+    expect(['New', 'NWT', 'New without tags', 'Used – good', 'Pre-owned', 'Fair', 'For parts or not working', 'Whatever'].map(condition)).toEqual([
+      'New', 'New', 'Used - Like New', 'Used - Good', 'Used - Good', 'Used - Fair', undefined, undefined,
+    ]);
+  });
+
+  it('is there for the app, with the choices', async () => {
+    const form = await call('POST', '/marketplaces/facebook/prepare', { title: 'Oak table', details: { categoryId: 'Household' } });
+    expect(form).toMatchObject({ details: { categoryId: 'Household' }, missing: ['a condition'] });
+    expect(form.categories).toEqual([...FACEBOOK_CATEGORIES]);
+  });
+});
