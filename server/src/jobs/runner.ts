@@ -123,6 +123,9 @@ export class ServerJobRunner {
       case 'delist':
         if (!adapter.delist) break;
         return adapter.delist(ctx, JobPayloads.delist.parse(payload));
+      case 'post_listing':
+        if (!adapter.postListing) break;
+        return adapter.postListing(ctx, JobPayloads.post_listing.parse(payload));
     }
     throw new AdapterError('unsupported', `${job.marketplace} does not support ${job.type}`);
   }

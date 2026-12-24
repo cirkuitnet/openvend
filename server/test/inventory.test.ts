@@ -491,7 +491,7 @@ describe('sales and delisting', () => {
 describe('scheduler', () => {
   it('queues sale checks and imports per connected account at the marketplace pace, once', async () => {
     const { Scheduler } = await import('../src/jobs/scheduler.js');
-    const sched = new Scheduler(t.db, s.jobs, s.registry, silentLog);
+    const sched = new Scheduler(t.db, s.jobs, s.registry, s.posting, silentLog);
     const first = await sched.tick();
     expect(first.enqueued).toBe(4); // eBay + Facebook, sales + import each
     const second = await sched.tick();

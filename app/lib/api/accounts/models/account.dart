@@ -2,6 +2,7 @@
 
 import 'account_import_progress.dart';
 import 'account_status.dart';
+import 'posting.dart';
 
 class Account {
   const Account({
@@ -17,6 +18,7 @@ class Account {
     required this.lastImportAt,
     required this.listingEstimate,
     required this.importProgress,
+    required this.posting,
     required this.createdAt,
     this.additionalProperties = const {},
   });
@@ -60,6 +62,7 @@ class Account {
       importProgress: json["importProgress"] == null
           ? null
           : AccountImportProgress.fromJson(json["importProgress"] as Map<String, Object?>),
+      posting: Posting.fromJson(json["posting"] as Map<String, Object?>),
       createdAt: DateTime.parse(json["createdAt"] as String).toUtc(),
       additionalProperties: {
         for (final entry in json.entries)
@@ -92,6 +95,8 @@ class Account {
 
   final AccountImportProgress? importProgress;
 
+  final Posting posting;
+
   final DateTime createdAt;
 
   static const _knownKeys = <String>{
@@ -107,6 +112,7 @@ class Account {
     "lastImportAt",
     "listingEstimate",
     "importProgress",
+    "posting",
     "createdAt",
   };
 
@@ -127,6 +133,7 @@ class Account {
     "lastImportAt": this.lastImportAt?.toUtc().toIso8601String(),
     "listingEstimate": this.listingEstimate,
     "importProgress": this.importProgress?.toJson(),
+    "posting": this.posting.toJson(),
     "createdAt": this.createdAt.toUtc().toIso8601String(),
   };
 }

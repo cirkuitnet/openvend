@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type { Database } from '../db/index.js';
+import type { PostingService } from '../inventory/posting.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { nextBatchAt } from './pacing.js';
 import type { JobService } from './service.js';
@@ -8,7 +9,7 @@ import type { JobService } from './service.js';
 const BATCH_RETRY_MS = 20 * 3600_000;
 
 /**
- * Periodic work: sale checks and imports per connected account at each marketplace's own
+ * Periodic work: sale checks, imports and new listings per connected account at its own
  * pace, lease reaping, and cleanup. Every enqueue is deduplicated, so running this in more
  * than one server process is harmless.
  */
@@ -19,6 +20,7 @@ export class Scheduler {
     private readonly db: Database,
     private readonly jobs: JobService,
     private readonly registry: MarketplaceRegistry,
+    private readonly posting: PostingService,
     private readonly log: FastifyBaseLogger,
     private readonly intervalMs = 60_000,
   ) {}
@@ -61,6 +63,7 @@ export class Scheduler {
           if ((await this.jobs.enqueueForAccount(a.id, 'check_sales'))?.created) enqueued++;
         }
       }
+      if (await this.posting.postNext(a, d, now)) enqueued++;
       if (d.jobTypes.includes('import_listings')) {
         // A first import in daily batches keeps going, however rarely regular imports run.
         const batches = d.pacing && a.import_started_at && !a.import_finished_at;

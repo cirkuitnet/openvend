@@ -151,6 +151,9 @@ async function perform(adapter: BrowserAdapter, job: ClaimedJob, ctx: PageContex
       break;
     case 'delist':
       if (adapter.delist) return adapter.delist(ctx, JobPayloads.delist.parse(job.payload));
+      break;
+    case 'post_listing':
+      if (adapter.postListing) return adapter.postListing(ctx, JobPayloads.post_listing.parse(job.payload));
   }
   throw new AdapterError('unsupported', `This worker can't do ${job.type} on ${job.marketplace}`);
 }

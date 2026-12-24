@@ -18,6 +18,7 @@ import { LoginLimiter } from './http/login-limiter.js';
 import { serveWebApp } from './http/web.js';
 import { Importer } from './inventory/importer.js';
 import { MAX_PHOTO_BYTES, PhotoStore } from './inventory/photos.js';
+import { PostingService } from './inventory/posting.js';
 import { ConflictError, InventoryService, NotFoundError } from './inventory/service.js';
 import { JobQueue } from './jobs/queue.js';
 import { ServerJobRunner } from './jobs/runner.js';
@@ -47,6 +48,7 @@ export interface Services {
   registry: MarketplaceRegistry;
   inventory: InventoryService;
   importer: Importer;
+  posting: PostingService;
   jobs: JobService;
   photos: PhotoStore;
   ebay: EbayAdapter | null;
@@ -71,7 +73,8 @@ export function createServices(
   registry.registerWorkerMarketplace(facebookDescriptor);
   const inventory = new InventoryService(db, queue, registry);
   const importer = new Importer(inventory);
-  const jobs = new JobService(db, queue, registry, inventory, importer);
+  const posting = new PostingService(db, queue, registry, inventory);
+  const jobs = new JobService(db, queue, registry, inventory, importer, posting);
   const photos = new PhotoStore(db, config.UPLOAD_DIR, fetchImpl);
   const signIns = new SignInHub(db, jobs);
   return {
@@ -82,6 +85,7 @@ export function createServices(
     registry,
     inventory,
     importer,
+    posting,
     jobs,
     photos,
     ebay,
@@ -191,6 +195,6 @@ export async function buildApp(services: Services): Promise<{
     app.log,
     config.JOB_CONCURRENCY,
   );
-  const scheduler = new Scheduler(services.db, services.jobs, services.registry, app.log);
+  const scheduler = new Scheduler(services.db, services.jobs, services.registry, services.posting, app.log);
   return { app, runner, scheduler };
 }

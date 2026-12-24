@@ -81,6 +81,7 @@ void main() {
         'photos': <Object?>[],
         'listings': <Object?>[],
         'sales': <Object?>[],
+        'marketplaces': <Object?>[],
       });
     await t.tap(find.widgetWithText(FilledButton, 'Add item'));
     await t.pumpAndSettle();
@@ -118,6 +119,7 @@ void main() {
           'photos': <Object?>[],
           'listings': <Object?>[],
           'sales': <Object?>[],
+          'marketplaces': <Object?>[],
         }),
     );
 
@@ -196,6 +198,164 @@ void main() {
     });
   });
 
+  group('marketplaces per item', () {
+    const facebookId = '00000000-0000-4000-8000-0000000000b2';
+    Map<String, Object?> detail([List<Object?> marketplaces = const [], List<Object?> listings = const []]) => {
+      ...itemJson({'priceCents': 2000}),
+      'photos': <Object?>[],
+      'listings': listings,
+      'sales': <Object?>[],
+      'marketplaces': marketplaces,
+    };
+    Map<String, Object?> on(String account, String marketplace, String state, {int? own, String? error}) => {
+      'accountId': account,
+      'marketplace': marketplace,
+      'label': marketplace,
+      'enabled': state != 'off',
+      'state': state,
+      'ownPriceCents': own,
+      'priceCents': own ?? 2000,
+      'error': error,
+    };
+    setUp(() {
+      server
+        ..on('GET /api/accounts', [
+          accountJson({
+            'posting': postingJson({'markupPercent': 15}),
+          }),
+          accountJson({
+            'id': facebookId,
+            'marketplace': 'facebook',
+            'label': 'Facebook: Robin',
+            'posting': postingJson({'onForNewItems': false}),
+          }),
+        ])
+        ..on('GET /api/marketplaces', [
+          for (final (id, jobs) in [
+            ('ebay', ['delist', 'post_listing']),
+            ('facebook', ['import_listings']),
+          ])
+            {
+              'id': id,
+              'displayName': id,
+              'executor': 'server',
+              'auth': 'oauth',
+              'jobTypes': jobs,
+              'salesPollMinutes': 10,
+              'importPollMinutes': 360,
+            },
+        ]);
+    });
+
+    testWidgets('one price for all with the markup on top, until someone sets another', (t) async {
+      await t.pumpApp(server, size: const Size(1200, 2000));
+      await t.tap(find.text('Add item'));
+      await t.pumpAndSettle();
+      await enter(t, 'Title', 'Boots');
+      await enter(t, 'Price', '20');
+      await t.pump();
+      expect(find.text(r'$23'), findsOneWidget);
+      expect(find.text('15% above your price'), findsOneWidget);
+      expect(find.widgetWithText(TextFormField, 'Price on eBay'), findsNothing);
+
+      await t.tap(find.text('Set a different price per marketplace'));
+      await t.pumpAndSettle();
+      // Only where it is switched on.
+      expect(find.widgetWithText(TextFormField, 'Price on eBay'), findsOneWidget);
+      expect(find.widgetWithText(TextFormField, 'Price on Facebook'), findsNothing);
+      await t.tap(find.text('Facebook'));
+      await t.pumpAndSettle();
+      expect(find.textContaining("OpenVend can't list on Facebook by itself yet"), findsOneWidget);
+      await enter(t, 'Price on Facebook', '18');
+      await t.pump();
+      expect(find.text('Its own price'), findsOneWidget);
+
+      server
+        ..on('POST /api/items', itemJson())
+        ..on('GET /api/items/$itemId', detail());
+      await t.tap(find.widgetWithText(FilledButton, 'Add item'));
+      await t.pumpAndSettle();
+      expect((server.sent('POST /api/items')! as Map)['marketplaces'], [
+        {'accountId': accountId, 'enabled': true, 'priceCents': null},
+        {'accountId': facebookId, 'enabled': true, 'priceCents': 1800},
+      ]);
+    });
+
+    testWidgets('editing sends only what changed, and leaves a live listing alone', (t) async {
+      server
+        ..on(
+          'GET /api/items/$itemId',
+          detail([on(accountId, 'ebay', 'listed'), on(facebookId, 'facebook', 'off')], [listingJson()]),
+        )
+        ..on('PATCH /api/items/$itemId', itemJson());
+      await t.pumpApp(server);
+      await t.tap(find.text('Wool blanket'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Edit'));
+      await t.pumpAndSettle();
+      expect(find.byType(Switch), findsOneWidget);
+      expect(find.text(r'$68'), findsOneWidget);
+      await t.tap(find.byType(Switch));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(FilledButton, 'Save'));
+      await t.pumpAndSettle();
+      expect((server.sent('PATCH /api/items/$itemId')! as Map)['marketplaces'], [
+        {'accountId': facebookId, 'enabled': true, 'priceCents': null},
+      ]);
+    });
+
+    testWidgets('an item page shows what waits, and why something failed', (t) async {
+      server
+        ..on(
+          'GET /api/items/$itemId',
+          detail([
+            on(accountId, 'ebay', 'failed', own: 2500, error: 'Pick a category'),
+            on(facebookId, 'facebook', 'waiting'),
+          ]),
+        )
+        ..on('PATCH /api/items/$itemId', itemJson());
+      await t.pumpApp(server);
+      await t.tap(find.text('Wool blanket'));
+      await t.pumpAndSettle();
+      expect(find.text('Pick a category'), findsOneWidget);
+      expect(find.text("OpenVend can't list on Facebook yet."), findsOneWidget);
+      await t.tap(find.text('Try again'));
+      await t.pumpAndSettle();
+      expect(server.sent('PATCH /api/items/$itemId'), {
+        'marketplaces': [
+          {'accountId': accountId, 'enabled': true, 'priceCents': 2500},
+        ],
+      });
+    });
+
+    testWidgets('each account has settings of its own', (t) async {
+      server.on('PATCH /api/accounts/$accountId', accountJson());
+      await t.pumpApp(server, size: const Size(1200, 2000));
+      await t.tap(find.text('Marketplaces'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Settings').first);
+      await t.pumpAndSettle();
+      expect(find.textContaining(r'An item at $20 costs $23 here'), findsOneWidget);
+      expect(find.text('One new listing every 1 h 12 min'), findsOneWidget);
+      await enter(t, 'Markup in percent', '12.5');
+      await enter(t, 'New listings a day, at most', '0');
+      await t.tap(find.text('Also list items from your other marketplaces'));
+      await t.tap(find.widgetWithText(FilledButton, 'Save'));
+      await t.pumpAndSettle();
+      expect(find.text('Enter a whole number from 1 to 250'), findsOneWidget);
+      await enter(t, 'New listings a day, at most', '24');
+      await t.tap(find.widgetWithText(FilledButton, 'Save'));
+      await t.pumpAndSettle();
+      final settings = (server.sent('PATCH /api/accounts/$accountId')! as Map)['settings'] as Map;
+      expect(settings, containsPair('markupPercent', 12.5));
+      expect(settings, containsPair('listFromOthers', true));
+      expect(settings, containsPair('postsPerDay', 24));
+      expect(settings, containsPair('newItems', 'last'));
+      expect(settings, containsPair('postHours', {'from': 9, 'to': 21}));
+      expect(find.text('Settings saved.'), findsOneWidget);
+    });
+  });
+
   testWidgets('marking an item sold says how many listings come down', (t) async {
     server
       ..on('GET /api/items/$itemId', {
@@ -203,6 +363,7 @@ void main() {
         'photos': <Object?>[],
         'listings': [listingJson()],
         'sales': <Object?>[],
+        'marketplaces': <Object?>[],
       })
       ..on('POST /api/items/$itemId/sold', {'itemSoldOut': true, 'delistJobs': 1});
     await t.pumpApp(server);

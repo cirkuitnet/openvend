@@ -6,6 +6,8 @@ import type {
   ImportListingsPayload,
   ImportListingsResultInput,
   MarketplaceJobType,
+  PostListingPayload,
+  PostListingResult,
 } from './jobs.js';
 
 /**
@@ -53,4 +55,5 @@ export interface MarketplaceActions<Ctx> {
   importListings?(ctx: Ctx, payload: ImportListingsPayload): Promise<ImportListingsResultInput>;
   checkSales?(ctx: Ctx, payload: CheckSalesPayload): Promise<CheckSalesResultInput>;
   delist?(ctx: Ctx, payload: DelistPayload): Promise<DelistResult>;
+  postListing?(ctx: Ctx, payload: PostListingPayload): Promise<PostListingResult>;
 }

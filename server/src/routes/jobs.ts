@@ -8,7 +8,7 @@ import { NotFoundError } from '../inventory/service.js';
 export const jobRoutes =
   (s: Services): FastifyPluginAsyncZod =>
   async (app) => {
-    const { db, queue } = s;
+    const { db, queue, posting } = s;
     app.addHook('preHandler', requireUser(db));
 
     app.get(
@@ -51,6 +51,10 @@ export const jobRoutes =
       '/jobs/:id/retry',
       { schema: { operationId: 'retryJob', tags: ['jobs'], params: IdParams, response: { 200: JobDto } } },
       async (req) => {
+        const failed = await db.selectFrom('job').selectAll().where('id', '=', req.params.id).executeTakeFirst();
+        if (failed?.type === 'post_listing' && failed.item_id && failed.account_id) {
+          await posting.forgetFailure(failed.item_id, failed.account_id);
+        }
         const j = await queue.retry(req.params.id);
         if (!j) throw new HttpError(409, 'Only failed or cancelled jobs can be retried');
         return toJobDto(j);

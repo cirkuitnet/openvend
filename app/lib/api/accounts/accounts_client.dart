@@ -111,7 +111,7 @@ class AccountsClient {
     return models.Ok.fromJson(response.data as Map<String, Object?>);
   }
 
-  /// Rename, pause or resume an account (resume after clearing a checkpoint), or change its polling pace.
+  /// Rename, pause or resume an account (resume after clearing a checkpoint), or change its settings.
   Future<models.Account> updateAccount({
     Map<String, Object?> extra = const {},
     CancelToken? cancelToken,

@@ -40,7 +40,7 @@ risk is yours to weigh.
 | Photos | One every 15 seconds, one at a time |
 | Quiet hours | 11 PM to 7 AM (time zone: `TZ` in `.env`). What you ask for yourself still runs. |
 
-Change the pace per account under **Name and schedule**.
+Change the pace per account under **Settings**.
 
 **The first import** shows its progress under the account. Facebook doesn't tell OpenVend how many
 listings there are, so enter a rough number to get a finish date. The page can only be read from

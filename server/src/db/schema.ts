@@ -117,7 +117,20 @@ export interface MarketplaceAccountTable {
   import_scanned: Generated<number>;
   /** How many listings a person says there are, for the time estimate. */
   listing_estimate: number | null;
+  /** Whether the last item added by hand was meant for this account. */
+  last_choice: boolean | null;
   created_at: CreatedAt;
+  updated_at: UpdatedAt;
+}
+
+/** Where a person wants an item listed. No row: the account's settings decide. */
+export interface ItemMarketplaceTable {
+  item_id: string;
+  account_id: string;
+  enabled: boolean;
+  /** Null: the item's price plus the account's markup. */
+  price_cents: number | null;
+  post_error: string | null;
   updated_at: UpdatedAt;
 }
 
@@ -253,6 +266,7 @@ export interface DB {
   item_tag: ItemTagTable;
   photo: PhotoTable;
   marketplace_account: MarketplaceAccountTable;
+  item_marketplace: ItemMarketplaceTable;
   listing: ListingTable;
   sale_event: SaleEventTable;
   job: JobTable;

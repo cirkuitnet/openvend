@@ -1,0 +1,286 @@
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Services } from '../src/app.js';
+import { DEFAULT_POSTING, markedUp, nextPostAt } from '../src/inventory/posting.js';
+import type { ServerJobRunner } from '../src/jobs/runner.js';
+import type { Scheduler } from '../src/jobs/scheduler.js';
+import { hashToken } from '../src/lib/crypto.js';
+import { facebookDescriptor } from '../src/marketplaces/registry.js';
+import { FetchMock, type TestDb, createTestDb, seedEbayAccount, seedFacebookAccount, testApp, testServices } from './helpers.js';
+
+const HOUR = 3600_000;
+let t: TestDb;
+let s: Services;
+let app: FastifyInstance;
+let runner: ServerJobRunner;
+let scheduler: Scheduler;
+let ebay: string;
+let facebook: string;
+/** What the marketplace answers to a post. */
+let answer: () => { externalId: string };
+let posted: Record<string, unknown>[];
+const headers = { authorization: 'Bearer ovs_user' };
+
+beforeAll(async () => {
+  t = await createTestDb();
+  s = await testServices(t.db, new FetchMock().fetch);
+  // Stands in for eBay, which can't post yet.
+  s.registry.registerServerAdapter({
+    descriptor: {
+      id: 'ebay',
+      displayName: 'eBay',
+      executor: 'server',
+      jobTypes: ['import_listings', 'delist', 'post_listing'],
+      salesPollMinutes: 0,
+      importPollMinutes: 0,
+      auth: 'oauth',
+    },
+    context: async () => null,
+    postListing: async (_, payload) => {
+      posted.push(payload);
+      return answer();
+    },
+  });
+  ({ app, runner, scheduler } = await testApp(s));
+  const u = await t.db.insertInto('app_user').values({ email: 'robin@example.com', name: 'Robin', password_hash: 'x' }).returning('id').executeTakeFirstOrThrow();
+  await t.db.insertInto('session').values({ user_id: u.id, token_hash: hashToken('ovs_user'), expires_at: new Date(Date.now() + HOUR * 1000) }).execute();
+  await t.db.insertInto('worker').values({ name: 'w', kind: 'browser', token_hash: hashToken('ovw_worker') }).execute();
+});
+afterAll(async () => {
+  await app.close();
+  await t.drop();
+});
+beforeEach(async () => {
+  for (const table of ['alert', 'job', 'listing', 'photo', 'item', 'marketplace_account'] as const) await t.db.deleteFrom(table).execute();
+  ebay = (await seedEbayAccount(s)).id;
+  facebook = (await seedFacebookAccount(s)).id;
+  await t.db.updateTable('marketplace_account').set({ import_finished_at: new Date(), last_import_at: new Date(), sales_checked_until: new Date() }).execute();
+  await settings(ebay, { postHours: { from: 0, to: 0 } });
+  posted = [];
+  answer = () => ({ externalId: `E${posted.length}` });
+});
+
+const call = async (method: 'GET' | 'POST' | 'PATCH', path: string, payload?: object) => {
+  const res = await app.inject({ method, url: `/api${path}`, headers, ...(payload ? { payload } : {}) });
+  expect(res.statusCode, res.body).toBe(200);
+  return res.json();
+};
+const settings = (id: string, values: object) => call('PATCH', `/accounts/${id}`, { settings: values });
+const account = async (id: string) => (await call('GET', '/accounts')).find((a: { id: string }) => a.id === id);
+const on = async (itemId: string, id = ebay) => (await call('GET', `/items/${itemId}`)).marketplaces.find((m: { accountId: string }) => m.accountId === id);
+const photo = (itemId: string) => t.db.insertInto('photo').values({ item_id: itemId, storage_key: `${itemId}/1` }).execute();
+async function add(fields: object = {}, withPhoto = true): Promise<string> {
+  const { id } = await call('POST', '/items', { title: 'Wool coat', priceCents: 2000, marketplaces: [{ accountId: ebay, enabled: true }], ...fields });
+  if (withPhoto) await photo(id);
+  return id;
+}
+/** An item that came in with a Facebook import. */
+async function imported(n: number): Promise<string> {
+  await s.db.transaction().execute((trx) =>
+    s.importer.apply(
+      trx,
+      facebook,
+      { listings: [{ externalId: `F${n}`, status: 'active', title: `Imported thing ${n}`, price: { amountCents: 1000 * n, currency: 'USD' }, photoUrls: [] }], complete: false, reachedEnd: true },
+      { source: 'worker' },
+    ),
+  );
+  const { item_id } = await t.db.selectFrom('listing').select('item_id').where('external_id', '=', `F${n}`).executeTakeFirstOrThrow();
+  await photo(item_id!);
+  return item_id!;
+}
+/** One round of the scheduler, then whatever it queued on the server. */
+async function round(now = new Date()): Promise<void> {
+  await scheduler.tick(now);
+  for (;;) {
+    const job = await s.queue.claim({ executor: 'server', owner: 'test', types: ['post_listing', 'delist'] });
+    if (!job) return;
+    await runner.execute(job);
+  }
+}
+const later = (hours: number) => new Date(Date.now() + hours * HOUR);
+
+describe('prices', () => {
+  it('add the markup, to the cent', () => {
+    expect(markedUp(1999, 10)).toBe(2199);
+    expect(markedUp(1000, 12.5)).toBe(1125);
+    expect(markedUp(1000, 0)).toBe(1000);
+    expect(markedUp(null, 10)).toBeNull();
+  });
+
+  it('follow the item on each marketplace, unless one has its own', async () => {
+    await settings(ebay, { markupPercent: 15 });
+    const id = await add({ marketplaces: [{ accountId: ebay, enabled: true }, { accountId: facebook, enabled: true, priceCents: 1800 }] });
+    expect(await on(id)).toMatchObject({ enabled: true, ownPriceCents: null, priceCents: 2300 });
+    expect(await on(id, facebook)).toMatchObject({ ownPriceCents: 1800, priceCents: 1800 });
+    await call('PATCH', `/items/${id}`, { priceCents: 4000 });
+    expect((await on(id)).priceCents).toBe(4600);
+    expect((await on(id, facebook)).priceCents).toBe(1800);
+  });
+});
+
+describe('the time of the next post', () => {
+  const at = (h: number, m = 0, day = 24) => new Date(2026, 11, day, h, m);
+  const s10 = { postsPerDay: 10, postHours: { from: 9, to: 21 } };
+
+  it('spreads a day evenly, and goes on the next morning', () => {
+    expect(nextPostAt(s10, null, at(12))).toEqual(at(12));
+    expect(nextPostAt(s10, at(12), at(12, 1))).toEqual(at(13, 12));
+    expect(nextPostAt(s10, at(20, 30), at(20, 31))).toEqual(at(9, 0, 25));
+    expect(nextPostAt(s10, null, at(6))).toEqual(at(9));
+    expect(nextPostAt({ postsPerDay: 24, postHours: { from: 0, to: 0 } }, at(23, 30), at(23, 31))).toEqual(at(0, 30, 25));
+  });
+
+  it('never goes over the daily amount', () => {
+    for (const postsPerDay of [1, 7, 10, 250]) {
+      const perDay = new Map<number, number>();
+      let last: Date | null = null;
+      for (let now = at(15).getTime(); now < at(15, 0, 28).getTime(); now += 60_000) {
+        const tick = new Date(now);
+        if (nextPostAt({ ...s10, postsPerDay }, last, tick) > tick) continue;
+        last = tick;
+        perDay.set(tick.getDate(), (perDay.get(tick.getDate()) ?? 0) + 1);
+      }
+      expect(Math.max(...perDay.values())).toBeLessThanOrEqual(postsPerDay);
+      expect(perDay.get(26)).toBeGreaterThanOrEqual(Math.floor(postsPerDay * 0.7));
+    }
+  });
+});
+
+describe('choosing marketplaces', () => {
+  it('remembers what was chosen for the last new item, or does as it is told', async () => {
+    expect((await account(ebay)).posting).toMatchObject({ ...{ onForNewItems: true, newItems: 'last', markupPercent: 0, listFromOthers: false }, postsPerDay: DEFAULT_POSTING.postsPerDay });
+    const id = await add({ marketplaces: [{ accountId: ebay, enabled: false }, { accountId: facebook, enabled: true }] });
+    expect((await account(ebay)).posting.onForNewItems).toBe(false);
+    expect((await account(facebook)).posting.onForNewItems).toBe(true);
+    // Editing an item says nothing about the next one.
+    await call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: ebay, enabled: true }] });
+    expect((await account(ebay)).posting.onForNewItems).toBe(false);
+    expect((await on(id)).enabled).toBe(true);
+    await settings(ebay, { newItems: 'always' });
+    expect((await account(ebay)).posting.onForNewItems).toBe(true);
+  });
+
+  it('says what an item still needs', async () => {
+    const id = await add({ priceCents: null, status: 'draft' }, false);
+    expect((await on(id)).state).toBe('not_for_sale');
+    expect((await on(id, facebook)).state).toBe('off');
+    await call('PATCH', `/items/${id}`, { status: 'active' });
+    expect((await on(id)).state).toBe('needs_price');
+    await call('PATCH', `/items/${id}`, { priceCents: 500 });
+    expect((await on(id)).state).toBe('needs_photo');
+    await photo(id);
+    expect((await on(id)).state).toBe('waiting');
+    expect((await account(ebay)).posting.waiting).toBe(1);
+  });
+});
+
+describe('posting', () => {
+  it('puts items up one by one over the day, by hand first, at the right price', async () => {
+    await settings(ebay, { listFromOthers: true, postsPerDay: 24, markupPercent: 10 });
+    await imported(1);
+    await imported(2);
+    const byHand = await add();
+    await imported(3);
+    const before = (await account(ebay)).posting;
+    expect(before.waiting).toBe(4);
+    expect(before.nextAt).not.toBeNull();
+
+    await round();
+    await round();
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toMatchObject({ itemId: byHand, title: 'Wool coat', price: { amountCents: 2200, currency: 'USD' }, quantity: 1 });
+    expect((await on(byHand)).state).toBe('listed');
+    const listing = await t.db.selectFrom('listing').selectAll().where('account_id', '=', ebay).executeTakeFirstOrThrow();
+    expect(listing).toMatchObject({ external_id: 'E1', item_id: byHand, link_state: 'linked', status: 'active', price_cents: 2200 });
+
+    await round(later(0.9));
+    expect(posted).toHaveLength(1);
+    await round(later(1.1));
+    expect(posted[1]).toMatchObject({ title: 'Imported thing 3', price: { amountCents: 3300 } });
+    expect((await account(ebay)).posting.waiting).toBe(2);
+  });
+
+  it('leaves imported items alone until someone turns that on', async () => {
+    const id = await imported(1);
+    expect(await on(id)).toMatchObject({ enabled: false, state: 'off' });
+    await round();
+    expect(posted).toHaveLength(0);
+    await settings(ebay, { listFromOthers: true });
+    expect(await on(id)).toMatchObject({ enabled: true, state: 'waiting' });
+    // A choice for one item beats the setting.
+    await call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: ebay, enabled: false }] });
+    await round();
+    expect(posted).toHaveLength(0);
+  });
+
+  it('never lists something twice', async () => {
+    const id = await add();
+    // Not before it knows what is up there.
+    await t.db.updateTable('marketplace_account').set({ import_finished_at: null }).where('id', '=', ebay).execute();
+    await round();
+    expect(posted).toHaveLength(0);
+    await t.db.updateTable('marketplace_account').set({ import_finished_at: new Date() }).where('id', '=', ebay).execute();
+    // Nor while a listing there may be this item.
+    const base = { account_id: ebay, marketplace: 'ebay', title: 'Coat, wool', status: 'active' as const };
+    await t.db.insertInto('listing').values({ ...base, external_id: 'X1', link_state: 'review', match_candidates: JSON.stringify([{ itemId: id, score: 0.8, reasons: [] }]) }).execute();
+    expect((await on(id)).state).toBe('in_review');
+    await round();
+    expect(posted).toHaveLength(0);
+    // Once it has ended there, that was someone's decision.
+    await t.db.updateTable('listing').set({ link_state: 'linked', item_id: id, match_candidates: '[]', status: 'ended' }).where('external_id', '=', 'X1').execute();
+    expect((await on(id)).state).toBe('was_listed');
+    await round();
+    expect(posted).toHaveLength(0);
+  });
+
+  it('does not repeat a failed post until someone says so', async () => {
+    const id = await add();
+    answer = () => {
+      throw new Error('Pick a category');
+    };
+    await round();
+    expect(await on(id)).toMatchObject({ state: 'failed', error: 'Pick a category' });
+    const open = () => t.db.selectFrom('alert').select(['kind', 'item_id']).where('resolved_at', 'is', null).execute();
+    expect(await open()).toEqual([{ kind: 'post_failed', item_id: id }]);
+    await round(later(30));
+    expect(posted).toHaveLength(1);
+
+    answer = () => ({ externalId: 'E9' });
+    const job = await t.db.selectFrom('job').select('id').where('type', '=', 'post_listing').executeTakeFirstOrThrow();
+    await call('POST', `/jobs/${job.id}/retry`);
+    await round();
+    expect((await on(id)).state).toBe('listed');
+    expect(await open()).toEqual([]);
+  });
+
+  it('skips an item that sold before its turn, and takes down one that sold during it', async () => {
+    const first = await add();
+    await scheduler.tick();
+    await call('POST', `/items/${first}/sold`, {});
+    await round();
+    expect(posted).toHaveLength(0);
+    expect(await t.db.selectFrom('alert').select('id').execute()).toEqual([]);
+
+    await t.db.deleteFrom('job').execute();
+    const second = await add();
+    await scheduler.tick();
+    const job = (await s.queue.claim({ executor: 'server', owner: 'test', types: ['post_listing'] }))!;
+    await s.jobs.hydratePayload(job);
+    await call('POST', `/items/${second}/sold`, {});
+    await s.jobs.complete(job, 'test', { externalId: 'E5' }, 'api');
+    const down = await t.db.selectFrom('job').select(['type', 'item_id']).where('type', '=', 'delist').execute();
+    expect(down).toEqual([{ type: 'delist', item_id: second }]);
+  });
+
+  it('gives a browser worker the next job when one is no longer needed', async () => {
+    s.registry.registerWorkerMarketplace({ ...facebookDescriptor, jobTypes: ['import_listings', 'post_listing'] });
+    await settings(facebook, { postHours: { from: 0, to: 0 }, quietHours: null });
+    const id = await add({ marketplaces: [{ accountId: facebook, enabled: true }] });
+    await scheduler.tick();
+    await call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: facebook, enabled: false }] });
+    const claim = (type: string) =>
+      app.inject({ method: 'POST', url: '/api/worker/jobs/claim', headers: { authorization: 'Bearer ovw_worker' }, payload: { capabilities: [{ marketplace: 'facebook', jobTypes: [type] }] } });
+    expect((await claim('post_listing')).statusCode).toBe(204);
+    expect(await t.db.selectFrom('alert').select('id').execute()).toEqual([]);
+  });
+});

@@ -4,7 +4,7 @@ import type { Services } from '../app.js';
 import { json } from '../db/index.js';
 import type { Account } from '../db/schema.js';
 import { HttpError, requireUser } from '../http/auth.js';
-import { AccountDto, ExecutorDto, IdParams, type ImportProgress, JobDto, Ok, toAccountDto, toJobDto } from '../http/dto.js';
+import { AccountDto, ExecutorDto, HoursDto, IdParams, type ImportProgress, JobDto, NewItemsDto, Ok, toAccountDto, toJobDto } from '../http/dto.js';
 import { resolveAlerts } from '../inventory/alerts.js';
 import { NotFoundError } from '../inventory/service.js';
 import { ASKED_FOR, afterQuiet, finishDate, nextBatchAt, pacingOf } from '../jobs/pacing.js';
@@ -33,7 +33,16 @@ const AccountSettings = z.object({
   /** Browser marketplaces: how many more listings the first import reads each day. */
   listingsPerDay: z.number().int().min(50).max(2000).optional(),
   /** Browser marketplaces: hours, server time, without visits. Null: none. */
-  quietHours: z.object({ from: z.number().int().min(0).max(23), to: z.number().int().min(0).max(23) }).nullable().optional(),
+  quietHours: HoursDto.nullable().optional(),
+  /** Added to the item's price here, in percent. */
+  markupPercent: z.number().min(-90).max(500).optional(),
+  /** Whether items people add start out switched on for this account. */
+  newItems: NewItemsDto.optional(),
+  /** Also list items that are live on another account. */
+  listFromOthers: z.boolean().optional(),
+  postsPerDay: z.number().int().min(1).max(250).optional(),
+  /** Hours, server time, to spread new listings over. From = to: around the clock. */
+  postHours: HoursDto.optional(),
 });
 
 export const accountRoutes =
@@ -85,7 +94,10 @@ export const accountRoutes =
       progress.finishAt = finishDate(a, pacing.listingsPerDay, next, target)?.toISOString() ?? null;
       return progress;
     }
-    const accountDto = async (a: Account) => toAccountDto(a, await importProgress(a));
+    const accountDto = async (a: Account) => {
+      const [progress, queue] = await Promise.all([importProgress(a), s.posting.queueOf(a)]);
+      return toAccountDto(a, progress, queue);
+    };
 
     app.get(
       '/marketplaces',
@@ -146,7 +158,7 @@ export const accountRoutes =
         schema: {
           operationId: 'updateAccount',
           tags: ['accounts'],
-          description: 'Rename, pause or resume an account (resume after clearing a checkpoint), or change its polling pace.',
+          description: 'Rename, pause or resume an account (resume after clearing a checkpoint), or change its settings.',
           params: IdParams,
           body: z.object({
             label: z.string().min(1).max(100).optional(),

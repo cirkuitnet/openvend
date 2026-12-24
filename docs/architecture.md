@@ -45,6 +45,7 @@
 | `photo` | Item photos on the uploads volume. Imported photos start with `source_url` and are downloaded by a `fetch_photo` job. |
 | `marketplace_account` | A seller account on one marketplace. OAuth tokens sealed in `credentials`; browser-session marketplaces store nothing here. Status `connected/needs_auth/paused`. `worker_id`: the worker whose browser holds the login; only it gets the account's jobs. |
 | `listing` | An item's listing on one account: external id, URL, status, price, last normalized snapshot (`data`). `link_state`: `linked` (has `item_id`), `review` (imported, waiting for a human, with `match_candidates`), `ignored`. `delist_requested_at` marks listings OpenVend wants gone. |
+| `item_marketplace` | A person's choice for one item on one account: listed there or not, its own price if it has one, and why posting it failed. No row: the account's settings decide. |
 | `sale_event` | One sale: order and line id (unique per account, so reports are idempotent), quantity, price, date, source `api/worker/manual`, `awaiting_payment`, and `applied_quantity` (what it took off the item, put back exactly if the sale is cancelled). No buyer data. |
 | `job` | Queue (below). |
 | `import_run` | Stats of each import. |
@@ -73,6 +74,7 @@ lease. Marketplace job types, identical for every adapter:
 | `import_listings` | `accountId`, `knownExternalIds`, `maxListings?` | `listings: ExternalListing[]`, `complete`, `scanned?`, `reachedEnd` |
 | `check_sales` | `accountId`, `since`, `activeExternalIds`, `maxListings?` | `sales: ExternalSale[]`, `statusUpdates[]`, `checkedUntil` |
 | `delist` | `accountId`, `listingId`, `externalId`, `url`, `reason`, `extra` | `outcome: ended / already_ended / sold` |
+| `post_listing` | `accountId`, `itemId`, `title`, `description`, `price`, `quantity`, `photoIds`, item details | `externalId`, `url?`, `extra?` |
 
 Payload fields that must be fresh (known listing ids, the sales window) are filled in when
 the job is claimed. Schemas: `packages/contract/src/jobs.ts`.
@@ -100,6 +102,20 @@ A descriptor with `pacing` (Facebook) gets limits. `server/src/jobs/pacing.ts` h
   `photoSeconds` ago, or an hour ago if the photo host answered 429.
 - Pausing an account takes its running worker jobs back. The worker gets a 409 at its next call and
   closes the browser.
+
+## Putting items up
+
+No adapter implements `post_listing` yet; the rules around it are in place
+(`server/src/inventory/posting.ts`). Each account's settings hold a markup, whether new items
+start switched on (by default as for the last item added), whether to also list items that are
+live on another account (off unless someone turns it on), and a pace.
+
+An item goes up on an account when it is switched on there, for sale, and has a price and a
+photo. The scheduler queues one at a time, spread evenly over the posting hours, up to the daily
+amount: what a person chose first, then the newest. To never list something twice, it waits for
+the account's first import, skips items a listing under review may match, doesn't relist what
+was up there before, and tries each post only once. A failed one raises `post_failed` and waits
+for a person.
 
 ## Worker protocol
 
@@ -173,6 +189,7 @@ interface MarketplaceActions<Ctx> {
   importListings?(ctx: Ctx, p: ImportListingsPayload): Promise<ImportListingsResult>;
   checkSales?(ctx: Ctx, p: CheckSalesPayload): Promise<CheckSalesResult>;
   delist?(ctx: Ctx, p: DelistPayload): Promise<DelistResult>;
+  postListing?(ctx: Ctx, p: PostListingPayload): Promise<PostListingResult>;
 }
 ```
 

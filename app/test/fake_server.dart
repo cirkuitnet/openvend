@@ -75,6 +75,20 @@ Map<String, Object?> listingJson([Map<String, Object?> changes = const {}]) => {
   ...changes,
 };
 
+Map<String, Object?> postingJson([Map<String, Object?> changes = const {}]) => {
+  'markupPercent': 0,
+  'newItems': 'last',
+  'onForNewItems': true,
+  'listFromOthers': false,
+  'postsPerDay': 10,
+  'postHoursFrom': 9,
+  'postHoursTo': 21,
+  'waiting': 0,
+  'nextAt': null,
+  'doneAt': null,
+  ...changes,
+};
+
 Map<String, Object?> accountJson([Map<String, Object?> changes = const {}]) => {
   'id': accountId,
   'marketplace': 'ebay',
@@ -88,6 +102,7 @@ Map<String, Object?> accountJson([Map<String, Object?> changes = const {}]) => {
   'lastImportAt': null,
   'listingEstimate': null,
   'importProgress': null,
+  'posting': postingJson(),
   'createdAt': _now,
   ...changes,
 };

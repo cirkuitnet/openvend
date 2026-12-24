@@ -17,6 +17,7 @@ import '../widgets/page.dart';
 import '../widgets/photo_view.dart';
 import '../widgets/states.dart';
 import '../widgets/tags_field.dart';
+import 'marketplace_choices.dart';
 
 class ItemEditLoader extends ConsumerWidget {
   const ItemEditLoader({super.key, required this.id});
@@ -100,6 +101,7 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
   late final String _currency = _item?.currency ?? defaultCurrency;
   late final List<_FormPhoto> _photos = [...?_item?.photos.map(_SavedPhoto.new)];
   final List<String> _removed = [];
+  late final _marketplaces = MarketplaceChoices(_item);
 
   /// Set once the item exists, so a retry after a failed photo upload doesn't add it twice.
   late String? _id = _item?.id;
@@ -125,6 +127,7 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
       c.dispose();
     }
     _tags.dispose();
+    _marketplaces.dispose();
     super.dispose();
   }
 
@@ -235,6 +238,7 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
             notes: _notes.text.trim(),
             tags: _tags.value,
             status: status,
+            marketplaces: _marketplaces.toSave(),
           ),
         );
         _id = created.id;
@@ -255,6 +259,7 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
             notes: _notes.text.trim(),
             tags: _tags.value,
             status: status,
+            marketplaces: _marketplaces.toSave(),
           ),
         );
       }
@@ -279,6 +284,8 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
       }
       if (!mounted) return;
       refreshInventory(ref.invalidate);
+      // The next new item starts with the marketplaces of this one.
+      ref.invalidate(accountsProvider);
       context.go('/items/$_id');
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
@@ -330,6 +337,12 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
               pair(
                 MoneyField(_price, 'Price', currency: _currency),
                 MoneyField(_cost, 'What you paid', currency: _currency, help: 'Only you see this'),
+              ),
+              MarketplaceChoicesCard(
+                choices: _marketplaces,
+                price: _price,
+                currency: _currency,
+                onEdited: () => setState(() => _edited = true),
               ),
               pair(Field(_brand, 'Brand', capitalization: TextCapitalization.words), Field(_size, 'Size')),
               pair(

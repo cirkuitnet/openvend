@@ -1,9 +1,11 @@
 import {
   CheckSalesResult,
+  AdapterError,
   DelistResult,
   ImportListingsResult,
   type JobError,
   type MarketplaceJobType,
+  PostListingResult,
   type ProgressRequest,
   MarketplaceJobType as JobTypeSchema,
 } from '@openvend/contract';
@@ -12,6 +14,7 @@ import { type Database, json } from '../db/index.js';
 import type { ImportStats, Job } from '../db/schema.js';
 import { raiseAlert } from '../inventory/alerts.js';
 import type { Importer } from '../inventory/importer.js';
+import type { PostingService } from '../inventory/posting.js';
 import type { InventoryService } from '../inventory/service.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { nextBatchAt, pacingOf } from './pacing.js';
@@ -21,6 +24,9 @@ import type { JobQueue } from './queue.js';
 const SALES_OVERLAP_MS = 15 * 60_000;
 /** How far back the first sale check of a new account looks. */
 const INITIAL_SALES_LOOKBACK_MS = 30 * 24 * 3600_000;
+
+/** A post whose item sold, was switched off or got listed by hand before its turn. */
+const NOT_WANTED = 'No longer waiting to be listed';
 
 export class InvalidResultError extends Error {
   constructor(readonly issues: z.core.$ZodIssue[]) {
@@ -40,6 +46,7 @@ export class JobService {
     private readonly registry: MarketplaceRegistry,
     private readonly inventory: InventoryService,
     private readonly importer: Importer,
+    private readonly posting: PostingService,
   ) {}
 
   /**
@@ -88,6 +95,10 @@ export class JobService {
         activeExternalIds: active.map((a) => a.external_id),
         ...(pacing ? { maxListings: pacing.salesCheckListings } : {}),
       };
+    } else if (job.type === 'post_listing') {
+      const post = job.item_id ? await this.posting.payload(account, job.item_id) : null;
+      if (!post) throw new AdapterError('not_found', NOT_WANTED);
+      payload = post;
     } else {
       return payload;
     }
@@ -198,6 +209,13 @@ export class JobService {
         if (job.listing_id) await this.inventory.applyDelistResult(trx, job.listing_id, result, job.id);
         return result;
       }
+      case 'post_listing': {
+        const result = parse(PostListingResult, raw);
+        // The payload as it was sent, from the claim.
+        const sent = await trx.selectFrom('job').selectAll().where('id', '=', job.id).executeTakeFirstOrThrow();
+        await this.posting.posted(trx, sent, result);
+        return result;
+      }
     }
   }
 
@@ -248,6 +266,18 @@ export class JobService {
         listingId: job.listing_id,
         jobId: job.id,
       });
+    } else if (job.type === 'post_listing') {
+      // Not the item's fault: it keeps its place in line.
+      if (error.code === 'rate_limited' || error.message === NOT_WANTED) return;
+      await this.posting.failed(trx, job, error.message);
+      const item = job.item_id ? await trx.selectFrom('item').select('title').where('id', '=', job.item_id).executeTakeFirst() : null;
+      await raiseAlert(trx, {
+        kind: 'post_failed',
+        message: `Couldn't list "${item?.title ?? 'an item'}" on ${this.registry.get(job.marketplace!)?.displayName ?? job.marketplace}: ${error.message}. Check that it isn't up there before you try again.`,
+        accountId: job.account_id,
+        itemId: job.item_id,
+        jobId: job.id,
+      });
     } else if (job.type !== 'fetch_photo') {
       await raiseAlert(trx, {
         kind: 'job_failed',
@@ -281,7 +311,7 @@ export class JobService {
   /** Queue a marketplace job for an account, routed to the right executor. */
   async enqueueForAccount(
     accountId: string,
-    type: Exclude<MarketplaceJobType, 'delist'>,
+    type: 'import_listings' | 'check_sales',
     opts: { priority?: number } = {},
   ): Promise<{ job: Job; created: boolean } | null> {
     const account = await this.db

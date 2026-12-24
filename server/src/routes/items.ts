@@ -10,6 +10,7 @@ import { HttpError, requireUser } from '../http/auth.js';
 import {
   IdParams,
   ItemDto,
+  ItemMarketplaceDto,
   ItemStatusDto,
   ListingDto,
   Ok,
@@ -18,6 +19,7 @@ import {
   SaleDto,
   TagName,
   toItemDto,
+  toItemMarketplaceDto,
   toListingDto,
   toPhotoDto,
   toSaleDto,
@@ -41,6 +43,20 @@ const ItemInput = z.object({
   notes: z.string().max(10_000).optional(),
   tags: z.array(TagName).max(50).optional(),
   status: ItemStatusDto.optional(),
+  /** Where to list it. Accounts left out keep what they had. */
+  marketplaces: z
+    .array(
+      z
+        .object({
+          accountId: z.uuid(),
+          enabled: z.boolean(),
+          /** Its own price there. Null: the item's price plus the account's markup. */
+          priceCents: z.number().int().nonnegative().nullable().optional(),
+        })
+        .meta({ id: 'MarketplaceChoice' }),
+    )
+    .max(100)
+    .optional(),
 }).meta({ id: 'ItemFields' });
 
 const ItemSummary = ItemDto.extend({
@@ -56,6 +72,7 @@ const ItemDetail = ItemDto.extend({
   photos: z.array(PhotoDto),
   listings: z.array(ListingDto),
   sales: z.array(SaleDto),
+  marketplaces: z.array(ItemMarketplaceDto),
 }).meta({ id: 'ItemDetail' });
 
 function toRow(b: z.infer<typeof ItemInput> | Partial<z.infer<typeof ItemInput>>): ItemUpdate {
@@ -79,7 +96,7 @@ function toRow(b: z.infer<typeof ItemInput> | Partial<z.infer<typeof ItemInput>>
 export const itemRoutes =
   (s: Services): FastifyPluginAsyncZod =>
   async (app) => {
-    const { db, inventory, photos } = s;
+    const { db, inventory, photos, posting } = s;
     app.addHook('preHandler', requireUser(db));
 
     app.get(
@@ -164,6 +181,7 @@ export const itemRoutes =
             .returningAll()
             .executeTakeFirstOrThrow();
           if (req.body.tags) await setItemTags(trx, item.id, req.body.tags);
+          await posting.choose(trx, item.id, req.body.marketplaces ?? [], { newItem: true });
           return toItemDto(item, (await tagsOf(trx, [item.id])).get(item.id) ?? []);
         });
       },
@@ -175,17 +193,19 @@ export const itemRoutes =
       async (req) => {
         const item = await db.selectFrom('item').selectAll().where('id', '=', req.params.id).executeTakeFirst();
         if (!item) throw new NotFoundError('item');
-        const [ps, ls, ss, tags] = await Promise.all([
+        const [ps, ls, ss, tags, cs] = await Promise.all([
           db.selectFrom('photo').selectAll().where('item_id', '=', item.id).orderBy('position').execute(),
           db.selectFrom('listing').selectAll().where('item_id', '=', item.id).orderBy('created_at').execute(),
           db.selectFrom('sale_event').selectAll().where('item_id', '=', item.id).orderBy('sold_at', 'desc').execute(),
           tagsOf(db, [item.id]),
+          posting.choices(item.id),
         ]);
         return {
           ...toItemDto(item, tags.get(item.id) ?? []),
           photos: ps.map(toPhotoDto),
           listings: ls.map(toListingDto),
           sales: ss.map(toSaleDto),
+          marketplaces: cs.map((c) => toItemMarketplaceDto(item, c)),
         };
       },
     );
@@ -203,6 +223,7 @@ export const itemRoutes =
             .executeTakeFirst();
           if (!item) throw new NotFoundError('item');
           if (req.body.tags) await setItemTags(trx, item.id, req.body.tags);
+          await posting.choose(trx, item.id, req.body.marketplaces ?? [], { newItem: false });
           return toItemDto(item, (await tagsOf(trx, [item.id])).get(item.id) ?? []);
         });
       },

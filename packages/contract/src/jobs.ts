@@ -1,13 +1,13 @@
 import { z } from 'zod';
-import { ExternalListing, ExternalSale, ListingStatus, MarketplaceId } from './listing.js';
+import { ExternalListing, ExternalSale, ListingStatus, MarketplaceId, Money } from './listing.js';
 
 /**
  * Marketplace job types. Every adapter, whether it runs inside the server (API adapters like
  * eBay) or in a browser worker / extension (Facebook, Poshmark, ...), implements the same
- * three verbs with the same payload and result shapes, so the server applies results the
+ * verbs with the same payload and result shapes, so the server applies results the
  * same way regardless of who did the work.
  */
-export const MarketplaceJobType = z.enum(['import_listings', 'check_sales', 'delist']);
+export const MarketplaceJobType = z.enum(['import_listings', 'check_sales', 'delist', 'post_listing']);
 export type MarketplaceJobType = z.infer<typeof MarketplaceJobType>;
 
 // ---- payloads -------------------------------------------------------------------------------
@@ -49,10 +49,30 @@ export const DelistPayload = z.object({
 });
 export type DelistPayload = z.infer<typeof DelistPayload>;
 
+/** Put an item up as a new listing. The server sends one at a time and never repeats a failed one. */
+export const PostListingPayload = z.object({
+  accountId: z.uuid(),
+  itemId: z.uuid(),
+  title: z.string(),
+  description: z.string(),
+  /** The price for this marketplace, markup included. */
+  price: Money,
+  quantity: z.number().int().positive(),
+  /** Photos on the OpenVend server, cover first. */
+  photoIds: z.array(z.uuid()).min(1),
+  sku: z.string().optional(),
+  condition: z.string().optional(),
+  brand: z.string().optional(),
+  size: z.string().optional(),
+  category: z.string().optional(),
+});
+export type PostListingPayload = z.infer<typeof PostListingPayload>;
+
 export const JobPayloads = {
   import_listings: ImportListingsPayload,
   check_sales: CheckSalesPayload,
   delist: DelistPayload,
+  post_listing: PostListingPayload,
 } as const;
 export type JobPayload<T extends MarketplaceJobType> = z.infer<(typeof JobPayloads)[T]>;
 
@@ -104,10 +124,19 @@ export const DelistResult = z.object({
 });
 export type DelistResult = z.infer<typeof DelistResult>;
 
+export const PostListingResult = z.object({
+  externalId: z.string().min(1).max(200),
+  url: z.url().optional(),
+  /** Adapter extras to hand back later, like ExternalListing.extra. */
+  extra: z.record(z.string(), z.unknown()).optional(),
+});
+export type PostListingResult = z.infer<typeof PostListingResult>;
+
 export const JobResults = {
   import_listings: ImportListingsResult,
   check_sales: CheckSalesResult,
   delist: DelistResult,
+  post_listing: PostListingResult,
 } as const;
 export type JobResult<T extends MarketplaceJobType> = z.infer<(typeof JobResults)[T]>;
 

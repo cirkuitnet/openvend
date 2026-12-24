@@ -1,0 +1,346 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/api.dart';
+import '../core/data.dart';
+import '../core/errors.dart';
+import '../core/format.dart';
+import '../theme.dart';
+import '../widgets/dialogs.dart';
+import '../widgets/page.dart';
+import '../widgets/states.dart';
+
+class MarketplaceSettingsLoader extends ConsumerWidget {
+  const MarketplaceSettingsLoader({super.key, required this.id});
+  final String id;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final accounts = ref.watch(accountsProvider);
+    final marketplaces = ref.watch(marketplacesProvider).value;
+    final account = accounts.value?.where((a) => a.id == id).firstOrNull;
+    if (account != null && marketplaces != null) {
+      return MarketplaceSettingsPage(
+        key: ValueKey(id),
+        account: account,
+        marketplace: marketplaces.where((m) => m.id == account.marketplace).firstOrNull,
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(),
+      body: AsyncView(
+        value: accounts,
+        onRetry: () => ref.invalidate(accountsProvider),
+        builder: (_) => marketplaces == null
+            ? const SizedBox.shrink()
+            : const Center(child: Text("This account isn't connected any more.")),
+      ),
+    );
+  }
+}
+
+String _clock(int hour) => DateFormat.j().format(DateTime(2000, 1, 1, hour));
+
+/// How OpenVend uses one account: prices, new listings, and how often it looks.
+class MarketplaceSettingsPage extends ConsumerStatefulWidget {
+  const MarketplaceSettingsPage({super.key, required this.account, required this.marketplace});
+  final Account account;
+  final Marketplace? marketplace;
+
+  @override
+  ConsumerState<MarketplaceSettingsPage> createState() => _MarketplaceSettingsPageState();
+}
+
+class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPage> {
+  final _form = GlobalKey<FormState>();
+  late final Posting _posting = widget.account.posting;
+  late final _label = TextEditingController(text: widget.account.label);
+  late final _markup = TextEditingController(text: percent(_posting.markupPercent));
+  late final _perDay = TextEditingController(text: '${_posting.postsPerDay}');
+  late NewItems _newItems = _posting.newItems;
+  late bool _fromOthers = _posting.listFromOthers;
+  late int _from = _posting.postHoursFrom;
+  late int _to = _posting.postHoursTo;
+
+  late int _sales = _setting('salesPollMinutes') ?? widget.marketplace?.salesPollMinutes.toInt() ?? 10;
+  late int _import = _setting('importPollMinutes') ?? widget.marketplace?.importPollMinutes.toInt() ?? 360;
+  late int _importPerDay = _setting('listingsPerDay') ?? 500;
+  late bool _quiet =
+      !widget.account.settings.containsKey('quietHours') || widget.account.settings['quietHours'] != null;
+  late final bool _wasQuiet = _quiet;
+
+  bool _edited = false;
+  bool _busy = false;
+  String? _error;
+
+  int? _setting(String key) => (widget.account.settings[key] as num?)?.toInt();
+
+  String get _name => marketplaceName(widget.account.marketplace);
+
+  /// Checking a website too often looks like a bot; only offer API marketplaces short gaps.
+  bool get _api => widget.marketplace?.executor != Executor.worker;
+
+  @override
+  void dispose() {
+    for (final c in [_label, _markup, _perDay]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _edit(VoidCallback change) => setState(() {
+    change();
+    _edited = true;
+  });
+
+  Future<void> _confirmLeave() async {
+    if (_busy) return;
+    final leave = await confirm(
+      context,
+      title: 'Leave without saving?',
+      message: 'What you changed here will be lost.',
+      action: 'Leave',
+      destructive: true,
+    );
+    if (leave && mounted) Navigator.pop(context);
+  }
+
+  static num? _parsePercent(String text) {
+    final n = num.tryParse(text.trim().replaceAll('%', '').replaceAll(',', '.'));
+    return n == null || n < -90 || n > 500 ? null : n;
+  }
+
+  static int? _parsePerDay(String text) {
+    final n = int.tryParse(text.trim());
+    return n == null || n < 1 || n > 250 ? null : n;
+  }
+
+  Future<void> _save() async {
+    if (_busy) return;
+    if (!_form.currentState!.validate()) {
+      setState(() => _error = 'Fix the fields marked in red, then save again.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref
+          .read(apiProvider)
+          .accounts
+          .updateAccount(
+            id: widget.account.id,
+            body: UpdateAccountRequest(
+              label: _label.text.trim(),
+              settings: UpdateAccountRequestSettings(
+                markupPercent: _parsePercent(_markup.text) ?? 0,
+                newItems: _newItems,
+                listFromOthers: _fromOthers,
+                postsPerDay: _parsePerDay(_perDay.text),
+                postHours: UpdateAccountRequestSettingsPostHours(from: _from, to: _to),
+                salesPollMinutes: _sales,
+                importPollMinutes: _import,
+                listingsPerDay: _api ? null : _importPerDay,
+                // Only when switched: someone may have set other hours through the API.
+                quietHours: _api || _quiet == _wasQuiet
+                    ? null
+                    : (value: _quiet ? const UpdateAccountRequestSettingsQuietHours(from: 23, to: 7) : null),
+              ),
+            ),
+          );
+      if (!mounted) return;
+      ref.invalidate(accountsProvider);
+      refreshInventory(ref.invalidate);
+      showMessage(context, 'Settings saved.');
+      context.go('/marketplaces');
+    } catch (e) {
+      if (mounted) setState(() => _error = errorText(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  static String _every(int minutes) => minutes == 0
+      ? 'Only when I ask'
+      : minutes % 1440 == 0
+      ? 'Every ${minutes == 1440 ? 'day' : '${minutes ~/ 1440} days'}'
+      : minutes % 60 == 0
+      ? 'Every ${minutes == 60 ? 'hour' : '${minutes ~/ 60} hours'}'
+      : 'Every $minutes minutes';
+
+  Widget _choice<T>(String label, T value, List<T> options, String Function(T) describe, void Function(T) onChanged) =>
+      DropdownButtonFormField<T>(
+        initialValue: value,
+        isExpanded: true,
+        decoration: InputDecoration(labelText: label),
+        items: [for (final o in options) DropdownMenuItem(value: o, child: Text(describe(o)))],
+        onChanged: (v) => _edit(() => onChanged(v as T)),
+      );
+
+  Widget _number(String label, int value, List<int> options, String Function(int) describe, void Function(int) set) =>
+      _choice(label, value, {...options, value}.toList()..sort(), describe, set);
+
+  Widget _hour(String label, int value, void Function(int) set) =>
+      _choice(label, value, [for (var h = 0; h < 24; h++) h], _clock, set);
+
+  Widget _toggle(String title, String subtitle, bool value, void Function(bool) set) => SwitchListTile(
+    contentPadding: EdgeInsets.zero,
+    title: Text(title),
+    subtitle: Text(subtitle),
+    value: value,
+    onChanged: (v) => _edit(() => set(v)),
+  );
+
+  String get _example {
+    final n = _parsePercent(_markup.text);
+    return n == null || n == 0
+        ? 'Items cost the same here as everywhere else'
+        : 'An item at ${money(2000, defaultCurrency)} costs ${money(markedUp(2000, n), defaultCurrency)} here. '
+              'You can still set another price on any item.';
+  }
+
+  String get _pace {
+    final perDay = _parsePerDay(_perDay.text);
+    if (perDay == null) return '';
+    final hours = _from == _to ? 24 : (_to - _from) % 24;
+    final minutes = hours * 60 ~/ perDay;
+    final gap = minutes < 60
+        ? '$minutes min'
+        : minutes % 60 == 0
+        ? '${minutes ~/ 60} h'
+        : '${minutes ~/ 60} h ${minutes % 60} min';
+    final waiting = _posting.waiting;
+    return [
+      if (perDay == 1) 'One new listing a day' else 'One new listing every $gap',
+      if (waiting > 0)
+        'The ${plural(waiting, 'item')} waiting now would take ${plural((waiting / perDay).ceil(), 'day')}',
+    ].join('. ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget section(String title, List<Widget> children, {String? about}) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionTitle(title),
+        if (about != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: Text(about, style: context.text.bodyMedium?.copyWith(color: context.colors.onSurfaceVariant)),
+          ),
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: children),
+      ],
+    );
+
+    return AppPage(
+      title: '$_name settings',
+      maxWidth: 560,
+      children: [
+        Form(
+          key: _form,
+          canPop: !_edited,
+          onPopInvokedWithResult: (popped, _) => popped ? null : _confirmLeave(),
+          onChanged: _edited ? null : () => setState(() => _edited = true),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!canPost(widget.marketplace))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 20),
+                  child: Text(
+                    "OpenVend can't list items on $_name by itself yet. "
+                    'It keeps what you set here and follows it once it can.',
+                  ),
+                ),
+              Field(_label, 'Name', required: true),
+              section('Prices', [
+                ListenableBuilder(
+                  listenable: _markup,
+                  builder: (_, _) => Field(
+                    _markup,
+                    'Markup in percent',
+                    help: _example,
+                    keyboard: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                    validator: (v) => _parsePercent(v) == null ? 'Enter a number from -90 to 500' : null,
+                  ),
+                ),
+              ]),
+              section('New listings', [
+                _choice(
+                  'When you add an item, $_name is',
+                  _newItems,
+                  const [NewItems.last, NewItems.always, NewItems.never],
+                  (v) => switch (v) {
+                    NewItems.always => 'Always on',
+                    NewItems.never => 'Always off',
+                    _ => 'As it was for the last item',
+                  },
+                  (v) => _newItems = v,
+                ),
+                _toggle(
+                  'Also list items from your other marketplaces',
+                  'Everything that is live elsewhere, such as an import, goes up here too, a few a day',
+                  _fromOthers,
+                  (v) => _fromOthers = v,
+                ),
+                ListenableBuilder(
+                  listenable: _perDay,
+                  builder: (_, _) => Field(
+                    _perDay,
+                    'New listings a day, at most',
+                    required: true,
+                    help: _pace,
+                    keyboard: TextInputType.number,
+                    validator: (v) => _parsePerDay(v) == null ? 'Enter a whole number from 1 to 250' : null,
+                  ),
+                ),
+                Row(
+                  spacing: 16,
+                  children: [
+                    Expanded(child: _hour('Between', _from, (v) => _from = v)),
+                    Expanded(child: _hour('and', _to, (v) => _to = v)),
+                  ],
+                ),
+              ]),
+              section('Checking $_name', [
+                _number(
+                  'Check for sales',
+                  _sales,
+                  _api ? [5, 10, 30, 60] : [120, 240, 480, 1440],
+                  _every,
+                  (v) => _sales = v,
+                ),
+                _number('Import new listings', _import, [0, 360, 720, 1440, 10080], _every, (v) => _import = v),
+                if (!_api) ...[
+                  if (widget.account.importProgress?.importing ?? false)
+                    _number(
+                      'First import',
+                      _importPerDay,
+                      [250, 500, 1000],
+                      (n) => 'Up to $n more listings a day',
+                      (v) => _importPerDay = v,
+                    ),
+                  _toggle('Pause overnight', _quietHours, _quiet, (v) => _quiet = v),
+                ],
+              ]),
+              const SizedBox(height: 24),
+              if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 16), child: ErrorNote(_error!)),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton(onPressed: _busy ? null : _save, child: Text(_busy ? 'Saving…' : 'Save')),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  String get _quietHours {
+    final set = widget.account.settings['quietHours'] as Map?;
+    return 'No visits from ${_clock((set?['from'] ?? 23) as int)} to ${_clock((set?['to'] ?? 7) as int)}, except when you ask';
+  }
+}

@@ -163,6 +163,16 @@ class _ItemView extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final hasLive = item.listings.any((l) => isLive(l.status) && l.delistRequestedAt == null);
     final sellable = item.status == ItemStatus.active || item.status == ItemStatus.draft;
+    // Where it is meant to go but isn't yet.
+    final planned = item.marketplaces.where(
+      (m) =>
+          m.enabled &&
+          switch (m.state) {
+            ItemMarketplaceState.listed || ItemMarketplaceState.wasListed || ItemMarketplaceState.off => false,
+            ItemMarketplaceState.notForSale => item.status == ItemStatus.draft,
+            _ => true,
+          },
+    );
     final gallery = _Gallery(photos: item.photos, title: item.title);
     final details = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -204,7 +214,7 @@ class _ItemView extends ConsumerWidget {
           ],
         ),
         const SectionTitle('Listings'),
-        if (item.listings.isEmpty)
+        if (item.listings.isEmpty && planned.isEmpty)
           Text(
             'Not listed on a connected marketplace. When an import finds it, link it under Review.',
             style: context.text.bodyMedium?.copyWith(color: context.colors.onSurfaceVariant),
@@ -222,6 +232,7 @@ class _ItemView extends ConsumerWidget {
                     if (context.mounted) showMessage(context, 'Unlinked. The listing is back in Review.');
                   }),
                 ),
+              for (final m in planned) _PlannedRow(item: item, choice: m),
             ],
           ),
         if (item.sales.isNotEmpty) ...[
@@ -433,6 +444,76 @@ class _ListingRow extends ConsumerWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// A marketplace the item is switched on for, before it is listed there.
+class _PlannedRow extends ConsumerWidget {
+  const _PlannedRow({required this.item, required this.choice});
+  final ItemDetail item;
+  final ItemMarketplace choice;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final marketplaces = ref.watch(marketplacesProvider).value;
+    final name = marketplaceName(choice.marketplace);
+    final able = marketplaces == null || canPost(marketplaces.where((m) => m.id == choice.marketplace).firstOrNull);
+    final failed = choice.state == ItemMarketplaceState.failed;
+    final (label, detail) = switch (choice.state) {
+      ItemMarketplaceState.needsPrice => ('Needs a price', null),
+      ItemMarketplaceState.needsPhoto => ('Needs a photo', null),
+      ItemMarketplaceState.notForSale => ('Not for sale yet', null),
+      ItemMarketplaceState.inReview => ('Waiting for you', 'A listing there may be this item. Check it under Review.'),
+      ItemMarketplaceState.failed => ("Couldn't be listed", choice.error),
+      _ when !able => ('Not listed', "OpenVend can't list on $name yet."),
+      _ => ('Waiting to be listed', null),
+    };
+    return ListTile(
+      contentPadding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+      title: Text(choice.label),
+      subtitle: Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 4,
+          children: [
+            Wrap(
+              spacing: 14,
+              runSpacing: 4,
+              children: [
+                StatusDot(color: failed ? context.stickers.sold : context.stickers.pending, label: label),
+                if (choice.priceCents != null) Text(money(choice.priceCents, item.currency)),
+              ],
+            ),
+            if (detail != null) Text(detail),
+          ],
+        ),
+      ),
+      trailing: failed
+          ? TextButton(
+              onPressed: () => attempt(context, () async {
+                await ref
+                    .read(apiProvider)
+                    .items
+                    .updateItem(
+                      id: item.id,
+                      body: ItemPatch(
+                        marketplaces: [
+                          MarketplaceChoice(
+                            accountId: choice.accountId,
+                            enabled: true,
+                            priceCents: (value: choice.ownPriceCents),
+                          ),
+                        ],
+                      ),
+                    );
+                refreshInventory(ref.invalidate);
+                if (context.mounted) showMessage(context, 'OpenVend tries $name again.');
+              }),
+              child: const Text('Try again'),
+            )
+          : null,
     );
   }
 }

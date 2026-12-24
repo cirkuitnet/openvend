@@ -1,6 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -148,6 +147,12 @@ class _AccountCard extends ConsumerWidget {
     });
   }
 
+  String _waiting(Posting p, String name) {
+    final items = '${plural(p.waiting, 'item')} waiting to be listed here';
+    if (!canPost(marketplace)) return "$items. OpenVend can't list on $name yet.";
+    return ['$items, up to ${p.postsPerDay} a day', if (p.doneAt != null) 'Done ${dayFromNow(p.doneAt!)}'].join('. ');
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final api = ref.read(apiProvider).accounts;
@@ -181,13 +186,6 @@ class _AccountCard extends ConsumerWidget {
                     onPressed: () => menu.isOpen ? menu.close() : menu.open(),
                   ),
                   menuChildren: [
-                    MenuItemButton(
-                      onPressed: () => showDialog<void>(
-                        context: context,
-                        builder: (_) => _AccountSettingsDialog(account: account, marketplace: marketplace),
-                      ),
-                      child: const Text('Name and schedule'),
-                    ),
                     MenuItemButton(
                       onPressed: () => showDialog<void>(context: context, builder: (_) => _ImportsDialog(account)),
                       child: const Text('Past imports'),
@@ -231,6 +229,11 @@ class _AccountCard extends ConsumerWidget {
                 ),
               ),
             if (account.importProgress case final progress?) ImportProgressView(account, progress),
+            if (account.posting.waiting > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 12, right: 8),
+                child: Text(_waiting(account.posting, name), style: context.text.bodyMedium),
+              ),
             const SizedBox(height: 14),
             Wrap(
               spacing: 8,
@@ -280,6 +283,10 @@ class _AccountCard extends ConsumerWidget {
                     ),
                   ),
                 ],
+                OutlinedButton(
+                  onPressed: () => context.go('/marketplaces/${account.id}'),
+                  child: const Text('Settings'),
+                ),
               ],
             ),
             if (connected && marketplace?.executor == Executor.worker) _WorkerHint(account),
@@ -317,117 +324,6 @@ class _WorkerHint extends ConsumerWidget {
         ),
         style: context.text.bodySmall,
       ),
-    );
-  }
-}
-
-class _AccountSettingsDialog extends ConsumerStatefulWidget {
-  const _AccountSettingsDialog({required this.account, required this.marketplace});
-  final Account account;
-  final Marketplace? marketplace;
-
-  @override
-  ConsumerState<_AccountSettingsDialog> createState() => _AccountSettingsDialogState();
-}
-
-class _AccountSettingsDialogState extends ConsumerState<_AccountSettingsDialog> {
-  late final _label = TextEditingController(text: widget.account.label);
-  late int _sales = _setting('salesPollMinutes') ?? widget.marketplace?.salesPollMinutes.toInt() ?? 10;
-  late int _import = _setting('importPollMinutes') ?? widget.marketplace?.importPollMinutes.toInt() ?? 360;
-
-  late int _perDay = _setting('listingsPerDay') ?? 500;
-  late bool _quiet =
-      !widget.account.settings.containsKey('quietHours') || widget.account.settings['quietHours'] != null;
-
-  late final bool _wasQuiet = _quiet;
-
-  String get _quietHours {
-    final set = widget.account.settings['quietHours'] as Map?;
-    String clock(Object? hour) => DateFormat.j().format(DateTime(2000, 1, 1, hour! as int));
-    return 'No visits from ${clock(set?['from'] ?? 23)} to ${clock(set?['to'] ?? 7)}, except when you ask';
-  }
-
-  int? _setting(String key) => (widget.account.settings[key] as num?)?.toInt();
-
-  @override
-  void dispose() {
-    _label.dispose();
-    super.dispose();
-  }
-
-  static String _every(int minutes) => minutes == 0
-      ? 'Only when I ask'
-      : minutes % 1440 == 0
-      ? 'Every ${minutes == 1440 ? 'day' : '${minutes ~/ 1440} days'}'
-      : minutes % 60 == 0
-      ? 'Every ${minutes == 60 ? 'hour' : '${minutes ~/ 60} hours'}'
-      : 'Every $minutes minutes';
-
-  Widget _interval(
-    String label,
-    int value,
-    List<int> options,
-    void Function(int) onChanged, [
-    String Function(int) describe = _every,
-  ]) => DropdownButtonFormField<int>(
-    initialValue: value,
-    decoration: InputDecoration(labelText: label),
-    items: [
-      for (final m in ({...options, value}.toList()..sort())) DropdownMenuItem(value: m, child: Text(describe(m))),
-    ],
-    onChanged: (v) => setState(() => onChanged(v!)),
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    // Checking a website too often looks like a bot; only offer API marketplaces short gaps.
-    final api = widget.marketplace?.executor != Executor.worker;
-    return FormDialog<void>(
-      title: 'Name and schedule',
-      submitLabel: 'Save',
-      onSubmit: () async {
-        await ref
-            .read(apiProvider)
-            .accounts
-            .updateAccount(
-              id: widget.account.id,
-              body: UpdateAccountRequest(
-                label: _label.text.trim(),
-                settings: UpdateAccountRequestSettings(
-                  salesPollMinutes: _sales,
-                  importPollMinutes: _import,
-                  listingsPerDay: api ? null : _perDay,
-                  // Only when switched: someone may have set other hours through the API.
-                  quietHours: api || _quiet == _wasQuiet
-                      ? null
-                      : (value: _quiet ? const UpdateAccountRequestSettingsQuietHours(from: 23, to: 7) : null),
-                ),
-              ),
-            );
-        ref.invalidate(accountsProvider);
-      },
-      children: [
-        Field(_label, 'Name', required: true),
-        _interval('Check for sales', _sales, api ? [5, 10, 30, 60] : [120, 240, 480, 1440], (v) => _sales = v),
-        _interval('Import new listings', _import, [0, 360, 720, 1440, 10080], (v) => _import = v),
-        if (!api) ...[
-          if (widget.account.importProgress?.importing ?? false)
-            _interval(
-              'First import',
-              _perDay,
-              [250, 500, 1000],
-              (v) => _perDay = v,
-              (n) => 'Up to $n more listings a day',
-            ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Pause overnight'),
-            subtitle: Text(_quietHours),
-            value: _quiet,
-            onChanged: (v) => setState(() => _quiet = v),
-          ),
-        ],
-      ],
     );
   }
 }

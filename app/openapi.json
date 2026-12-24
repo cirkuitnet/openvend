@@ -63,6 +63,37 @@
           "archived"
         ]
       },
+      "NewItems": {
+        "type": "string",
+        "enum": [
+          "last",
+          "always",
+          "never"
+        ]
+      },
+      "MarketplaceChoice": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "priceCents": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "accountId",
+          "enabled"
+        ]
+      },
       "ItemFields": {
         "type": "object",
         "properties": {
@@ -142,6 +173,13 @@
                 "$ref": "#/components/schemas/ItemStatus"
               }
             ]
+          },
+          "marketplaces": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarketplaceChoice"
+            }
           }
         },
         "required": [
@@ -227,6 +265,13 @@
                 "$ref": "#/components/schemas/ItemStatus"
               }
             ]
+          },
+          "marketplaces": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarketplaceChoice"
+            }
           }
         }
       },
@@ -549,6 +594,68 @@
           "soldAt"
         ]
       },
+      "ItemMarketplaceState": {
+        "type": "string",
+        "enum": [
+          "off",
+          "waiting",
+          "not_for_sale",
+          "needs_price",
+          "needs_photo",
+          "in_review",
+          "failed",
+          "listed",
+          "was_listed"
+        ]
+      },
+      "ItemMarketplace": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "marketplace": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ItemMarketplaceState"
+          },
+          "ownPriceCents": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "priceCents": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "marketplace",
+          "label",
+          "enabled",
+          "state",
+          "ownPriceCents",
+          "priceCents",
+          "error"
+        ]
+      },
       "Sale": {
         "type": "object",
         "properties": {
@@ -627,6 +734,67 @@
           "awaitingPayment",
           "soldAt",
           "cancelledAt"
+        ]
+      },
+      "Posting": {
+        "type": "object",
+        "properties": {
+          "markupPercent": {
+            "type": "number"
+          },
+          "newItems": {
+            "$ref": "#/components/schemas/NewItems"
+          },
+          "onForNewItems": {
+            "type": "boolean"
+          },
+          "listFromOthers": {
+            "type": "boolean"
+          },
+          "postsPerDay": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "postHoursFrom": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "postHoursTo": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "waiting": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "nextAt": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "doneAt": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          }
+        },
+        "required": [
+          "markupPercent",
+          "newItems",
+          "onForNewItems",
+          "listFromOthers",
+          "postsPerDay",
+          "postHoursFrom",
+          "postHoursTo",
+          "waiting",
+          "nextAt",
+          "doneAt"
         ]
       },
       "Account": {
@@ -737,6 +905,9 @@
               "photosDoneAt"
             ]
           },
+          "posting": {
+            "$ref": "#/components/schemas/Posting"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -756,6 +927,7 @@
           "lastImportAt",
           "listingEstimate",
           "importProgress",
+          "posting",
           "createdAt"
         ]
       },
@@ -1359,6 +1531,12 @@
             "items": {
               "$ref": "#/components/schemas/Sale"
             }
+          },
+          "marketplaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemMarketplace"
+            }
           }
         },
         "required": [
@@ -1382,7 +1560,8 @@
           "updatedAt",
           "photos",
           "listings",
-          "sales"
+          "sales",
+          "marketplaces"
         ]
       },
       "Tag": {
@@ -3391,7 +3570,7 @@
         "tags": [
           "accounts"
         ],
-        "description": "Rename, pause or resume an account (resume after clearing a checkpoint), or change its polling pace.",
+        "description": "Rename, pause or resume an account (resume after clearing a checkpoint), or change its settings.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3431,6 +3610,45 @@
                       },
                       "quietHours": {
                         "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "from": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 23
+                          },
+                          "to": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 23
+                          }
+                        },
+                        "required": [
+                          "from",
+                          "to"
+                        ]
+                      },
+                      "markupPercent": {
+                        "type": "number",
+                        "minimum": -90,
+                        "maximum": 500
+                      },
+                      "newItems": {
+                        "allOf": [
+                          {
+                            "$ref": "#/components/schemas/NewItems"
+                          }
+                        ]
+                      },
+                      "listFromOthers": {
+                        "type": "boolean"
+                      },
+                      "postsPerDay": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 250
+                      },
+                      "postHours": {
                         "type": "object",
                         "properties": {
                           "from": {
@@ -4032,7 +4250,8 @@
                             "enum": [
                               "import_listings",
                               "check_sales",
-                              "delist"
+                              "delist",
+                              "post_listing"
                             ]
                           }
                         }
@@ -4075,7 +4294,8 @@
                       "enum": [
                         "import_listings",
                         "check_sales",
-                        "delist"
+                        "delist",
+                        "post_listing"
                       ]
                     },
                     "marketplace": {

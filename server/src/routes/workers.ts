@@ -1,4 +1,4 @@
-import { ClaimRequest, ClaimedJob, CompleteRequest, FailRequest, HeartbeatRequest, ProgressRequest } from '@openvend/contract';
+import { AdapterError, ClaimRequest, ClaimedJob, CompleteRequest, FailRequest, HeartbeatRequest, ProgressRequest } from '@openvend/contract';
 import type { FastifyPluginAsyncZod, ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Services } from '../app.js';
@@ -160,7 +160,15 @@ export const workerRoutes =
               quietAccountIds: await quietAccounts(),
             });
             if (job) {
-              const payload = await jobs.hydratePayload(job);
+              let payload: ClaimedJob['payload'];
+              try {
+                payload = await jobs.hydratePayload(job);
+              } catch (err) {
+                // No longer needed since it was queued. On to the next one.
+                if (!(err instanceof AdapterError)) throw err;
+                await jobs.fail(job, owner(worker.id), err.toJobError());
+                continue;
+              }
               return {
                 id: job.id,
                 type: job.type as ClaimedJob['type'],

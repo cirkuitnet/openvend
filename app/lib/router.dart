@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'admin/account_page.dart';
 import 'admin/activity_page.dart';
+import 'admin/marketplace_settings_page.dart';
 import 'admin/marketplaces_page.dart';
 import 'admin/users_page.dart';
 import 'admin/workers_page.dart';
@@ -91,7 +92,16 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           tab('/review', const ReviewPage()),
           tab('/alerts', const AlertsPage()),
-          tab('/marketplaces', const MarketplacesPage()),
+          tab(
+            '/marketplaces',
+            const MarketplacesPage(),
+            routes: [
+              GoRoute(
+                path: ':id',
+                builder: (_, state) => MarketplaceSettingsLoader(id: state.pathParameters['id']!),
+              ),
+            ],
+          ),
           tab('/activity', const ActivityPage()),
           tab('/workers', const WorkersPage()),
           tab('/users', const UsersPage()),

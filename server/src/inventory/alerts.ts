@@ -19,6 +19,8 @@ export type AlertKind =
   | 'sale_cancelled'
   /** A live listing points at an item OpenVend thinks is sold. */
   | 'listing_for_sold_item'
+  /** An item couldn't be listed on a marketplace. */
+  | 'post_failed'
   | 'job_failed';
 
 export interface AlertSpec {

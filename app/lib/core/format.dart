@@ -69,6 +69,16 @@ String marketplaceName(String? id) => switch (id) {
   _ => '${id[0].toUpperCase()}${id.substring(1)}',
 };
 
+/// What an account is called on screen: its marketplace, or its own name when there are more there.
+String accountName(Iterable<Account> all, {required String id, required String marketplace, required String label}) =>
+    all.any((a) => a.marketplace == marketplace && a.id != id) ? label : marketplaceName(marketplace);
+
+/// A price plus a markup, rounded like the server does.
+int? markedUp(int? cents, num percent) => cents == null ? null : (cents * (100 + percent) / 100).round();
+
+/// "10", "12.5"
+String percent(num n) => n == n.roundToDouble() ? '${n.round()}' : '$n';
+
 String itemStatusLabel(ItemStatus s) => switch (s) {
   ItemStatus.draft => 'Draft',
   ItemStatus.active => 'For sale',

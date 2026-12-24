@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CHOICE_STATES, type Choice, type PostingSettings, onForNewItems, postingSettings, priceOn } from '../inventory/posting.js';
 import type { Account, Alert, Item, Job, Listing, Photo, SaleEvent, Worker } from '../db/schema.js';
 
 // `.meta({ id })` names a schema in the OpenAPI spec; the app's Dart classes take these names.
@@ -134,6 +135,30 @@ export const toListingDto = (l: Listing): z.infer<typeof ListingDto> => ({
   soldAt: iso(l.sold_at),
 });
 
+export const ItemMarketplaceDto = z.object({
+  accountId: z.uuid(),
+  marketplace: z.string(),
+  label: z.string(),
+  enabled: z.boolean(),
+  state: z.enum(CHOICE_STATES).meta({ id: 'ItemMarketplaceState' }),
+  /** Set for this marketplace by a person. Null: follows the item's price. */
+  ownPriceCents: z.number().int().nullable(),
+  /** What it costs there: its own price, or the item's plus the markup. */
+  priceCents: z.number().int().nullable(),
+  /** Why listing it failed. */
+  error: z.string().nullable(),
+}).meta({ id: 'ItemMarketplace' });
+export const toItemMarketplaceDto = (item: Item, c: Choice & { account: Account }): z.infer<typeof ItemMarketplaceDto> => ({
+  accountId: c.account.id,
+  marketplace: c.account.marketplace,
+  label: c.account.label,
+  enabled: c.enabled,
+  state: c.state,
+  ownPriceCents: c.ownPriceCents,
+  priceCents: priceOn(item, c, c.account),
+  error: c.postError,
+});
+
 export const SaleDto = z.object({
   id: z.uuid(),
   itemId: z.uuid().nullable(),
@@ -185,6 +210,31 @@ export const ImportProgressDto = z.object({
 });
 export type ImportProgress = z.infer<typeof ImportProgressDto>;
 
+export const HoursDto = z.object({ from: z.number().int().min(0).max(23), to: z.number().int().min(0).max(23) });
+
+export const NewItemsDto = z.enum(['last', 'always', 'never']).meta({ id: 'NewItems' });
+
+/** How items get listed on an account. */
+export const PostingDto = z.object({
+  markupPercent: z.number(),
+  newItems: NewItemsDto,
+  /** Whether an item someone adds now starts out switched on. */
+  onForNewItems: z.boolean(),
+  listFromOthers: z.boolean(),
+  postsPerDay: z.number().int(),
+  postHoursFrom: z.number().int(),
+  postHoursTo: z.number().int(),
+  /** Items in line, when the next goes up and when the last one should. */
+  waiting: z.number().int(),
+  nextAt: nullableDate,
+  doneAt: nullableDate,
+}).meta({ id: 'Posting' });
+export interface PostingQueue {
+  waiting: number;
+  nextAt: Date | null;
+  doneAt: Date | null;
+}
+
 export const AccountDto = z.object({
   id: z.uuid(),
   marketplace: z.string(),
@@ -201,9 +251,26 @@ export const AccountDto = z.object({
   listingEstimate: z.number().int().nullable(),
   /** The first import on a marketplace that is read slowly. Null when there is none, or it is done. */
   importProgress: ImportProgressDto.nullable(),
+  posting: PostingDto,
   createdAt: date,
 }).meta({ id: 'Account' });
-export const toAccountDto = (a: Account, importProgress: ImportProgress | null = null): z.infer<typeof AccountDto> => ({
+const toPostingDto = (a: Account, queue: PostingQueue): z.infer<typeof PostingDto> => {
+  const { postHours, ...settings }: PostingSettings = postingSettings(a);
+  return {
+    ...settings,
+    postHoursFrom: postHours.from,
+    postHoursTo: postHours.to,
+    onForNewItems: onForNewItems(a),
+    waiting: queue.waiting,
+    nextAt: iso(queue.nextAt),
+    doneAt: iso(queue.doneAt),
+  };
+};
+export const toAccountDto = (
+  a: Account,
+  importProgress: ImportProgress | null = null,
+  queue: PostingQueue = { waiting: 0, nextAt: null, doneAt: null },
+): z.infer<typeof AccountDto> => ({
   id: a.id,
   marketplace: a.marketplace,
   label: a.label,
@@ -216,6 +283,7 @@ export const toAccountDto = (a: Account, importProgress: ImportProgress | null =
   lastImportAt: iso(a.last_import_at),
   listingEstimate: a.listing_estimate,
   importProgress,
+  posting: toPostingDto(a, queue),
   createdAt: a.created_at.toISOString(),
 });
 
