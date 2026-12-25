@@ -81,7 +81,20 @@ function named(aspect: EbayAspect, text: string): string | undefined {
   return whole.length === 1 ? whole[0] : undefined;
 }
 
-function sizeFor(aspect: EbayAspect, size: string): string | undefined {
+/** How people write the sizes eBay has as letters. */
+const SIZES: [RegExp, string][] = [
+  [/^(extra|x)[ -]?small$/, 'XS'],
+  [/^small$/, 'S'],
+  [/^med(ium)?$/, 'M'],
+  [/^large$/, 'L'],
+  [/^(extra|x)[ -]?large$/, 'XL'],
+  [/^(2|double|xx)[ -]?(x|xl|large|x-?large)$|^xxl$/, '2XL'],
+  [/^(3|triple|xxx)[ -]?(x|xl|large|x-?large)$|^xxxl$/, '3XL'],
+];
+
+function sizeFor(aspect: EbayAspect, said: string): string | undefined {
+  const letters = SIZES.find(([re]) => re.test(said.toLowerCase()))?.[1];
+  const size = letters && aspect.values.includes(letters) ? letters : said;
   const same = aspect.values.find((v) => plain(v) === plain(size));
   return same ?? named(aspect, size) ?? (aspect.freeText ? size : undefined);
 }

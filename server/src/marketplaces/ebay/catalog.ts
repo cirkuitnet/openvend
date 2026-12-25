@@ -125,6 +125,9 @@ export class EbayCatalog {
       ),
     ]);
     const policy = policies.itemConditionPolicies?.[0];
+    // Only clothes and shoes are made for someone. eBay calls their sizes free text, but since
+    // August 2026 it blocks listings with one that isn't on its list.
+    const worn = (aspects.aspects ?? []).some((a) => a.localizedAspectName === 'Department');
     return {
       conditionRequired: policy?.itemConditionRequired ?? false,
       conditions: (policy?.itemConditions ?? []).flatMap((c) =>
@@ -136,9 +139,10 @@ export class EbayCatalog {
       aspects: (aspects.aspects ?? []).flatMap((a) => {
         if (!a.localizedAspectName) return [];
         const c = a.aspectConstraint ?? {};
-        const freeText = c.aspectMode !== 'SELECTION_ONLY';
         // eBay escapes some of these for HTML, like "&amp; Other Stories".
         const values = (a.aspectValues ?? []).flatMap((v) => v.localizedValue?.replaceAll('&amp;', '&') ?? []);
+        const fixedSize = worn && values.length > 0 && /^(US Shoe )?Size$/.test(a.localizedAspectName);
+        const freeText = c.aspectMode !== 'SELECTION_ONLY' && !fixedSize;
         return {
           name: a.localizedAspectName,
           required: c.aspectRequired ?? false,

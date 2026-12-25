@@ -178,6 +178,9 @@ What nobody filled in, OpenVend takes from the item's own fields and eBay's cate
 when the item goes up. If eBay requires something neither one says, the item isn't listed and an
 alert names what is missing.
 
+Clothes and shoes need a size from eBay's own list, because eBay blocks listings with any other. The usual
+spellings are matched ("medium" becomes M); for the rest, someone picks one.
+
 Listings are Buy It Now and stay up until they sell or are ended. Up to 24 photos go along, resized
 and without their metadata, such as where they were taken. When and how many go up is described
 under "Putting items up" in [architecture.md](architecture.md).

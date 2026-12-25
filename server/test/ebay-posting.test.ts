@@ -72,7 +72,7 @@ beforeEach(async () => {
             aspect('Brand', ['&amp; Other Stories', 'Pendleton', 'Patagonia'], { required: true }),
             aspect('Size Type', ['Regular', 'Plus'], { required: true, mode: 'SELECTION_ONLY' }),
             aspect('Department', ['Women', 'Men'], { required: true }),
-            aspect('Size', ['S', 'M', 'L'], { required: true, mode: 'SELECTION_ONLY' }),
+            aspect('Size', ['S', 'M', 'L'], { required: true }),
             aspect('Color', ['Blue', 'Light Blue', 'Gray'], { multi: true }),
             aspect('Season', ['Winter']),
           ],
@@ -104,7 +104,7 @@ const call = async (method: 'GET' | 'POST' | 'PATCH', path: string, payload?: ob
   expect(res.statusCode, res.body).toBe(200);
   return res.json();
 };
-const COAT = { title: 'Pendleton Wool Coat Light Blue', description: 'Warm & cosy.\n\nNo <holes>.', priceCents: 6550, brand: 'pendleton', size: 'm', condition: 'Used - Like New', sku: 'OV-7' };
+const COAT = { title: 'Pendleton Wool Coat Light Blue', description: 'Warm & cosy.\n\nNo <holes>.', priceCents: 6550, brand: 'pendleton', size: 'medium', condition: 'Used - Like New', sku: 'OV-7' };
 async function add(details: object | undefined, fields: object = {}): Promise<string> {
   const { id } = await call('POST', '/items', { ...COAT, ...fields, marketplaces: [{ accountId: ebay, enabled: true, ...(details ? { details } : {}) }] });
   const p = await t.db.insertInto('photo').values({ item_id: id, storage_key: `items/${id}/1.png` }).returning('storage_key').executeTakeFirstOrThrow();
