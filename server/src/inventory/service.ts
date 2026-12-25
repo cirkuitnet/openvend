@@ -10,7 +10,7 @@ import { type Database, json } from '../db/index.js';
 import type { Account, Item, ItemUpdate, Job, Listing, SaleSource } from '../db/schema.js';
 import { type JobQueue, mayHaveActed } from '../jobs/queue.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
-import { listingReviewed, raiseAlert, resolveAlerts } from './alerts.js';
+import { listingReviewed, postTurnedUp, raiseAlert, resolveAlerts } from './alerts.js';
 import { takesDown } from './take-down.js';
 import { htmlToText } from '../lib/text.js';
 
@@ -654,6 +654,7 @@ export class InventoryService {
       await this.fillMissingFromListing(trx, itemId, listing.data as Partial<ExternalListing>, listing);
       await this.afterLink(trx, listing, item.status);
       await listingReviewed(trx, listing);
+      if (listing.status !== 'ended') await postTurnedUp(trx, itemId, listing.account_id);
       return listing;
     });
   }

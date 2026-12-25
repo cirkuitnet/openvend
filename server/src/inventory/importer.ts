@@ -1,7 +1,7 @@
 import type { ExternalListing, ImportListingsResult } from '@openvend/contract';
 import { type Database, json } from '../db/index.js';
 import type { ImportStats, Listing } from '../db/schema.js';
-import { raiseAlert } from './alerts.js';
+import { postTurnedUp, raiseAlert } from './alerts.js';
 import { type MatchableItem, decideMatch } from './matcher.js';
 import type { InventoryService } from './service.js';
 
@@ -236,6 +236,7 @@ export class Importer {
     if (decision.kind === 'link') {
       await trx.insertInto('listing').values({ ...base, item_id: decision.itemId, link_state: 'linked' }).execute();
       stats.linkedBySku++;
+      await postTurnedUp(trx, decision.itemId, accountId);
       await this.inventory.fillMissingFromListing(trx, decision.itemId, ext, base);
       return;
     }

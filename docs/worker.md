@@ -55,8 +55,8 @@ This has only been tested against a stand-in for Facebook.
 
 OpenVend can fill in Facebook's form for a new listing and publish it. Switch it on per account:
 **Marketplaces → Settings → List items on Facebook**. The switch appears once the account's worker is
-new enough. It was built after a look at the real form, but has only been tested against a stand-in for
-Facebook. Try it with a throwaway item first. Posting may draw more attention to an account than reading does.
+new enough. It has put up one real listing so far, and everything else was tested against a stand-in
+for Facebook. Try it with a throwaway item first. Posting may draw more attention to an account than reading does.
 
 - It uses the title, description and price for Facebook where an item has its own, up to 10 photos
   (without the location phones add to them), and a category and condition. Those two come from the

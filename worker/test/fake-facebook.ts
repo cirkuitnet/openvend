@@ -108,8 +108,8 @@ const formPage = (form: FakeFacebook['form']) => `
         return;
       }
       sent.title = $('#title').value; sent.price = $('#price').value; sent.description = $('textarea').value; sent.done = true;
-      await fetch('/api/publish', { method: 'POST', body: JSON.stringify(sent) });
-      location = '/marketplace/you/selling';
+      await fetch('/api/graphql/?publish', { method: 'POST', body: JSON.stringify(sent) }).then((r) => r.text());
+      setTimeout(() => { location = '/marketplace/you/selling'; }, 200);
     };
   </script>`;
 
@@ -137,6 +137,14 @@ export async function fakeFacebook(port = 0): Promise<FakeFacebook> {
         `<h1>Stand-in login page</h1><form method="post" action="/login/"><input name="email" placeholder="Email" autofocus>
          <input name="pass" type="password" placeholder="Password"><button>Log in</button></form>`,
       );
+    }
+    if (url.pathname === '/api/graphql/' && url.searchParams.has('publish')) {
+      const sent = JSON.parse(body) as Record<string, unknown>;
+      fb.published.push(sent);
+      if (fb.form.onPublish) fb.form.onPublish(sent);
+      else fb.listings.unshift({ id: String(7000 + fb.published.length), marketplace_listing_title: sent.title, is_sold: false, is_live: true });
+      // The answer names the new listing, before any list does.
+      return res.end(JSON.stringify({ data: { create: { listing: fb.form.onPublish ? null : fb.listings[0] } } }));
     }
     if (url.pathname === '/api/graphql/' && url.searchParams.has('sold')) {
       const id = url.searchParams.get('sold')!;
@@ -172,13 +180,6 @@ export async function fakeFacebook(port = 0): Promise<FakeFacebook> {
          <script type="application/json">${JSON.stringify({ data: { target: { id: item, ...rest }, related: [other] } })}</script>
          <script>fetch('/api/graphql/?data=' + encodeURIComponent(${JSON.stringify(late)}), { method: 'POST' })</script><div style="height:1500px"></div>`,
       );
-    }
-    if (url.pathname === '/api/publish') {
-      const sent = JSON.parse(body) as Record<string, unknown>;
-      fb.published.push(sent);
-      if (fb.form.onPublish) fb.form.onPublish(sent);
-      else fb.listings.unshift({ id: String(7000 + fb.published.length), marketplace_listing_title: sent.title, is_sold: false, is_live: true });
-      return res.end('{}');
     }
     if (url.pathname === '/marketplace/create/item') return fb.form.goTo ? go(fb.form.goTo) : page(formPage(fb.form));
     if (url.pathname === '/marketplace/you/selling' && fb.sellingPage) return go(fb.sellingPage);

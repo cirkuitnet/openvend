@@ -77,6 +77,18 @@ export async function resolveAlerts(
   await q.execute();
 }
 
+/** An item turned out to be up on an account, so whatever went wrong while posting it is settled. */
+export async function postTurnedUp(db: Database, itemId: string, accountId: string): Promise<void> {
+  await db
+    .updateTable('item_marketplace')
+    .set({ post_error: null, updated_at: new Date() })
+    .where('item_id', '=', itemId)
+    .where('account_id', '=', accountId)
+    .where('post_error', 'is not', null)
+    .execute();
+  await resolveAlerts(db, { kinds: ['post_failed'], itemId, accountId });
+}
+
 /** A listing left the review queue: close its alerts, and the account's when it was the last. */
 export async function listingReviewed(db: Database, listing: { id: string; account_id: string }): Promise<void> {
   await resolveAlerts(db, { kinds: ['unmatched_sale'], listingId: listing.id });

@@ -249,6 +249,23 @@ describe('never a second listing', () => {
     expect((await alerts()).filter((a) => a.kind === 'post_failed')).toEqual([]);
   });
 
+  it('is settled once the listing turns up and someone links it', async () => {
+    const item = await add();
+    const { id } = await nextPost();
+    await publish(id);
+    await fail(id, { acted: true });
+    const { id: listing } = await t.db
+      .insertInto('listing')
+      .values({ account_id: facebook, marketplace: 'facebook', external_id: '8', title: 'Wool coat', status: 'active', link_state: 'review' })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    expect(await posting()).toMatchObject({ hold: 'check' });
+    await call('POST', `/listings/${listing}/link`, { itemId: item });
+    expect((await call('GET', `/items/${item}`)).marketplaces[0]).toMatchObject({ state: 'listed', error: null });
+    expect((await alerts()).filter((a) => a.kind === 'post_failed')).toEqual([]);
+    expect(await posting()).toMatchObject({ hold: 'none' });
+  });
+
   it('editing the item is no answer to whether it is up; "Try again" is', async () => {
     const item = await add();
     const { id } = await nextPost();

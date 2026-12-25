@@ -178,6 +178,8 @@ export class FacebookAdapter implements BrowserAdapter {
     const before = new ListingCollector();
     await recent(before, () => false, true);
     if (named(before).length) throw new AdapterError('unsupported', 'You already have a Facebook listing with this title');
+    // Noted now: what Facebook sends while the form is open includes the new listing.
+    const known = new Set([...before.listings.map((l) => l.externalId), ...(post.knownExternalIds ?? [])]);
 
     // Whatever Facebook says while the form is open.
     const watch = new ListingCollector();
@@ -208,7 +210,6 @@ export class FacebookAdapter implements BrowserAdapter {
       stop();
     }
 
-    const known = new Set([...before.listings.map((l) => l.externalId), ...(post.knownExternalIds ?? [])]);
     for (let look = 1; look <= LOOKS; look++) {
       const after = new ListingCollector();
       const fresh = () => named(after).filter((l) => !known.has(l.externalId));
