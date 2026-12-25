@@ -14,6 +14,7 @@ export 'accounts/models/marketplace.dart';
 export 'accounts/models/marketplace_auth.dart';
 export 'accounts/models/posting.dart';
 export 'accounts/models/posting_hold.dart';
+export 'accounts/models/posting_new_items.dart';
 export 'accounts/models/update_account_request.dart';
 export 'accounts/models/update_account_request_settings.dart';
 export 'accounts/models/update_account_request_settings_ebay.dart';

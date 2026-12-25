@@ -981,6 +981,14 @@
           "autoList": {
             "type": "boolean"
           },
+          "newItems": {
+            "deprecated": true,
+            "type": "string",
+            "enum": [
+              "always",
+              "never"
+            ]
+          },
           "onForNewItems": {
             "type": "boolean"
           },

@@ -262,6 +262,8 @@ export const PostingDto = z.object({
   markupPercent: z.number(),
   /** List items without being asked for each one. */
   autoList: z.boolean(),
+  /** What autoList replaced. Android apps up to 0.1.0 build 4 can't read an account without it. */
+  newItems: z.enum(['always', 'never']).optional().meta({ deprecated: true }),
   /** Whether an item someone adds now starts out switched on. */
   onForNewItems: z.boolean(),
   /** With autoList: someone agreed to also list what is live on another account. */
@@ -328,6 +330,7 @@ const toPostingDto = (a: Account, queue: PostingQueue): z.infer<typeof PostingDt
     postHoursFrom: postHours.from,
     postHoursTo: postHours.to,
     onForNewItems: onForNewItems(a),
+    newItems: onForNewItems(a) ? 'always' : 'never',
     canList: queue.canList,
     hold: queue.hold,
     waiting: queue.waiting,

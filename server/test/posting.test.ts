@@ -149,7 +149,7 @@ describe('the time of the next post', () => {
 
 describe('choosing marketplaces', () => {
   it('starts a new item switched on where items are listed automatically', async () => {
-    expect((await account(ebay)).posting).toMatchObject({ onForNewItems: true, autoList: true, markupPercent: 0, listFromOthers: false, postsPerDay: DEFAULT_POSTING.postsPerDay });
+    expect((await account(ebay)).posting).toMatchObject({ onForNewItems: true, autoList: true, newItems: 'always', markupPercent: 0, listFromOthers: false, postsPerDay: DEFAULT_POSTING.postsPerDay });
     expect((await account(facebook)).posting).toMatchObject({ onForNewItems: false, autoList: false });
     // What someone chose for one item says nothing about the next one.
     await add({ marketplaces: [{ accountId: ebay, enabled: false }] });
