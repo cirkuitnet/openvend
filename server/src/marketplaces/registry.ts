@@ -64,16 +64,16 @@ export class MarketplaceRegistry {
 
 /**
  * Facebook Marketplace runs in the browser worker (worker/src/marketplaces/facebook). Putting
- * listings up (inventory/posting.ts) and taking them down (inventory/take-down.ts) are both off
- * until someone switches them on for an account.
+ * listings up (inventory/posting.ts) is off until someone switches it on for an account. Marking
+ * them sold when the item sells elsewhere (inventory/take-down.ts) is on until switched off.
  */
 export const facebookDescriptor = {
   id: 'facebook',
   displayName: 'Facebook Marketplace',
   executor: 'worker',
   jobTypes: ['import_listings', 'check_sales', 'delist', 'post_listing', 'read_details'],
-  // Slow on purpose: a person checking a few times a day, not a bot.
-  salesPollMinutes: 240,
+  // Reads only the top of the list, and not in the quiet hours.
+  salesPollMinutes: 60,
   importPollMinutes: 1440,
   auth: 'browser_session',
   text: {

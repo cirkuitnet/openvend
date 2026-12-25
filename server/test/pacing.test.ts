@@ -91,14 +91,15 @@ describe('taking listings down', () => {
     return r.status;
   };
 
-  it('is offered only once the worker can do it, and is off until switched on', async () => {
+  it('is offered only once the worker can do it, and is on until switched off', async () => {
     await caps('check_sales');
     expect((await shown()).takeDown).toBeNull();
     await caps('check_sales', 'delist');
-    expect((await shown()).takeDown).toEqual({ enabled: false, perDay: 20 });
+    expect((await shown()).takeDown).toEqual({ enabled: true, perDay: 20 });
+    const patch = (settings: object) => app.inject({ method: 'PATCH', url: `/api/accounts/${accountId}`, headers: user, payload: { settings } });
+    expect((await patch({ takeDown: false })).json().takeDown).toEqual({ enabled: false, perDay: 20 });
     await sell(1);
     expect(await t.db.selectFrom('job').select('id').where('type', '=', 'delist').execute()).toEqual([]);
-    const patch = (settings: object) => app.inject({ method: 'PATCH', url: `/api/accounts/${accountId}`, headers: user, payload: { settings } });
     expect((await patch({ takeDown: true, delistsPerDay: 5 })).json().takeDown).toEqual({ enabled: true, perDay: 5 });
     expect((await patch({ delistsPerDay: 0 })).statusCode).toBe(400);
 

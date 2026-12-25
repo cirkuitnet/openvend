@@ -25,7 +25,7 @@ On a phone you can switch to another app for a login code. The sign-in stays ope
 |---|---|
 | Import listings, detect sales | Yes. Opens "Your listings", scrolls, reads. Clicks nothing. |
 | Copy descriptions, photos and condition | Yes, slowly. Opens each listing once (below). Clicks nothing. |
-| Mark a listing sold when its item sells elsewhere | Off until you switch it on (below). Until then, an alert asks you to do it. |
+| Mark a listing sold when its item sells elsewhere | Yes, unless you switch it off (below). Then an alert asks you to do it. |
 | List items | Off until you switch it on (below). |
 | Delete listings, mark them pending | No. |
 
@@ -81,9 +81,10 @@ failures of any other kind.
 When an item sells on another marketplace, OpenVend can click **Mark as sold** on Facebook for you.
 That hides the listing from buyers. You can undo it on Facebook with **Mark as available**.
 
-Switch it on per account: **Marketplaces → Settings → When an item sells elsewhere**. The switch
-appears once the account's worker is new enough. So far this has only been tested against a stand-in
-for Facebook, and clicking may draw more attention to an account than reading does.
+This is on by default. Switch it off per account: **Marketplaces → Settings → When an item sells
+elsewhere**. It works, and the switch appears, once the account's worker is new enough. So far this
+has only been tested against a stand-in for Facebook, and clicking may draw more attention to an
+account than reading does.
 
 - The worker finds the listing by its id, clicks, and opens the list again to check.
 - It leaves the click to you, with an alert, when two unsold listings have the same title, when the
@@ -98,7 +99,7 @@ for Facebook, and clicking may draw more attention to an account than reading do
 | | Default |
 |---|---|
 | First import | 500 more listings a day, until the end of the list. Each visit is saved as it goes. |
-| Sales check | Every 4 hours, the first 250 listings of the list |
+| Sales check | Every hour, the first 250 listings of the list |
 | Import after that | Once a day, the whole list. This also finds sales further down. |
 | Copying details | Up to 100 listings a day, 10 per visit, 15 to 45 seconds between them. Listings put up or marked sold that day count too. |
 | New listings | At most 10 a day, evenly between 9 AM and 9 PM |

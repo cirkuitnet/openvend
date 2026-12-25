@@ -419,7 +419,7 @@ void main() {
       });
     });
 
-    testWidgets('marking things sold elsewhere is offered where the worker can, and starts off', (t) async {
+    testWidgets('marking things sold elsewhere is offered where the worker can, and can be switched on', (t) async {
       server
         ..on('GET /api/accounts', [
           accountJson({
@@ -443,6 +443,54 @@ void main() {
       await t.pumpAndSettle();
       final settings = (server.sent('PATCH /api/accounts/$accountId')! as Map)['settings'];
       expect(settings, allOf(containsPair('takeDown', true), containsPair('delistsPerDay', 20)));
+    });
+
+    testWidgets('saving sends only the Facebook defaults someone changed', (t) async {
+      server
+        ..on('GET /api/marketplaces', [
+          {
+            'id': 'facebook',
+            'displayName': 'Facebook Marketplace',
+            'executor': 'worker',
+            'auth': 'browser_session',
+            'jobTypes': ['import_listings', 'check_sales', 'delist'],
+            'salesPollMinutes': 60,
+            'importPollMinutes': 1440,
+          },
+        ])
+        ..on('GET /api/accounts', [
+          accountJson({
+            'marketplace': 'facebook',
+            'takeDown': {'enabled': true, 'perDay': 20},
+          }),
+        ])
+        ..on('PATCH /api/accounts/$accountId', accountJson());
+      await t.pumpApp(server, size: const Size(1200, 2000));
+      Future<Map<String, Object?>> save(Future<void> Function() change) async {
+        await t.tap(find.text('Marketplaces').first);
+        await t.pumpAndSettle();
+        await t.tap(find.text('Settings').first);
+        await t.pumpAndSettle();
+        await change();
+        await t.pumpAndSettle();
+        await t.tap(find.text('Save'));
+        await t.pumpAndSettle();
+        return (server.sent('PATCH /api/accounts/$accountId')! as Map)['settings'] as Map<String, Object?>;
+      }
+
+      final untouched = await save(() async => expect(find.text('Every hour'), findsOneWidget));
+      for (final key in ['takeDown', 'salesPollMinutes', 'quietHours']) {
+        expect(untouched, isNot(contains(key)));
+      }
+      final changed = await save(() async {
+        await t.tap(find.widgetWithText(SwitchListTile, 'Mark it sold on Facebook'));
+        await t.tap(find.widgetWithText(SwitchListTile, 'Pause overnight'));
+        await t.tap(find.text('Every hour'));
+        await t.pumpAndSettle();
+        await t.tap(find.text('Every 2 hours').last);
+      });
+      expect(changed, allOf(containsPair('takeDown', false), containsPair('salesPollMinutes', 120)));
+      expect(changed, containsPair('quietHours', null));
     });
 
     testWidgets('shows how far copying the details is, and lets people set the pace', (t) async {
@@ -473,7 +521,7 @@ void main() {
             'executor': 'worker',
             'auth': 'browser_session',
             'jobTypes': ['import_listings', 'read_details'],
-            'salesPollMinutes': 240,
+            'salesPollMinutes': 60,
             'importPollMinutes': 1440,
           },
         ])
@@ -542,7 +590,7 @@ void main() {
       await enter(t, 'New listings a day, at most', '24');
       await t.tap(find.widgetWithText(FilledButton, 'Save'));
       await t.pumpAndSettle();
-      final settings = (server.sent('PATCH /api/accounts/$accountId')! as Map)['settings'] as Map;
+      final settings = (server.sent('PATCH /api/accounts/$accountId')! as Map)['settings'] as Map<String, Object?>;
       expect(settings, containsPair('markupPercent', 12.5));
       expect(settings, containsPair('listFromOthers', true));
       expect(settings, containsPair('postsPerDay', 24));
@@ -763,7 +811,7 @@ void main() {
       await enter(t, 'ZIP or postal code', '46201');
       await t.tap(find.widgetWithText(FilledButton, 'Save'));
       await t.pumpAndSettle();
-      final settings = (server.sent('PATCH /api/accounts/$accountId')! as Map)['settings'] as Map;
+      final settings = (server.sent('PATCH /api/accounts/$accountId')! as Map)['settings'] as Map<String, Object?>;
       expect(settings, containsPair('listItems', true));
       expect(
         settings,
@@ -1252,7 +1300,7 @@ void main() {
       'executor': 'worker',
       'auth': 'browser_session',
       'jobTypes': <Object?>['import_listings'],
-      'salesPollMinutes': 240,
+      'salesPollMinutes': 60,
       'importPollMinutes': 1440,
     };
     final pending = accountJson({

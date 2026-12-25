@@ -221,7 +221,6 @@ describe('sales and delisting', () => {
     t.db.updateTable('marketplace_account').set({ settings: JSON.stringify(value) }).where('id', '=', fb.id).execute();
   beforeEach(async () => {
     await seedWorker(s);
-    await settings({ takeDown: true });
   });
 
   /** One item listed on both eBay and Facebook. */
@@ -345,7 +344,7 @@ describe('sales and delisting', () => {
   });
 
   it('after a hand delist, clears the take-down mark and says to relist only if it came down', async () => {
-    await settings({});
+    await settings({ takeDown: false });
     const { item, fbl } = await crossListed();
     await record(order);
     expect(await listingRow(fbl.id)).toMatchObject({ status: 'active' });
@@ -394,7 +393,7 @@ describe('sales and delisting', () => {
     const sales = async () => (await t.db.selectFrom('sale_event').select('marketplace').orderBy('created_at').execute()).map((x) => x.marketplace);
 
     it("isn't a second sale when a person did it", async () => {
-      await settings({});
+      await settings({ takeDown: false });
       const { item, fbl } = await crossListed();
       await record(order);
       expect(await alerts()).toEqual(['manual_delist']);
@@ -418,7 +417,7 @@ describe('sales and delisting', () => {
     });
 
     it("asks when it can't know: first seen sold after the order fell through", async () => {
-      await settings({});
+      await settings({ takeDown: false });
       const { item, fbl } = await crossListed();
       await record(order);
       await record({ ...order, cancelled: true });
@@ -469,7 +468,7 @@ describe('sales and delisting', () => {
     const alerts = async () => (await t.db.selectFrom('alert').select('kind').execute()).map((a) => a.kind);
 
     it.each([
-      ['nobody switched it on', async () => settings({})],
+      ['someone switched it off', async () => settings({ takeDown: false })],
       ['the worker is an older one', async () => {
         await t.db.deleteFrom('worker').execute();
         await seedWorker(s, ['import_listings', 'check_sales']);

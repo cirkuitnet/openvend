@@ -8,7 +8,7 @@ import { AccountDto, ExecutorDto, HoursDto, IdParams, type ImportProgress, JobDt
 import { resolveAlerts } from '../inventory/alerts.js';
 import { NotFoundError } from '../inventory/service.js';
 import { EbayPostingSettings } from '../marketplaces/ebay/listing.js';
-import { type TakeDownSettings, canChooseTakeDown } from '../inventory/take-down.js';
+import { canChooseTakeDown, takeDownOn } from '../inventory/take-down.js';
 import { ASKED_FOR, afterQuiet, finishDate, nextBatchAt, pacingOf } from '../jobs/pacing.js';
 
 const HOUR_MS = 3600_000;
@@ -125,7 +125,7 @@ export const accountRoutes =
         canChooseTakeDown(db, registry, a),
       ]);
       const takeDown = canTakeDown
-        ? { enabled: (a.settings as TakeDownSettings).takeDown === true, perDay: pacingOf(registry.get(a.marketplace), a)?.delistsPerDay ?? 0 }
+        ? { enabled: takeDownOn(a), perDay: pacingOf(registry.get(a.marketplace), a)?.delistsPerDay ?? 0 }
         : null;
       return toAccountDto(a, progress, queue, takeDown, details?.perDay ?? null);
     };

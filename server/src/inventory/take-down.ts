@@ -6,7 +6,7 @@ import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 
 /** Stored in `marketplace_account.settings`. */
 export interface TakeDownSettings {
-  /** Browser marketplaces: mark a listing sold there when its item sells elsewhere. Off by default. */
+  /** Browser marketplaces: mark a listing sold there when its item sells elsewhere. On unless switched off. */
   takeDown?: boolean;
 }
 
@@ -34,9 +34,11 @@ export async function canChooseTakeDown(db: Database, registry: MarketplaceRegis
   );
 }
 
+export const takeDownOn = (account: Pick<Account, 'settings'>): boolean => (account.settings as TakeDownSettings).takeDown !== false;
+
 /**
  * Does OpenVend take this listing down itself, or ask a person? Through a browser it only marks
- * things sold, so only for what did sell, and only where someone switched it on.
+ * things sold, so only for what did sell, and not where someone switched it off.
  */
 export async function takesDown(
   db: Database,
@@ -47,6 +49,6 @@ export async function takesDown(
   const descriptor = registry.get(account.marketplace);
   if (!descriptor || !registry.supports(account.marketplace, 'delist')) return null;
   if (descriptor.executor === 'server') return descriptor;
-  const on = reason === 'sold_elsewhere' && (account.settings as TakeDownSettings).takeDown === true;
+  const on = reason === 'sold_elsewhere' && takeDownOn(account);
   return on && (await workerCan(db, account, 'delist')) ? descriptor : null;
 }

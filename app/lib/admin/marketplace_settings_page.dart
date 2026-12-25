@@ -73,12 +73,13 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
   late String? _returns = _ebay?['returnPolicyId'] as String?;
   late final _postalCode = TextEditingController(text: _ebay?['postalCode'] as String?);
 
-  late int _sales = _setting('salesPollMinutes') ?? widget.marketplace?.salesPollMinutes.toInt() ?? 10;
+  int get _salesBefore => _setting('salesPollMinutes') ?? widget.marketplace?.salesPollMinutes.toInt() ?? 10;
+  late int _sales = _salesBefore;
   late int _import = _setting('importPollMinutes') ?? widget.marketplace?.importPollMinutes.toInt() ?? 360;
   late int _importPerDay = _setting('listingsPerDay') ?? 500;
-  late bool _quiet =
+  bool get _wasQuiet =>
       !widget.account.settings.containsKey('quietHours') || widget.account.settings['quietHours'] != null;
-  late final bool _wasQuiet = _quiet;
+  late bool _quiet = _wasQuiet;
   late final _takeDown = widget.account.takeDown;
   late bool _markSold = _takeDown?.enabled ?? false;
   late int _takeDownsPerDay = _takeDown?.perDay ?? 20;
@@ -168,11 +169,12 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                 listFromOthers: _fromOthers,
                 postsPerDay: _parsePerDay(_perDay.text),
                 postHours: UpdateAccountRequestSettingsPostHours(from: _from, to: _to),
-                salesPollMinutes: _sales,
+                // Only when changed, so an account nobody set up keeps following the defaults.
+                salesPollMinutes: _sales == _salesBefore ? null : _sales,
                 importPollMinutes: _import,
                 listingsPerDay: _api ? null : _importPerDay,
                 detailsPerDay: _detailsPerDay,
-                takeDown: _takeDown == null ? null : _markSold,
+                takeDown: _markSold == _takeDown?.enabled ? null : _markSold,
                 delistsPerDay: _takeDown == null ? null : _takeDownsPerDay,
                 // Only when switched: someone may have set other hours through the API.
                 quietHours: _api || _quiet == _wasQuiet
@@ -439,7 +441,7 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                 _number(
                   'Check for sales',
                   _sales,
-                  _api ? [5, 10, 30, 60] : [120, 240, 480, 1440],
+                  _api ? [5, 10, 30, 60] : [60, 120, 240, 480, 1440],
                   _every,
                   (v) => _sales = v,
                 ),

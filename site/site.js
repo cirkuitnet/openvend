@@ -8,7 +8,7 @@ const outcomes = {
   facebook: {
     ebay: ['is-ended', 'Ended by OpenVend'],
     facebook: ['is-sold', 'Sold'],
-    story: 'OpenVend sees the sale at its next Facebook check, usually within 4 hours, and ends the eBay listing itself. If it has already sold on eBay too, you get an alert.',
+    story: 'OpenVend sees the sale at its next Facebook check, usually within an hour, and ends the eBay listing itself. If it has already sold on eBay too, you get an alert.',
   },
   ebay: {
     ebay: ['is-sold', 'Sold'],

@@ -18,7 +18,7 @@ List an item once and track it across eBay, Facebook Marketplace, Poshmark, Vint
 | Server: inventory, job queue, worker protocol, REST API | Working, tested |
 | eBay (official API): import, sale detection, delist | Working against mocks; sandbox testing next. Setup: [docs/ebay.md](docs/ebay.md) |
 | Import from marketplaces, with matching to existing items | Working |
-| Facebook Marketplace (browser worker) | Sign-in inside the web app, import and sale detection built, tested against a stand-in only. Listing items and marking them sold are built too, and off by default. Setup: [docs/worker.md](docs/worker.md) |
+| Facebook Marketplace (browser worker) | Sign-in inside the web app, import and sale detection built, tested against a stand-in only. Marking items sold is built too, and on by default. So is listing items, which is off by default. Setup: [docs/worker.md](docs/worker.md) |
 | Web app (Flutter): first-run setup, inventory, import review, alerts, marketplaces, workers, users | Working |
 | Finding dark or blurry photos and likely duplicate items | Working |
 | Optional AI features: listings from photos, text for each marketplace, search in your own words, with OpenAI, Claude or your own model | Working with a self-hosted model. OpenAI and Claude tested against a stand-in only. Setup: [docs/ai.md](docs/ai.md) |
