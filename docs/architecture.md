@@ -116,9 +116,12 @@ A descriptor with `pacing` (Facebook) gets limits. `server/src/jobs/pacing.ts` h
 The rules are in `server/src/inventory/posting.ts`; an adapter only has to implement
 `postListing`. eBay does ([ebay.md](ebay.md#creating-listings)). Each account's settings hold a
 switch for listing at all (`listItems`, on for eBay, elsewhere off unless someone turns it on),
-a markup, whether new items start switched on (by default as for the last item added), whether
-to also list items that are live on another account (off unless someone turns it on), and a
-pace.
+a markup, a pace, and whether to list items automatically (`autoList`, with the same defaults as
+`listItems`). With `autoList` on, items people add start switched on for the account. Items that are
+live on another account, such as an import, are listed there too, but only once a person agreed to it
+(`listFromOthers`), since that can be a whole inventory. The app says how many there are and how long
+it takes when it asks. Switching `autoList` off takes the agreement back. With `autoList` off, someone
+picks the account for each item.
 
 An item goes up on an account when it is switched on there, for sale, and has a price, a photo
 and a title that fits (and a description, unless a person chose it by hand). An imported item

@@ -20,9 +20,12 @@ export interface PostingSettings {
   listItems: boolean;
   /** Added to the item's price, in percent. */
   markupPercent: number;
-  /** Is this account switched on for an item someone adds? `last`: as it was for the one before. */
-  newItems: 'last' | 'always' | 'never';
-  /** Also list items that are live on another account, imported ones above all. */
+  /** List items without being asked for each: an item someone adds starts switched on here. */
+  autoList: boolean;
+  /**
+   * With `autoList`: also items that are live on another account, imported ones above all. A person
+   * has to agree to that once, as it can be a whole inventory.
+   */
   listFromOthers: boolean;
   postsPerDay: number;
   /** Hours of the day, server time, to spread the posts over. From = to: around the clock. */
@@ -35,9 +38,8 @@ export interface PostingSettings {
  */
 const LISTS_BY_DEFAULT: ReadonlySet<string> = new Set(['ebay']);
 
-export const DEFAULT_POSTING: Omit<PostingSettings, 'listItems'> = {
+export const DEFAULT_POSTING: Omit<PostingSettings, 'listItems' | 'autoList'> = {
   markupPercent: 0,
-  newItems: 'last',
   listFromOthers: false,
   postsPerDay: 10,
   postHours: { from: 9, to: 21 },
@@ -45,20 +47,21 @@ export const DEFAULT_POSTING: Omit<PostingSettings, 'listItems'> = {
 
 export function postingSettings(account: Pick<Account, 'marketplace' | 'settings'>): PostingSettings {
   const s = account.settings as Partial<PostingSettings>;
+  const autoList = s.autoList ?? LISTS_BY_DEFAULT.has(account.marketplace);
   return {
     listItems: s.listItems ?? LISTS_BY_DEFAULT.has(account.marketplace),
     markupPercent: s.markupPercent ?? DEFAULT_POSTING.markupPercent,
-    newItems: s.newItems ?? DEFAULT_POSTING.newItems,
-    listFromOthers: s.listFromOthers ?? DEFAULT_POSTING.listFromOthers,
+    autoList,
+    listFromOthers: autoList && (s.listFromOthers ?? DEFAULT_POSTING.listFromOthers),
     postsPerDay: s.postsPerDay ?? DEFAULT_POSTING.postsPerDay,
     postHours: s.postHours ?? DEFAULT_POSTING.postHours,
   };
 }
 
 /** Whether an item someone adds starts out switched on for this account. */
-export function onForNewItems(account: Pick<Account, 'marketplace' | 'settings' | 'last_choice'>): boolean {
-  const { newItems } = postingSettings(account);
-  return newItems === 'last' ? (account.last_choice ?? true) : newItems === 'always';
+export function onForNewItems(account: Pick<Account, 'marketplace' | 'settings'>): boolean {
+  const { listItems, autoList } = postingSettings(account);
+  return listItems && autoList;
 }
 
 /** The item's price on an account. The app shows the same sum while someone types. */
@@ -150,11 +153,14 @@ export class PostingService {
     account: Pick<Account, 'id' | 'marketplace' | 'settings'>,
     copying: string[],
     itemId?: string,
-  ): RawBuilder<Choice & { chosen: boolean; created_at: Date }> {
+  ): RawBuilder<Choice & { chosen: boolean; offered: boolean; created_at: Date }> {
     const auto = postingSettings(account).listFromOthers;
     const titleMax = this.registry.get(account.marketplace)?.text?.titleMax ?? null;
     return sql`
       SELECT i.id AS "itemId", i.created_at, m.item_id IS NOT NULL AS chosen, e.enabled,
+        -- Would go up here if someone agreed to list what is live elsewhere.
+        NOT e.enabled AND m.item_id IS NULL AND elsewhere.item_id IS NOT NULL AND here.item_id IS NULL
+          AND i.status = 'active' AND i.quantity > 0 AS offered,
         m.price_cents AS "ownPriceCents", m.title AS "ownTitle", m.description AS "ownDescription", m.details, m.post_error AS "postError",
         CASE
           WHEN here.live THEN 'listed'
@@ -213,7 +219,7 @@ export class PostingService {
     return out;
   }
 
-  /** Save what a person chose. For an item they are adding, the next one starts out the same. */
+  /** Save what a person chose. */
   async choose(trx: Database, itemId: string, choices: ChoiceInput[], opts: { newItem: boolean }): Promise<void> {
     for (const c of choices) {
       const unclear = !opts.newItem && (await this.unclear(trx, itemId, c.accountId));
@@ -232,9 +238,6 @@ export class PostingService {
         .values({ item_id: itemId, account_id: c.accountId, ...row })
         .onConflict((oc) => oc.columns(['item_id', 'account_id']).doUpdateSet(row))
         .execute();
-      if (opts.newItem) {
-        await trx.updateTable('marketplace_account').set({ last_choice: c.enabled }).where('id', '=', c.accountId).execute();
-      }
       if (!unclear) await resolveAlerts(trx, { kinds: ['post_failed'], itemId, accountId: c.accountId });
     }
   }
@@ -265,8 +268,8 @@ export class PostingService {
 
   /** How many items wait for this account and why, and when the next and the last of them go up. */
   async queueOf(account: Account, now = new Date()) {
-    const { rows } = await sql<{ state: ChoiceState; n: string }>`
-      SELECT state, count(*) AS n FROM (${this.states(account, await this.details.copying())}) s GROUP BY state
+    const { rows } = await sql<{ state: ChoiceState; n: string; offered: string }>`
+      SELECT state, count(*) AS n, count(*) FILTER (WHERE offered) AS offered FROM (${this.states(account, await this.details.copying())}) s GROUP BY state
     `.execute(this.db);
     const count = (...states: ChoiceState[]) => rows.reduce((n, r) => (states.includes(r.state) ? n + Number(r.n) : n), 0);
     const waiting = count('waiting');
@@ -277,6 +280,7 @@ export class PostingService {
       waiting,
       copying: count('copying'),
       incomplete: count('needs_price', 'needs_photo', 'needs_title', 'needs_description'),
+      fromOthers: rows.reduce((n, r) => n + Number(r.offered), 0),
     };
     if (!waiting || hold !== 'none' || !(await this.ready(account))) return { ...counts, nextAt: null, doneAt: null };
     const s = postingSettings(account);

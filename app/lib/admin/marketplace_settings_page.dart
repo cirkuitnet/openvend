@@ -61,7 +61,7 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
   late final _label = TextEditingController(text: widget.account.label);
   late final _markup = TextEditingController(text: percent(_posting.markupPercent));
   late final _perDay = TextEditingController(text: '${_posting.postsPerDay}');
-  late NewItems _newItems = _posting.newItems;
+  late bool _auto = _posting.autoList;
   late bool _fromOthers = _posting.listFromOthers;
   late int _from = _posting.postHoursFrom;
   late int _to = _posting.postHoursTo;
@@ -137,11 +137,34 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
     return n == null || n < 1 || n > 250 ? null : n;
   }
 
+  /// Items for sale on another marketplace can be a whole inventory, so they only go up here once someone agrees.
+  Future<bool?> _askAboutOthers() {
+    final count = _posting.fromOthers;
+    final perDay = _parsePerDay(_perDay.text) ?? _posting.postsPerDay;
+    final days = (count / perDay).ceil();
+    return choose(
+      context,
+      title: 'Also list ${plural(count, 'item')} from your other marketplaces?',
+      message:
+          'They are for sale elsewhere, but not on $_name yet. OpenVend would put them up as real listings, '
+          'at most $perDay a day${days > 1 ? ', so it takes about $days days' : ''}. '
+          'Items you import later go up too.',
+      action: 'List them too',
+      other: 'Only new items',
+    );
+  }
+
   Future<void> _save() async {
     if (_busy) return;
     if (!_form.currentState!.validate()) {
       setState(() => _error = 'Fix the fields marked in red, then save again.');
       return;
+    }
+    final switchedOn = _listItems && _auto && !(_posting.listItems && _posting.autoList);
+    if (_canList && switchedOn && !_fromOthers && _posting.fromOthers > 0) {
+      final too = await _askAboutOthers();
+      if (too == null || !mounted) return;
+      _fromOthers = too;
     }
     setState(() {
       _busy = true;
@@ -168,8 +191,8 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                   _ => null,
                 },
                 markupPercent: _parsePercent(_markup.text) ?? 0,
-                newItems: _newItems,
-                listFromOthers: _fromOthers,
+                autoList: _auto,
+                listFromOthers: _auto && _fromOthers,
                 postsPerDay: _parsePerDay(_perDay.text),
                 postHours: UpdateAccountRequestSettingsPostHours(from: _from, to: _to),
                 // Only when changed, so an account nobody set up keeps following the defaults.
@@ -312,6 +335,25 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
     );
   }
 
+  /// What happens to the items that are for sale elsewhere, and a way to add them later.
+  Widget _others() {
+    final items = plural(_posting.fromOthers, 'item');
+    if (_fromOthers) return Text('$items from your other marketplaces will be listed here too, once you save.');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 8,
+      children: [
+        Text('$items from your other marketplaces ${_posting.fromOthers == 1 ? "isn't" : "aren't"} listed here.'),
+        OutlinedButton(
+          onPressed: () async {
+            if (await _askAboutOthers() == true && mounted) _edit(() => _fromOthers = true);
+          },
+          child: const Text('List them too'),
+        ),
+      ],
+    );
+  }
+
   String get _example {
     final n = _parsePercent(_markup.text);
     return n == null || n == 0
@@ -388,24 +430,21 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                     (v) => _settingUp = _listItems = v,
                   ),
                   if (_listItems && widget.account.marketplace == 'ebay') _policies(),
+                  if (_listItems)
+                    _toggle(
+                      'List items automatically',
+                      'New items start switched on for $_name. Items imported from your other marketplaces are listed '
+                          'here too, a few a day, once you have agreed to it. While this is off, you switch $_name on '
+                          'for each item yourself.',
+                      _auto,
+                      (v) {
+                        _auto = v;
+                        // Switched on again, it asks again.
+                        if (!v) _fromOthers = false;
+                      },
+                    ),
+                  if (_listItems && _auto && _posting.fromOthers > 0) _others(),
                 ],
-                _choice(
-                  'When you add an item, $_name is',
-                  _newItems,
-                  const [NewItems.last, NewItems.always, NewItems.never],
-                  (v) => switch (v) {
-                    NewItems.always => 'Always on',
-                    NewItems.never => 'Always off',
-                    _ => 'As it was for the last item',
-                  },
-                  (v) => _newItems = v,
-                ),
-                _toggle(
-                  'Also list items from your other marketplaces',
-                  'Everything that is live elsewhere, such as an import, goes up here too, a few a day',
-                  _fromOthers,
-                  (v) => _fromOthers = v,
-                ),
                 ListenableBuilder(
                   listenable: _perDay,
                   builder: (_, _) => Field(

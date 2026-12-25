@@ -152,8 +152,6 @@ export interface MarketplaceAccountTable {
   import_scanned: Generated<number>;
   /** How many listings a person says there are, for the time estimate. */
   listing_estimate: number | null;
-  /** Whether the last item added by hand was meant for this account. */
-  last_choice: boolean | null;
   created_at: CreatedAt;
   updated_at: UpdatedAt;
 }

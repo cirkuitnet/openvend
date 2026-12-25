@@ -555,13 +555,13 @@ void main() {
       await t.pumpAndSettle();
       // Explanations open with a tap on their "i", and leave the switch next to them alone.
       final tips = find.byType(InfoTip);
-      final others = find.widgetWithText(SwitchListTile, 'Also list items from your other marketplaces');
-      final about = find.textContaining('Everything that is live elsewhere');
+      final others = find.widgetWithText(SwitchListTile, 'List items automatically');
+      final about = find.textContaining('New items start switched on for eBay');
       expect(about, findsNothing);
       await t.tap(find.descendant(of: others, matching: tips));
       await t.pumpAndSettle();
       expect(about, findsOneWidget);
-      expect(t.widget<SwitchListTile>(others).value, isFalse);
+      expect(t.widget<SwitchListTile>(others).value, isTrue);
       await t.tapAt(const Offset(5, 5));
       await t.pumpAndSettle();
       expect(about, findsNothing);
@@ -583,7 +583,7 @@ void main() {
       await mouse.removePointer();
       await enter(t, 'Markup in percent', '12.5');
       await enter(t, 'New listings a day, at most', '0');
-      await t.tap(find.text('Also list items from your other marketplaces'));
+      await t.tap(find.text('List items automatically'));
       await t.tap(find.widgetWithText(FilledButton, 'Save'));
       await t.pumpAndSettle();
       expect(find.text('Enter a whole number from 1 to 250'), findsOneWidget);
@@ -592,11 +592,61 @@ void main() {
       await t.pumpAndSettle();
       final settings = (server.sent('PATCH /api/accounts/$accountId')! as Map)['settings'] as Map<String, Object?>;
       expect(settings, containsPair('markupPercent', 12.5));
-      expect(settings, containsPair('listFromOthers', true));
+      expect(settings, containsPair('autoList', false));
+      expect(settings, containsPair('listFromOthers', false));
       expect(settings, containsPair('postsPerDay', 24));
-      expect(settings, containsPair('newItems', 'last'));
       expect(settings, containsPair('postHours', {'from': 9, 'to': 21}));
       expect(find.text('Settings saved.'), findsOneWidget);
+    });
+
+    testWidgets('listing automatically asks before items from other marketplaces go up', (t) async {
+      final account = accountJson({
+        'posting': postingJson({'autoList': false, 'onForNewItems': false, 'fromOthers': 1000}),
+      });
+      server
+        ..on('GET /api/accounts', [account])
+        ..on('PATCH /api/accounts/$accountId', account);
+      Future<void> save() async {
+        await t.tap(find.widgetWithText(FilledButton, 'Save'));
+        await t.pumpAndSettle();
+      }
+
+      Future<void> open() async {
+        await t.tap(find.text('Settings').first);
+        await t.pumpAndSettle();
+        await t.tap(find.text('List items automatically'));
+        await t.pumpAndSettle();
+      }
+
+      Map<String, Object?> sent() =>
+          (server.sent('PATCH /api/accounts/$accountId')! as Map)['settings'] as Map<String, Object?>;
+
+      await t.pumpApp(server, size: const Size(1200, 2000));
+      await t.tap(find.text('Marketplaces'));
+      await t.pumpAndSettle();
+      await open();
+      await save();
+      expect(find.text('Also list 1,000 items from your other marketplaces?'), findsOneWidget);
+      expect(find.textContaining('at most 10 a day, so it takes about 100 days'), findsOneWidget);
+      // Closing the question saves nothing.
+      await t.tapAt(const Offset(5, 5));
+      await t.pumpAndSettle();
+      expect(server.calls.where((c) => c.method == 'PATCH'), isEmpty);
+      await save();
+      await t.tap(find.text('Only new items'));
+      await t.pumpAndSettle();
+      expect(sent(), containsPair('autoList', true));
+      expect(sent(), containsPair('listFromOthers', false));
+
+      // Agreeing beforehand, it doesn't ask again.
+      await open();
+      await t.tap(find.text('List them too'));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(FilledButton, 'List them too'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('will be listed here too, once you save'), findsOneWidget);
+      await save();
+      expect(sent(), containsPair('listFromOthers', true));
     });
 
     const form = {

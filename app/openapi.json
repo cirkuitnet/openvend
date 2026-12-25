@@ -98,14 +98,6 @@
           }
         }
       },
-      "NewItems": {
-        "type": "string",
-        "enum": [
-          "last",
-          "always",
-          "never"
-        ]
-      },
       "ItemMissing": {
         "type": "string",
         "enum": [
@@ -986,14 +978,19 @@
           "markupPercent": {
             "type": "number"
           },
-          "newItems": {
-            "$ref": "#/components/schemas/NewItems"
+          "autoList": {
+            "type": "boolean"
           },
           "onForNewItems": {
             "type": "boolean"
           },
           "listFromOthers": {
             "type": "boolean"
+          },
+          "fromOthers": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
           },
           "postsPerDay": {
             "type": "integer",
@@ -1043,9 +1040,10 @@
           "listItems",
           "hold",
           "markupPercent",
-          "newItems",
+          "autoList",
           "onForNewItems",
           "listFromOthers",
+          "fromOthers",
           "postsPerDay",
           "postHoursFrom",
           "postHoursTo",
@@ -4787,12 +4785,8 @@
                         "minimum": -90,
                         "maximum": 500
                       },
-                      "newItems": {
-                        "allOf": [
-                          {
-                            "$ref": "#/components/schemas/NewItems"
-                          }
-                        ]
+                      "autoList": {
+                        "type": "boolean"
                       },
                       "listFromOthers": {
                         "type": "boolean"

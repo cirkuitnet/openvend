@@ -11,25 +11,33 @@ Future<bool> confirm(
   required String message,
   required String action,
   bool destructive = false,
-}) async =>
-    await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 400), child: Text(message)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(
-            style: destructive
-                ? FilledButton.styleFrom(backgroundColor: context.colors.error, foregroundColor: context.colors.onError)
-                : null,
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(action),
-          ),
-        ],
+}) async => await choose(context, title: title, message: message, action: action, destructive: destructive) ?? false;
+
+/// Asks for one of two things. Null when closed without choosing.
+Future<bool?> choose(
+  BuildContext context, {
+  required String title,
+  required String message,
+  required String action,
+  String other = 'Cancel',
+  bool destructive = false,
+}) => showDialog<bool>(
+  context: context,
+  builder: (context) => AlertDialog(
+    title: Text(title),
+    content: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 400), child: Text(message)),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context, false), child: Text(other)),
+      FilledButton(
+        style: destructive
+            ? FilledButton.styleFrom(backgroundColor: context.colors.error, foregroundColor: context.colors.onError)
+            : null,
+        onPressed: () => Navigator.pop(context, true),
+        child: Text(action),
       ),
-    ) ??
-    false;
+    ],
+  ),
+);
 
 /// A small form in a dialog. Stays open with the message when the server refuses.
 /// Pops with what [onSubmit] returns.

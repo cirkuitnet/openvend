@@ -251,8 +251,6 @@ export type ImportProgress = z.infer<typeof ImportProgressDto>;
 
 export const HoursDto = z.object({ from: z.number().int().min(0).max(23), to: z.number().int().min(0).max(23) });
 
-export const NewItemsDto = z.enum(['last', 'always', 'never']).meta({ id: 'NewItems' });
-
 /** How items get listed on an account. */
 export const PostingDto = z.object({
   /** Whether anything can put items up here. No: the marketplace has no adapter for it, or the account's worker is too old. */
@@ -262,10 +260,14 @@ export const PostingDto = z.object({
   /** Why nothing goes up, whatever is in line. */
   hold: z.enum(POSTING_HOLDS).meta({ id: 'PostingHold' }),
   markupPercent: z.number(),
-  newItems: NewItemsDto,
+  /** List items without being asked for each one. */
+  autoList: z.boolean(),
   /** Whether an item someone adds now starts out switched on. */
   onForNewItems: z.boolean(),
+  /** With autoList: someone agreed to also list what is live on another account. */
   listFromOthers: z.boolean(),
+  /** Items live on another account that would go up here if someone agreed to it. */
+  fromOthers: z.number().int(),
   postsPerDay: z.number().int(),
   postHoursFrom: z.number().int(),
   postHoursTo: z.number().int(),
@@ -283,6 +285,7 @@ export interface PostingQueue {
   hold: PostingHold;
   copying: number;
   incomplete: number;
+  fromOthers: number;
   waiting: number;
   nextAt: Date | null;
   doneAt: Date | null;
@@ -330,6 +333,7 @@ const toPostingDto = (a: Account, queue: PostingQueue): z.infer<typeof PostingDt
     waiting: queue.waiting,
     copying: queue.copying,
     incomplete: queue.incomplete,
+    fromOthers: queue.fromOthers,
     nextAt: iso(queue.nextAt),
     doneAt: iso(queue.doneAt),
   };
@@ -337,7 +341,7 @@ const toPostingDto = (a: Account, queue: PostingQueue): z.infer<typeof PostingDt
 export const toAccountDto = (
   a: Account,
   importProgress: ImportProgress | null = null,
-  queue: PostingQueue = { canList: false, hold: 'none', copying: 0, incomplete: 0, waiting: 0, nextAt: null, doneAt: null },
+  queue: PostingQueue = { canList: false, hold: 'none', copying: 0, incomplete: 0, fromOthers: 0, waiting: 0, nextAt: null, doneAt: null },
   takeDown: z.infer<typeof TakeDownDto> | null = null,
   detailsPerDay: number | null = null,
 ): z.infer<typeof AccountDto> => ({

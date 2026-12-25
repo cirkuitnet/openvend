@@ -12,7 +12,6 @@ export 'accounts/models/job.dart';
 export 'accounts/models/job_status.dart';
 export 'accounts/models/marketplace.dart';
 export 'accounts/models/marketplace_auth.dart';
-export 'accounts/models/new_items.dart';
 export 'accounts/models/posting.dart';
 export 'accounts/models/posting_hold.dart';
 export 'accounts/models/update_account_request.dart';

@@ -148,17 +148,16 @@ describe('the time of the next post', () => {
 });
 
 describe('choosing marketplaces', () => {
-  it('remembers what was chosen for the last new item, or does as it is told', async () => {
-    expect((await account(ebay)).posting).toMatchObject({ ...{ onForNewItems: true, newItems: 'last', markupPercent: 0, listFromOthers: false }, postsPerDay: DEFAULT_POSTING.postsPerDay });
-    const id = await add({ marketplaces: [{ accountId: ebay, enabled: false }, { accountId: facebook, enabled: true }] });
-    expect((await account(ebay)).posting.onForNewItems).toBe(false);
-    expect((await account(facebook)).posting.onForNewItems).toBe(true);
-    // Editing an item says nothing about the next one.
-    await call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: ebay, enabled: true }] });
-    expect((await account(ebay)).posting.onForNewItems).toBe(false);
-    expect((await on(id)).enabled).toBe(true);
-    await settings(ebay, { newItems: 'always' });
+  it('starts a new item switched on where items are listed automatically', async () => {
+    expect((await account(ebay)).posting).toMatchObject({ onForNewItems: true, autoList: true, markupPercent: 0, listFromOthers: false, postsPerDay: DEFAULT_POSTING.postsPerDay });
+    expect((await account(facebook)).posting).toMatchObject({ onForNewItems: false, autoList: false });
+    // What someone chose for one item says nothing about the next one.
+    await add({ marketplaces: [{ accountId: ebay, enabled: false }] });
     expect((await account(ebay)).posting.onForNewItems).toBe(true);
+    await settings(ebay, { listItems: false });
+    expect((await account(ebay)).posting.onForNewItems).toBe(false);
+    await settings(ebay, { listItems: true, autoList: false });
+    expect((await account(ebay)).posting.onForNewItems).toBe(false);
   });
 
   it('says what an item still needs', async () => {
@@ -279,13 +278,25 @@ describe('posting', () => {
     expect(await on(id)).toMatchObject({ ownTitle: null, ownDescription: null });
   });
 
-  it('leaves imported items alone until someone turns that on', async () => {
+  it('leaves imported items alone until someone agrees to list them', async () => {
     const id = await imported(1);
+    // Neither one that sold nor one somebody said no to is waiting for an answer.
+    await t.db.updateTable('item').set({ status: 'sold', quantity: 0 }).where('id', '=', await imported(2)).execute();
+    await call('PATCH', `/items/${await imported(3)}`, { marketplaces: [{ accountId: ebay, enabled: false }] });
     expect(await on(id)).toMatchObject({ enabled: false, state: 'off' });
+    expect((await account(ebay)).posting).toMatchObject({ autoList: true, waiting: 0, fromOthers: 1 });
+    expect((await account(facebook)).posting.fromOthers).toBe(0);
     await round();
     expect(posted).toHaveLength(0);
     await settings(ebay, { listFromOthers: true });
     expect(await on(id)).toMatchObject({ enabled: true, state: 'waiting' });
+    expect((await account(ebay)).posting).toMatchObject({ waiting: 1, fromOthers: 0 });
+    // Switched off and on again, it takes another yes.
+    await settings(ebay, { autoList: false });
+    expect(await on(id)).toMatchObject({ enabled: false, state: 'off' });
+    await settings(ebay, { autoList: true });
+    expect((await account(ebay)).posting).toMatchObject({ listFromOthers: false, waiting: 0, fromOthers: 1 });
+    await settings(ebay, { listFromOthers: true });
     // A choice for one item beats the setting.
     await call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: ebay, enabled: false }] });
     await round();

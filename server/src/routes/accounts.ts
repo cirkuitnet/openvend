@@ -4,7 +4,7 @@ import type { Services } from '../app.js';
 import { json } from '../db/index.js';
 import type { Account } from '../db/schema.js';
 import { HttpError, requireUser } from '../http/auth.js';
-import { AccountDto, ExecutorDto, HoursDto, IdParams, type ImportProgress, JobDto, NewItemsDto, Ok, toAccountDto, toJobDto } from '../http/dto.js';
+import { AccountDto, ExecutorDto, HoursDto, IdParams, type ImportProgress, JobDto, Ok, toAccountDto, toJobDto } from '../http/dto.js';
 import { resolveAlerts } from '../inventory/alerts.js';
 import { NotFoundError } from '../inventory/service.js';
 import { EbayPostingSettings } from '../marketplaces/ebay/listing.js';
@@ -46,9 +46,9 @@ const AccountSettings = z.object({
   ebay: EbayPostingSettings.optional(),
   /** Added to the item's price here, in percent. */
   markupPercent: z.number().min(-90).max(500).optional(),
-  /** Whether items people add start out switched on for this account. */
-  newItems: NewItemsDto.optional(),
-  /** Also list items that are live on another account. */
+  /** List items without being asked for each: those people add start out switched on here. */
+  autoList: z.boolean().optional(),
+  /** With autoList: also list items that are live on another account. Switching autoList off takes this back. */
   listFromOthers: z.boolean().optional(),
   postsPerDay: z.number().int().min(1).max(250).optional(),
   /** Browser marketplaces: mark a listing sold there when its item sells elsewhere. */
@@ -213,7 +213,12 @@ export const accountRoutes =
             ...(req.body.label ? { label: req.body.label } : {}),
             ...(req.body.status ? { status: req.body.status, status_reason: null } : {}),
             ...(req.body.listingEstimate !== undefined ? { listing_estimate: req.body.listingEstimate } : {}),
-            ...(req.body.settings ? { settings: json({ ...current.settings, ...req.body.settings }) } : {}),
+            ...(req.body.settings ? { settings: json({
+                    ...current.settings,
+                    ...req.body.settings,
+                    // Switched on again later, it asks again.
+                    ...(req.body.settings.autoList === false ? { listFromOthers: false } : {}),
+                  }) } : {}),
             updated_at: new Date(),
           })
           .where('id', '=', req.params.id)
