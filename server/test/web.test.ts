@@ -7,12 +7,14 @@ import { FetchMock, type TestDb, createTestDb, testApp, testServices } from './h
 
 let t: TestDb;
 let app: FastifyInstance;
+let dir: string;
 const html = { accept: 'text/html,application/xhtml+xml' };
 
 beforeAll(async () => {
   t = await createTestDb();
-  const dir = await mkdtemp(join(tmpdir(), 'ov-web-'));
-  await writeFile(join(dir, 'index.html'), '<title>OpenVend</title>');
+  dir = await mkdtemp(join(tmpdir(), 'ov-web-'));
+  await writeFile(join(dir, 'index.html'), '<title>OpenVend</title><script src="flutter_bootstrap.js" async></script>');
+  await writeFile(join(dir, 'flutter_bootstrap.js'), '// start');
   await writeFile(join(dir, 'main.dart.js'), '// app');
   ({ app } = await testApp(await testServices(t.db, new FetchMock().fetch, { WEB_DIR: dir })));
 });
@@ -30,6 +32,24 @@ describe('web app', () => {
       expect(r.headers['cache-control']).toBe('no-cache');
     }
     expect((await app.inject({ method: 'GET', url: '/main.dart.js' })).headers['content-type']).toContain('javascript');
+  });
+
+  it('loads the app from an address of its own version, which caches can keep', async () => {
+    const script = async (server: FastifyInstance) =>
+      /src="(\/v\/[0-9a-f]+\/)flutter_bootstrap\.js"/.exec((await server.inject({ method: 'GET', url: '/items/123', headers: html })).body)![1]!;
+    const base = await script(app);
+    for (const file of ['flutter_bootstrap.js', 'main.dart.js']) {
+      const r = await app.inject({ method: 'GET', url: base + file });
+      expect(r.statusCode).toBe(200);
+      expect(r.headers['cache-control']).toContain('immutable');
+    }
+    // A caching proxy must not keep today's files under the address of another version.
+    expect((await app.inject({ method: 'GET', url: '/v/0123456789abcdef/main.dart.js' })).statusCode).toBe(404);
+
+    await writeFile(join(dir, 'main.dart.js'), '// another version');
+    const { app: updated } = await testApp(await testServices(t.db, new FetchMock().fetch, { WEB_DIR: dir }));
+    expect(await script(updated)).not.toBe(base);
+    await updated.close();
   });
 
   it('keeps API and missing-file 404s as 404s', async () => {
