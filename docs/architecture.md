@@ -53,6 +53,7 @@
 | `worker` | Registered workers: hashed token, optional account scope, last seen. |
 | `ai_settings` | At most one row: provider, address, model, sealed API key and extra headers, and which AI features are on. No row means off. |
 | `sku_settings` | Prefix for SKUs, and whether new items get one by themselves (no row: yes, with `OV-`). |
+| `server_mode` | One row: whether this database belongs to a [dev instance](dev-mode.md). |
 | `app_user`, `session` | Household users; everyone shares one inventory. |
 
 ## The core loop

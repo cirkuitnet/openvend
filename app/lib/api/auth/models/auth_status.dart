@@ -3,10 +3,11 @@
 import 'auth_status_provider.dart';
 
 class AuthStatus {
-  const AuthStatus({required this.setupRequired, this.provider, this.additionalProperties = const {}});
+  const AuthStatus({required this.setupRequired, this.dev, this.provider, this.additionalProperties = const {}});
 
   factory AuthStatus.fromJson(Map<String, Object?> json) => AuthStatus(
     setupRequired: json["setupRequired"] as bool,
+    dev: json.containsKey("dev") ? json["dev"] as bool : null,
     provider: json.containsKey("provider")
         ? (
             value: json["provider"] == null
@@ -22,9 +23,11 @@ class AuthStatus {
 
   final bool setupRequired;
 
+  final bool? dev;
+
   final ({AuthStatusProvider? value})? provider;
 
-  static const _knownKeys = <String>{"setupRequired", "provider"};
+  static const _knownKeys = <String>{"setupRequired", "dev", "provider"};
 
   final Map<String, Object?> additionalProperties;
 
@@ -32,6 +35,7 @@ class AuthStatus {
     for (final entry in additionalProperties.entries)
       if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
     "setupRequired": this.setupRequired,
+    if (this.dev != null) "dev": this.dev,
     if (this.provider case final record?) "provider": record.value?.toJson(),
   };
 }

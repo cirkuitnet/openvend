@@ -45,7 +45,7 @@ export const liveRoutes =
 
     app.get(
       '/worker/live',
-      { websocket: true, schema: { hide: true }, preHandler: requireWorker(s.db, s.bundledWorkerHash) },
+      { websocket: true, schema: { hide: true }, preHandler: requireWorker(s) },
       (socket, req) => s.signIns.connectWorker(socket, req.worker!),
     );
   };

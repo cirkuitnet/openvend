@@ -3,7 +3,7 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 import type { Services } from '../app.js';
 import type { Database } from '../db/index.js';
-import { HttpError, SESSION_COOKIE, bearerToken, requireAdmin, requireUser, startSession } from '../http/auth.js';
+import { HttpError, bearerToken, requireAdmin, requireUser, sessionCookie, startSession } from '../http/auth.js';
 import type { AppUser } from '../db/schema.js';
 import type { LoginLimiter } from '../http/login-limiter.js';
 import { IdParams, Ok } from '../http/dto.js';
@@ -59,6 +59,8 @@ export const authRoutes =
             200: z
               .object({
                 setupRequired: z.boolean(),
+                /** An instance for testing, which only uses sandboxes. Optional: older servers don't say. */
+                dev: z.boolean().optional(),
                 /** Another way to log in, next to passwords. Optional, so that a newer app can log in to an older server. */
                 provider: z
                   .object({
@@ -79,6 +81,7 @@ export const authRoutes =
         const provider = await s.loginProviders.get();
         return {
           setupRequired: !any,
+          dev: s.config.dev,
           provider: provider && {
             name: provider.name,
             loginUrl: `${baseUrl(s.config, req)}/api/auth/oidc/login`,
@@ -171,7 +174,7 @@ export const authRoutes =
       async (req, reply) => {
         const token = bearerToken(req);
         if (token) await db.deleteFrom('session').where('token_hash', '=', hashToken(token)).execute();
-        reply.header('set-cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+        reply.header('set-cookie', `${sessionCookie(s.config)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
         return { ok: true as const };
       },
     );

@@ -1,0 +1,17 @@
+# A second OpenVend next to the real one, for testing: sandboxes only, with its own data.
+# Runs from a folder of its own, where .env starts from .env.dev.example. See docs/dev-mode.md.
+name: openvend-dev
+
+services:
+  server:
+    environment:
+      OPENVEND_MODE: dev
+
+  worker:
+    environment:
+      OPENVEND_MODE: dev
+      # Where you open the stand-in for Facebook.
+      STAND_IN_URL: ${STAND_IN_URL:-http://localhost:2292}
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${STAND_IN_PORT:-2292}:8090"
+    mem_limit: 1000m

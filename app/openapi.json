@@ -2395,6 +2395,9 @@
           "setupRequired": {
             "type": "boolean"
           },
+          "dev": {
+            "type": "boolean"
+          },
           "provider": {
             "nullable": true,
             "type": "object",
@@ -2938,6 +2941,19 @@
           "missing",
           "categories",
           "conditions"
+        ]
+      },
+      "SamplesAdded": {
+        "type": "object",
+        "properties": {
+          "added": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "added"
         ]
       }
     }
@@ -6812,6 +6828,48 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FacebookForm"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/dev/samples": {
+      "post": {
+        "operationId": "addSampleItems",
+        "tags": [
+          "dev"
+        ],
+        "description": "Dev mode only: add made-up items to test with.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SamplesAdded"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/dev/wipe": {
+      "post": {
+        "operationId": "wipeTestData",
+        "tags": [
+          "dev"
+        ],
+        "description": "Dev mode only: delete all items, photos, listings, sales, alerts and jobs. Users, settings and connected accounts stay.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
                 }
               }
             }

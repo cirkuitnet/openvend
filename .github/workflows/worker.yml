@@ -14,6 +14,7 @@ on:
       - 'server/**'
       - 'packages/**'
       - 'compose.yaml'
+      - 'compose.dev.yaml'
       - 'package.json'
       - 'package-lock.json'
       - 'tsconfig.base.json'

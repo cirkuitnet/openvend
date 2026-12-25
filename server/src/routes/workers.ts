@@ -96,7 +96,7 @@ export const workerRoutes =
 
     await app.register(async (plain) => {
       const w = plain.withTypeProvider<ZodTypeProvider>();
-      w.addHook('preHandler', requireWorker(db, s.bundledWorkerHash));
+      w.addHook('preHandler', requireWorker(s));
       const owner = (id: string) => `worker:${id}`;
 
       async function ownedRunningJob(jobId: string, workerId: string): Promise<Job> {

@@ -7,6 +7,10 @@ export class ListingCollector extends PageData {
   /** Listings that changed since they were last taken, and when. */
   private readonly changed = new Map<string, number>();
 
+  constructor(private readonly linkOrigin = 'https://www.facebook.com') {
+    super();
+  }
+
   get size(): number {
     return this.found.size;
   }
@@ -51,7 +55,7 @@ export class ListingCollector extends PageData {
     const photo = imageOf(o.primary_listing_photo);
     const next: ExternalListingInput = {
       externalId: o.id,
-      url: `https://www.facebook.com/marketplace/item/${o.id}/`,
+      url: `${this.linkOrigin}/marketplace/item/${o.id}/`,
       status: status !== 'unknown' ? status : (prev?.status ?? 'unknown'),
       title: title.slice(0, 500),
       ...(price ? { price } : {}),

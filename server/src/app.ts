@@ -14,7 +14,7 @@ import { AiError } from './ai/models.js';
 import { AiService } from './ai/service.js';
 import type { Config } from './config.js';
 import type { Database } from './db/index.js';
-import { HttpError, requireSameOrigin } from './http/auth.js';
+import { HttpError, requireSameOrigin, sessionCookie } from './http/auth.js';
 import { openApiTransformObject } from './http/openapi.js';
 import { LoginLimiter } from './http/login-limiter.js';
 import { serveWebApp } from './http/web.js';
@@ -36,6 +36,7 @@ import { MarketplaceRegistry, facebookDescriptor, prepareFacebookPost } from './
 import { accountRoutes } from './routes/accounts.js';
 import { aiRoutes } from './routes/ai.js';
 import { authRoutes } from './routes/auth.js';
+import { devRoutes } from './routes/dev.js';
 import { ebayRoutes } from './routes/ebay.js';
 import { itemRoutes } from './routes/items.js';
 import { duplicateRoutes } from './routes/duplicates.js';
@@ -126,6 +127,7 @@ export async function buildApp(services: Services): Promise<{
 
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
+  app.decorate('sessionCookie', sessionCookie(config));
   app.decorateRequest('user', null);
   app.decorateRequest('worker', null);
   app.decorateRequest('account', null);
@@ -210,6 +212,7 @@ export async function buildApp(services: Services): Promise<{
   await app.register(skuRoutes(services), { prefix: '/api' });
   await app.register(ebayRoutes(services), { prefix: '/api' });
   await app.register(facebookRoutes(services), { prefix: '/api' });
+  if (config.dev) await app.register(devRoutes(services), { prefix: '/api' });
   if (config.WEB_DIR) await serveWebApp(app, config.WEB_DIR);
 
   const runner = new ServerJobRunner(

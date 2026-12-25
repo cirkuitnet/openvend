@@ -1908,4 +1908,46 @@ void main() {
       expect(find.text('Take a photo'), findsOneWidget);
     });
   });
+
+  testWidgets('a dev server says so everywhere, and can be filled and wiped', (t) async {
+    server.on('GET /api/auth/me', {'error': 'http', 'message': 'Not logged in'}, status: 401);
+    server.on('GET /api/auth/status', {'setupRequired': false, 'dev': true});
+    await t.pumpApp(server);
+    expect(find.text('Log in'), findsWidgets);
+    expect(find.textContaining('DEV'), findsOneWidget);
+
+    server.on('POST /api/auth/login', {'token': 'ovs_x', 'user': sam});
+    await enter(t, 'Email', 'sam@example.com');
+    await enter(t, 'Password', 'pw');
+    await t.tap(find.widgetWithText(FilledButton, 'Log in'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('DEV'), findsOneWidget);
+
+    await t.tap(find.text('Test data'));
+    await t.pumpAndSettle();
+    server.on('POST /api/dev/samples', {'added': 11});
+    await t.tap(find.text('Add'));
+    await t.pumpAndSettle();
+    expect(find.text('11 items added'), findsOneWidget);
+
+    server.on('POST /api/dev/wipe', {'ok': true});
+    await t.tap(find.text('Wipe'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('DEV'), findsOneWidget);
+    await t.tap(find.text('Cancel'));
+    await t.pumpAndSettle();
+    expect(server.calls.where((c) => c.path == '/api/dev/wipe'), isEmpty);
+    await t.tap(find.text('Wipe'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Wipe'));
+    await t.pumpAndSettle();
+    expect(find.text('Everything is wiped'), findsOneWidget);
+  });
+
+  testWidgets('other servers show nothing of dev mode', (t) async {
+    await t.pumpApp(server);
+    expect(find.text('Wool blanket'), findsOneWidget);
+    expect(find.textContaining('DEV'), findsNothing);
+    expect(find.text('Test data'), findsNothing);
+  });
 }

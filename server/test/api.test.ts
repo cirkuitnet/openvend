@@ -28,7 +28,7 @@ afterAll(async () => {
 
 describe('auth', () => {
   it('sets up the first admin once, then logs in', async () => {
-    expect((await app.inject({ method: 'GET', url: '/api/auth/status' })).json()).toEqual({ setupRequired: true, provider: null });
+    expect((await app.inject({ method: 'GET', url: '/api/auth/status' })).json()).toEqual({ setupRequired: true, dev: false, provider: null });
     for (const code of ['', 'AAAA-AAAA']) {
       const refused = await app.inject({
         method: 'POST',

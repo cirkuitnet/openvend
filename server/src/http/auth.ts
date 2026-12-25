@@ -4,9 +4,19 @@ import type { Database } from '../db/index.js';
 import type { Account, AppUser, Worker } from '../db/schema.js';
 import { hashToken, newToken } from '../lib/crypto.js';
 
-export const SESSION_COOKIE = 'ov_session';
+/**
+ * Browsers share cookies between the ports of one address. With the same name, logging in to a dev
+ * instance would log you out of the real one next to it.
+ */
+export const sessionCookie = (config: Pick<Config, 'dev'>): string => (config.dev ? 'ov_session_dev' : 'ov_session');
+
+/** What a worker in dev mode sends along. It uses a stand-in for each marketplace, not the real one. */
+const MODE_HEADER = 'x-openvend-mode';
 
 declare module 'fastify' {
+  interface FastifyInstance {
+    sessionCookie: string;
+  }
   interface FastifyRequest {
     user: Pick<AppUser, 'id' | 'email' | 'name' | 'is_admin' | 'oidc_issuer'> | null;
     worker: Worker | null;
@@ -66,14 +76,14 @@ export async function startSession(
     .insertInto('session')
     .values({ user_id: userId, token_hash: hashToken(token), expires_at: new Date(Date.now() + maxAge * 1000) })
     .execute();
-  setCookie(s.config, req, reply, { name: SESSION_COOKIE, value: token, path: '/', maxAge });
+  setCookie(s.config, req, reply, { name: sessionCookie(s.config), value: token, path: '/', maxAge });
   return token;
 }
 
 export function bearerToken(req: FastifyRequest): string | null {
   const h = req.headers.authorization;
   if (h?.startsWith('Bearer ')) return h.slice(7).trim() || null;
-  return readCookie(req, SESSION_COOKIE);
+  return readCookie(req, req.server.sessionCookie);
 }
 
 /**
@@ -123,8 +133,13 @@ export function requireAdmin(db: Database) {
 }
 
 /** preHandler: a browser worker or extension (worker token). */
-export function requireWorker(db: Database, bundledHash: string | null) {
+export function requireWorker(s: { db: Database; config: Pick<Config, 'dev'>; bundledWorkerHash: string | null }) {
+  const { db, bundledWorkerHash: bundledHash } = s;
   return async (req: FastifyRequest, _reply: FastifyReply): Promise<void> => {
+    // Test data must not reach a real marketplace, nor a stand-in's listings a real inventory.
+    if ((req.headers[MODE_HEADER] === 'dev') !== s.config.dev) {
+      throw new HttpError(403, s.config.dev ? 'This server is in dev mode. Set OPENVEND_MODE=dev on the worker too' : "This worker is in dev mode, and the server isn't");
+    }
     const token = bearerToken(req);
     if (!token || !token.startsWith('ovw_')) throw new HttpError(401, 'Worker token required');
     const hash = hashToken(token);

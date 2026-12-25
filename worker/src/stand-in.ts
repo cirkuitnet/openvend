@@ -1,6 +1,15 @@
 import { type Server, createServer } from 'node:http';
+import { readFile, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { crc32, deflateSync } from 'node:zlib';
+import type { Config } from './config.js';
+import { errorText, log } from './log.js';
 
+/**
+ * A stand-in for Facebook, for the tests and for dev mode: just enough of its pages for the worker to
+ * sign in, read listings, put one up and mark one sold. Nothing here talks to the real one.
+ */
 export interface FakeFacebook {
   origin: string;
   /** What arrived in the login forms. */
@@ -38,6 +47,9 @@ export interface FakeFacebook {
   published: Record<string, unknown>[];
   /** Further pages asked for, by offset. */
   asked: number[];
+  /** Dev mode: called when the listings or their pages changed, and to begin again. */
+  onChange: (() => void) | null;
+  onReset: (() => void) | null;
   close(): Promise<void>;
 }
 
@@ -114,8 +126,8 @@ const formPage = (form: FakeFacebook['form']) => `
   </script>`;
 
 /** Stands in for Facebook: password, then a code, then "Your listings" with its data in JSON. */
-export async function fakeFacebook(port = 0): Promise<FakeFacebook> {
-  const fb: Omit<FakeFacebook, 'origin' | 'close'> = { posted: [], listings: [], emptyText: true, user: '1000123', pageSize: 20, onMore: null, onSold: null, clicked: [], answers: [], sellingPage: null, details: {}, opened: [], published: [], form: newForm(), asked: [] };
+export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFacebook> {
+  const fb: Omit<FakeFacebook, 'origin' | 'close'> = { posted: [], listings: [], emptyText: true, user: '1000123', pageSize: 20, onMore: null, onSold: null, clicked: [], answers: [], sellingPage: null, details: {}, opened: [], published: [], form: newForm(), asked: [], onChange: null, onReset: null };
   const server: Server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://x');
     const signedIn = /xs=/.test(req.headers.cookie ?? '');
@@ -135,14 +147,20 @@ export async function fakeFacebook(port = 0): Promise<FakeFacebook> {
     if (!signedIn) {
       return page(
         `<h1>Stand-in login page</h1><form method="post" action="/login/"><input name="email" placeholder="Email" autofocus>
-         <input name="pass" type="password" placeholder="Password"><button>Log in</button></form>`,
+         <input name="pass" type="password" placeholder="Password"><button>Log in</button></form>
+         <p>This is not Facebook. It is a stand-in for testing, and any email address, password and code will do. Don't type a real password.</p>`,
       );
     }
     if (url.pathname === '/api/graphql/' && url.searchParams.has('publish')) {
       const sent = JSON.parse(body) as Record<string, unknown>;
       fb.published.push(sent);
       if (fb.form.onPublish) fb.form.onPublish(sent);
-      else fb.listings.unshift({ id: String(7000 + fb.published.length), marketplace_listing_title: sent.title, is_sold: false, is_live: true });
+      else {
+        const id = String(Math.max(7000, ...fb.listings.map((l) => Number(l.id))) + 1);
+        fb.listings.unshift({ id, marketplace_listing_title: sent.title, is_sold: false, is_live: true, listing_price: { formatted_amount: sent.price }, primary_listing_photo: picture(Number(id)) });
+        fb.details[id] = detailsOf(Number(id), String(sent.description), String(sent.condition));
+        fb.onChange?.();
+      }
       // The answer names the new listing, before any list does.
       return res.end(JSON.stringify({ data: { create: { listing: fb.form.onPublish ? null : fb.listings[0] } } }));
     }
@@ -151,6 +169,7 @@ export async function fakeFacebook(port = 0): Promise<FakeFacebook> {
       fb.clicked.push(id);
       if (fb.onSold) fb.onSold(id);
       else fb.listings.find((l) => l.id === id)!.is_sold = true;
+      fb.onChange?.();
       return res.end('{}');
     }
     if (url.pathname === '/api/graphql/' && url.searchParams.has('answer')) {
@@ -230,11 +249,106 @@ export async function fakeFacebook(port = 0): Promise<FakeFacebook> {
          ${fb.emptyText && !fb.listings.length ? '<p>When you start selling, your listings will appear here.</p>' : ''}<div style="height:1500px"></div>`,
       );
     }
-    return page('<h1>Home</h1>');
+    if (url.pathname === '/start-over' && req.method === 'POST' && fb.onReset) {
+      fb.onReset();
+      return go('/marketplace/you/selling');
+    }
+    return page(
+      `<h1>Home</h1><p><a href="/marketplace/you/selling">Your listings</a></p>${fb.onReset ? '<form method="post" action="/start-over"><button>Start over with the first listings</button></form>' : ''}`,
+    );
   });
-  await new Promise<void>((r) => server.listen(port, '127.0.0.1', r));
+  await new Promise<void>((r) => server.listen(port, host, r));
   return Object.assign(fb, {
     origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     close: () => new Promise<void>((r) => (server.closeAllConnections(), server.close(() => r()))),
   });
+}
+
+/** Striped, in colors and widths that depend on the listing, so no two look alike. */
+function picture(seed: number): { image: { uri: string } } {
+  const side = 480;
+  const color = (n: number) => [60 + ((seed * 83 + n * 97) % 180), 60 + ((seed * 47 + n * 151) % 180), 60 + ((seed * 29 + n * 61) % 180)];
+  const palette = Buffer.from([0, 1, 2, 3].flatMap(color));
+  const rows = Buffer.alloc((side + 1) * side);
+  const [across, down] = [40 + ((seed * 37) % 90), 40 + ((seed * 53) % 90)];
+  for (let y = 0; y < side; y++) {
+    for (let x = 0; x < side; x++) rows[y * (side + 1) + x + 1] = (Math.floor(x / across) + 2 * Math.floor(y / down)) % 4;
+  }
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(side, 0);
+  head.writeUInt32BE(side, 4);
+  head.set([8, 3, 0, 0, 0], 8);
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const [length, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
+    length.writeUInt32BE(data.length);
+    sum.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, sum]);
+  };
+  const png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', head),
+    chunk('PLTE', palette),
+    chunk('IDAT', deflateSync(rows)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+  // Inside the address, because the server can't reach this stand-in.
+  return { image: { uri: `data:image/png;base64,${png.toString('base64')}` } };
+}
+
+const detailsOf = (id: number, text: string, condition: string) => ({
+  redacted_description: { text },
+  attribute_data: [{ attribute_name: 'Condition', label: condition }],
+  listing_photos: [picture(id), picture(id + 500)],
+});
+
+/** The ones on the real form that OpenVend picks from (server/src/marketplaces/facebook/listing.ts). */
+const CATEGORIES = [
+  'Tools', 'Furniture', 'Household', 'Garden', 'Appliances', 'Video Games', 'Books, Movies & Music', 'Bags & Luggage',
+  "Women's clothing & shoes", "Men's clothing & shoes", 'Jewelry & Accessories', 'Health & beauty', 'Pet Supplies',
+  'Baby & kids', 'Toys & Games', 'Electronics & computers', 'Mobile phones', 'Bicycles', 'Arts & Crafts',
+  'Sports & Outdoors', 'Auto parts', 'Musical Instruments', 'Antiques & Collectibles', 'Garage Sale', 'Miscellaneous',
+];
+
+function firstListings(): Pick<FakeFacebook, 'listings' | 'details'> {
+  const first: [title: string, price: string, condition: string, sold?: boolean][] = [
+    // Close to one of the server's sample items, so an import asks about it.
+    ['Pendleton wool blanket twin size', '$65', 'Used - Good'],
+    ['Oak side table', '$40', 'Used - Good'],
+    ['Kids bike, 16 inch', '$35', 'Used - Fair'],
+    ['Set of 4 wine glasses', '$12', 'Used - Like New'],
+    ['Garden hose reel', '$15', 'Used - Good', true],
+  ];
+  const id = (i: number) => String(1001 + i);
+  return {
+    listings: first.map(([title, price, , sold = false], i) => ({
+      id: id(i),
+      marketplace_listing_title: title,
+      is_sold: sold,
+      is_live: !sold,
+      listing_price: { formatted_amount: price },
+      primary_listing_photo: picture(1001 + i),
+    })),
+    details: Object.fromEntries(first.map(([title, , condition], i) => [id(i), detailsOf(1001 + i, `${title}. A made-up listing for testing.`, condition)])),
+  };
+}
+
+/** For dev mode: open to people too, and it remembers its listings when the worker restarts. */
+export async function startStandIn(config: Pick<Config, 'profileDir'> & { dev: NonNullable<Config['dev']> }): Promise<FakeFacebook> {
+  const file = join(config.profileDir, 'stand-in.json');
+  const saved = await readFile(file, 'utf8').then((text) => JSON.parse(text) as ReturnType<typeof firstListings>, () => null);
+  const fb = await fakeFacebook(config.dev.port, '0.0.0.0');
+  Object.assign(fb, saved ?? firstListings());
+  fb.form.categories = CATEGORIES;
+  let saving = Promise.resolve();
+  fb.onChange = () => {
+    const now = JSON.stringify({ listings: fb.listings, details: fb.details });
+    saving = saving.then(() => writeFile(file, now)).catch((err: unknown) => log(`couldn't save the stand-in's listings: ${errorText(err)}`));
+  };
+  fb.onReset = () => {
+    Object.assign(fb, firstListings());
+    fb.onChange?.();
+  };
+  log(`dev mode: a stand-in for Facebook is at ${config.dev.url}`);
+  return fb;
 }

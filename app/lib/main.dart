@@ -9,6 +9,7 @@ import 'core/errors.dart';
 import 'core/session.dart';
 import 'router.dart';
 import 'theme.dart';
+import 'widgets/dev_banner.dart';
 import 'widgets/states.dart';
 
 Future<void> main() async {
@@ -31,8 +32,9 @@ class OpenVendApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(sessionProvider);
+    final dev = ref.watch(devModeProvider);
     return MaterialApp.router(
-      title: 'OpenVend',
+      title: dev ? 'OpenVend DEV' : 'OpenVend',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(Brightness.light),
       darkTheme: buildTheme(Brightness.dark),
@@ -40,9 +42,12 @@ class OpenVendApp extends ConsumerWidget {
       // Nothing routes until we know whether this server has been set up and who is signed in.
       // Screens without an app bar need the status bar's colors from here.
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-        value: (Theme.brightnessOf(context) == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
-            .copyWith(statusBarColor: Colors.transparent),
-        child: switch (session) {
+        value:
+            (dev || Theme.brightnessOf(context) == Brightness.dark
+                    ? SystemUiOverlayStyle.light
+                    : SystemUiOverlayStyle.dark)
+                .copyWith(statusBarColor: Colors.transparent),
+        child: _withBanner(dev, switch (session) {
           AsyncData() => child!,
           AsyncError(:final error) => Scaffold(
             body: ErrorState(
@@ -58,8 +63,10 @@ class OpenVendApp extends ConsumerWidget {
             ),
           ),
           _ => const Scaffold(body: LoadingState()),
-        },
+        }),
       ),
     );
   }
+
+  Widget _withBanner(bool dev, Widget child) => dev ? DevBanner(child: child) : child;
 }

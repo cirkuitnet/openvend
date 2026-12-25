@@ -7,6 +7,8 @@ import { createDb } from '../db/index.js';
 // Nothing connects to the database; the configuration only has to be valid.
 const config = loadConfig({
   LOG_LEVEL: 'silent',
+  // With the test data endpoints, which other servers don't have.
+  OPENVEND_MODE: 'dev',
   DATABASE_URL: 'postgres://unused',
   SECRET_KEY: 'x'.repeat(32),
   JOBS_ENABLED: 'false',

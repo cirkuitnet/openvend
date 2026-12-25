@@ -55,6 +55,8 @@ export 'auth/models/set_login_provider_request.dart';
 export 'auth/models/setup_request.dart';
 export 'auth/models/update_user_request.dart';
 export 'auth/models/user.dart';
+export 'dev/dev_client.dart';
+export 'dev/models/samples_added.dart';
 export 'ebay/ebay_client.dart';
 export 'ebay/models/complete_ebay_connect_request.dart';
 export 'ebay/models/connect_ebay_request.dart';

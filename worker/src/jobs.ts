@@ -1,7 +1,7 @@
 import { AdapterError, ClaimedJob, type JobError, JobPayloads } from '@openvend/contract';
 import { errors } from 'playwright';
 import type { Browsers } from './browsers.js';
-import type { Config } from './config.js';
+import { type Config, serverHeaders } from './config.js';
 import { errorText, log } from './log.js';
 import type { BrowserAdapter, PageContext } from './marketplaces/adapter.js';
 
@@ -159,7 +159,7 @@ export class JobLoop {
   private async request(path: string, init: { method?: string; body?: string } = {}): Promise<Response> {
     const res = await fetch(`${this.config.serverUrl}/api/worker/jobs${path}`, {
       ...init,
-      headers: { authorization: `Bearer ${await this.config.token()}`, ...(init.body ? { 'content-type': 'application/json' } : {}) },
+      headers: { ...(await serverHeaders(this.config)), ...(init.body ? { 'content-type': 'application/json' } : {}) },
       signal: AbortSignal.timeout(60_000),
     });
     if (!res.ok) throw new HttpError(res.status, (await res.text()).slice(0, 300));

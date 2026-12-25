@@ -47,6 +47,8 @@ export class FacebookAdapter implements BrowserAdapter {
     private readonly origin = 'https://www.facebook.com',
     /** Pauses between steps, shortened in tests. */
     private readonly pace = 1,
+    /** Where people open their listings. */
+    private readonly linkOrigin?: string,
   ) {}
 
   get signInUrl(): string {
@@ -58,7 +60,7 @@ export class FacebookAdapter implements BrowserAdapter {
   }
 
   async importListings(ctx: PageContext, payload: ImportListingsPayload): Promise<ImportListingsResultInput> {
-    const collector = new ListingCollector();
+    const collector = new ListingCollector(this.linkOrigin);
     const save = async () => {
       if (!ctx.report) return;
       const fresh = collector.take(SETTLE_MS * this.pace);
@@ -88,7 +90,7 @@ export class FacebookAdapter implements BrowserAdapter {
   /** Facebook has no orders for local sales: a listing that turned "sold" is the sale. */
   async checkSales(ctx: PageContext, payload: CheckSalesPayload): Promise<CheckSalesResultInput> {
     const checkedUntil = new Date().toISOString();
-    const collector = new ListingCollector();
+    const collector = new ListingCollector(this.linkOrigin);
     const active = new Set(payload.activeExternalIds);
     const unseen = new Set(active);
     await this.read(ctx, collector, {
@@ -112,7 +114,7 @@ export class FacebookAdapter implements BrowserAdapter {
   async delist(ctx: PageContext, { externalId, maxListings }: DelistPayload): Promise<DelistResult> {
     const { page, signal } = ctx;
     const until = (c: ListingCollector) => ({ enough: () => c.has(externalId) || c.size >= (maxListings ?? Infinity) });
-    const before = new ListingCollector();
+    const before = new ListingCollector(this.linkOrigin);
     const end = await this.read(ctx, before, until(before));
     if (end === 'no listings') return { outcome: 'already_ended', message: 'There are no listings on Facebook' };
     const listing = before.get(externalId);
@@ -135,7 +137,7 @@ export class FacebookAdapter implements BrowserAdapter {
     const saidSold = before.get(externalId)?.status === 'sold';
 
     await this.pause(2, 4);
-    const after = new ListingCollector();
+    const after = new ListingCollector(this.linkOrigin);
     await this.read(ctx, after, until(after), { fromHome: false });
     const now = after.get(externalId)?.status;
     if (now === 'sold' || (now === undefined && saidSold)) return { outcome: 'ended', message: 'Marked as sold' };
@@ -175,14 +177,14 @@ export class FacebookAdapter implements BrowserAdapter {
       this.read(ctx, collector, { enough: () => found() || collector.size >= RECENT }, { fromHome });
     const title = squash(post.title).toLowerCase();
     const named = (c: ListingCollector) => c.listings.filter((l) => squash(l.title).toLowerCase() === title && l.status !== 'sold');
-    const before = new ListingCollector();
+    const before = new ListingCollector(this.linkOrigin);
     await recent(before, () => false, true);
     if (named(before).length) throw new AdapterError('unsupported', 'You already have a Facebook listing with this title');
     // Noted now: what Facebook sends while the form is open includes the new listing.
     const known = new Set([...before.listings.map((l) => l.externalId), ...(post.knownExternalIds ?? [])]);
 
     // Whatever Facebook says while the form is open.
-    const watch = new ListingCollector();
+    const watch = new ListingCollector(this.linkOrigin);
     const stop = watch.listen(page);
     const own = `${post.title}\n${post.description}`;
     const check = () => this.check(ctx, watch, own);
@@ -211,7 +213,7 @@ export class FacebookAdapter implements BrowserAdapter {
     }
 
     for (let look = 1; look <= LOOKS; look++) {
-      const after = new ListingCollector();
+      const after = new ListingCollector(this.linkOrigin);
       const fresh = () => named(after).filter((l) => !known.has(l.externalId));
       await recent(after, () => fresh().length > 0, false);
       const [listing, ...others] = fresh();

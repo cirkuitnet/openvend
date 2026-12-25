@@ -41,7 +41,16 @@ final currentUserProvider = Provider<User?>(
   },
 );
 
+/// A server for testing, which only uses sandboxes and stand-ins.
+final devModeProvider = Provider<bool>((ref) {
+  final session = ref.watch(sessionProvider);
+  return session.value is! NoServer && ref.read(sessionProvider.notifier).dev;
+});
+
 class SessionNotifier extends AsyncNotifier<SessionState> {
+  /// What the server last said about itself. See [devModeProvider].
+  bool dev = false;
+
   AuthClient get _auth => ref.read(apiProvider).auth;
 
   ConnectionNotifier get _connection => ref.read(connectionProvider.notifier);
@@ -49,7 +58,9 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
   @override
   Future<SessionState> build() async {
     if (ref.watch(serverUrlProvider) == null) return const NoServer();
-    if ((await _auth.getAuthStatus()).setupRequired) return const SetupRequired();
+    final status = await _auth.getAuthStatus();
+    dev = status.dev ?? false;
+    if (status.setupRequired) return const SetupRequired();
     try {
       return SignedIn(await _auth.getMe());
     } on DioException catch (e) {

@@ -33,12 +33,12 @@ app/                 Flutter app; the server serves its web build at /
 server/              REST API, inventory, job queue, API-based adapters (eBay)
 worker/              browser worker for marketplaces without an API (Facebook)
 packages/contract/   job contract + adapter interface shared with workers and the extension
-docs/                architecture.md, ebay.md, worker.md, remote-access.md, openid.md, ai.md, website.md
+docs/                architecture.md, ebay.md, worker.md, remote-access.md, openid.md, ai.md, dev-mode.md, website.md
 site/                the openvend.app website
 compose.yaml         app, server, worker and Postgres
 ```
 
-Run it: [server/README.md](server/README.md). HTTPS and access from outside: [docs/remote-access.md](docs/remote-access.md). Sign in with Google or your own OpenID provider: [docs/openid.md](docs/openid.md). AI features: [docs/ai.md](docs/ai.md). How it fits together: [docs/architecture.md](docs/architecture.md).
+Run it: [server/README.md](server/README.md). HTTPS and access from outside: [docs/remote-access.md](docs/remote-access.md). Sign in with Google or your own OpenID provider: [docs/openid.md](docs/openid.md). AI features: [docs/ai.md](docs/ai.md). A second instance for testing: [docs/dev-mode.md](docs/dev-mode.md). How it fits together: [docs/architecture.md](docs/architecture.md).
 
 ## License
 

@@ -17,12 +17,14 @@ const _selling = <Destination>[
   (path: '/alerts', label: 'Alerts', icon: Icons.notifications_outlined, selectedIcon: Icons.notifications),
 ];
 
-List<Destination> _setup(bool isAdmin) => [
+List<Destination> _setup({required bool isAdmin, required bool dev}) => [
   (path: '/marketplaces', label: 'Marketplaces', icon: Icons.storefront_outlined, selectedIcon: Icons.storefront),
   (path: '/activity', label: 'Activity', icon: Icons.history, selectedIcon: Icons.history),
   if (isAdmin) (path: '/ai', label: 'AI features', icon: Icons.auto_awesome_outlined, selectedIcon: Icons.auto_awesome),
   if (isAdmin) (path: '/workers', label: 'Workers', icon: Icons.dns_outlined, selectedIcon: Icons.dns),
   if (isAdmin) (path: '/users', label: 'Users', icon: Icons.group_outlined, selectedIcon: Icons.group),
+  if (isAdmin && dev)
+    (path: '/test-data', label: 'Test data', icon: Icons.science_outlined, selectedIcon: Icons.science),
 ];
 
 /// Navigation around every signed-in screen: a sidebar on wide windows, a bar on phones.
@@ -159,7 +161,7 @@ class _Sidebar extends ConsumerWidget {
               const Padding(padding: EdgeInsets.fromLTRB(10, 0, 10, 20), child: Wordmark()),
               for (final d in _selling) link(d),
               const Padding(padding: EdgeInsets.symmetric(horizontal: 12, vertical: 12), child: Divider()),
-              for (final d in _setup(user?.isAdmin ?? false)) link(d),
+              for (final d in _setup(isAdmin: user?.isAdmin ?? false, dev: ref.watch(devModeProvider))) link(d),
               const Spacer(),
               link((
                 path: '/account',
@@ -187,7 +189,7 @@ class MorePage extends ConsumerWidget {
       children: [
         RowsCard(
           children: [
-            for (final d in _setup(user?.isAdmin ?? false))
+            for (final d in _setup(isAdmin: user?.isAdmin ?? false, dev: ref.watch(devModeProvider)))
               ListTile(
                 leading: Icon(d.icon),
                 title: Text(d.label),

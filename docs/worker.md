@@ -173,6 +173,6 @@ npm test -w @openvend/worker      # needs Xvfb and `npx playwright install chrom
 OPENVEND_URL=http://localhost:8080 WORKER_TOKEN=ovw_... PROFILE_DIR=./profiles npx tsx worker/src/main.ts
 ```
 
-The tests sign in to a stand-in for Facebook (`worker/test/fake-facebook.ts`). A new marketplace
+The tests sign in to a stand-in for Facebook (`worker/src/stand-in.ts`). A new marketplace
 implements `BrowserAdapter` (`worker/src/marketplaces/adapter.ts`) and gets a descriptor in
 `server/src/marketplaces/registry.ts`.

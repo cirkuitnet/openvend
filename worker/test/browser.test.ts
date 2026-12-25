@@ -9,7 +9,7 @@ import { Browsers } from '../src/browsers.js';
 import type { BrowserAdapter, PageContext } from '../src/marketplaces/adapter.js';
 import { FacebookAdapter } from '../src/marketplaces/facebook/index.js';
 import { LiveSignIn } from '../src/sign-in.js';
-import { type FakeFacebook, fakeFacebook, newForm } from './fake-facebook.js';
+import { type FakeFacebook, fakeFacebook, newForm } from '../src/stand-in.js';
 
 let fb: FakeFacebook;
 let adapter: FacebookAdapter;

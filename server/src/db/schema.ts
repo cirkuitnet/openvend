@@ -72,6 +72,12 @@ export interface SkuSettingsTable {
   updated_at: UpdatedAt;
 }
 
+/** At most one row, written on the first start. */
+export interface ServerModeTable {
+  id: Generated<boolean>;
+  dev: boolean;
+}
+
 export interface SessionTable {
   id: Generated<string>;
   user_id: string;
@@ -314,6 +320,7 @@ export interface DB {
   login_provider: LoginProviderTable;
   ai_settings: AiSettingsTable;
   sku_settings: SkuSettingsTable;
+  server_mode: ServerModeTable;
   session: SessionTable;
   item: ItemTable;
   tag: TagTable;

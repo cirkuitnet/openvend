@@ -6,6 +6,11 @@ const bool = z
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('production'),
+  /**
+   * dev: a separate instance for testing. It only connects to sandboxes, says DEV on every screen,
+   * and has its own database, which this setting is checked against (db/mode.ts).
+   */
+  OPENVEND_MODE: z.enum(['normal', 'dev']).default('normal'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   HOST: z.string().default('0.0.0.0'),
   PORT: z.coerce.number().int().positive().default(8080),
@@ -51,6 +56,7 @@ const EnvSchema = z.object({
 });
 
 export type Config = z.infer<typeof EnvSchema> & {
+  dev: boolean;
   ebay: EbayConfig | null;
 };
 
@@ -78,8 +84,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (Boolean(c.EBAY_DELETION_VERIFICATION_TOKEN) !== Boolean(c.EBAY_DELETION_ENDPOINT)) {
     throw new Error('Invalid configuration: EBAY_DELETION_VERIFICATION_TOKEN and EBAY_DELETION_ENDPOINT go together');
   }
+  const dev = c.OPENVEND_MODE === 'dev';
+  if (dev && (c.EBAY_ENV !== 'sandbox' || /-PRD-/i.test(c.EBAY_CLIENT_ID ?? '') || /^PRD-/i.test(c.EBAY_CLIENT_SECRET ?? ''))) {
+    throw new Error('Invalid configuration: dev mode only works with the eBay sandbox. Set EBAY_ENV=sandbox and use the sandbox keys');
+  }
   return {
     ...c,
+    dev,
     ebay: c.EBAY_CLIENT_ID
       ? {
           env: c.EBAY_ENV,

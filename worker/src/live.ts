@@ -1,7 +1,7 @@
 import { ServerLiveMessage, type WorkerLiveMessage } from '@openvend/contract';
 import WebSocket from 'ws';
 import type { Browsers } from './browsers.js';
-import type { Config } from './config.js';
+import { type Config, serverHeaders } from './config.js';
 import { errorText, log } from './log.js';
 import type { BrowserAdapter } from './marketplaces/adapter.js';
 import { LiveSignIn } from './sign-in.js';
@@ -32,7 +32,7 @@ export class LiveLink {
   async start(): Promise<void> {
     while (!this.stopped) {
       try {
-        await this.connect(await this.config.token());
+        await this.connect(await serverHeaders(this.config));
       } catch (err) {
         log(`no connection to ${this.config.serverUrl}: ${errorText(err)}`);
       }
@@ -51,10 +51,10 @@ export class LiveLink {
   }
 
   /** Resolves when an established connection ends. */
-  private connect(token: string): Promise<void> {
+  private connect(headers: Record<string, string>): Promise<void> {
     return new Promise((resolve, reject) => {
       const socket = new WebSocket(`${this.config.serverUrl.replace(/^http/, 'ws')}/api/worker/live`, {
-        headers: { authorization: `Bearer ${token}` },
+        headers,
         handshakeTimeout: 15_000,
       });
       this.socket = socket;
@@ -77,7 +77,11 @@ export class LiveLink {
       });
       socket.on('unexpected-response', (_req, res) => {
         socket.terminate();
-        reject(new Error(res.statusCode === 401 ? 'the server does not accept this token' : `HTTP ${res.statusCode}`));
+        const why: Record<number, string> = {
+          401: 'the server does not accept this token',
+          403: 'only one of the server and this worker is in dev mode (OPENVEND_MODE)',
+        };
+        reject(new Error(why[res.statusCode ?? 0] ?? `HTTP ${res.statusCode}`));
       });
       socket.on('error', reject);
       socket.on('close', () => {

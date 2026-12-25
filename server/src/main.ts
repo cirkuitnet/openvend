@@ -2,12 +2,15 @@ import { mkdir } from 'node:fs/promises';
 import { buildApp, createServices } from './app.js';
 import { loadConfig } from './config.js';
 import { createDb, migrateToLatest } from './db/index.js';
+import { checkMode, keepMode } from './db/mode.js';
 import { bundledWorkerHash } from './lib/bundled-worker.js';
 import { setupCode } from './lib/setup-code.js';
 
 const config = loadConfig();
 const db = createDb(config.DATABASE_URL);
+await checkMode(db, config.dev);
 await migrateToLatest(db);
+await keepMode(db, config.dev);
 await mkdir(config.UPLOAD_DIR, { recursive: true });
 
 const services = createServices(
@@ -18,6 +21,7 @@ const services = createServices(
 );
 const { app, runner, scheduler } = await buildApp(services);
 
+if (config.dev) app.log.warn('dev mode: only sandboxes, and test data that can be wiped');
 if (!config.ebay) app.log.warn('eBay is not configured (EBAY_CLIENT_ID etc.); the eBay adapter is off');
 if (config.JOBS_ENABLED) {
   runner.start();
