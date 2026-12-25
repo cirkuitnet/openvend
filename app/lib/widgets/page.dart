@@ -8,7 +8,9 @@ class AppPage extends StatelessWidget {
   const AppPage({
     super.key,
     required this.title,
-    required this.children,
+    this.children = const [],
+    this.slivers = const [],
+    this.controller,
     this.intro,
     this.actions = const [],
     this.maxWidth = 860,
@@ -21,6 +23,10 @@ class AppPage extends StatelessWidget {
   final List<Widget> actions;
   final double maxWidth;
   final List<Widget> children;
+
+  /// Below [children]. For long lists, which then only build what is on screen.
+  final List<Widget> slivers;
+  final ScrollController? controller;
   final Widget? floatingActionButton;
 
   @override
@@ -34,14 +40,21 @@ class AppPage extends StatelessWidget {
       ],
     ),
     floatingActionButton: floatingActionButton,
-    body: ListView(
-      padding: EdgeInsets.fromLTRB(context.isWide ? 32 : 16, 8, context.isWide ? 32 : 16, 96),
-      children: [
-        Align(
-          alignment: Alignment.topLeft,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: maxWidth),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...children]),
+    body: CustomScrollView(
+      controller: controller,
+      slivers: [
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(context.isWide ? 32 : 16, 8, context.isWide ? 32 : 16, 96),
+          sliver: SliverConstrainedCrossAxis(
+            maxExtent: maxWidth,
+            sliver: SliverMainAxisGroup(
+              slivers: [
+                SliverToBoxAdapter(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...children]),
+                ),
+                ...slivers,
+              ],
+            ),
           ),
         ),
       ],

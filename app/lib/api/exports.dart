@@ -114,6 +114,7 @@ export 'listings/models/link_listing_request.dart';
 export 'listings/models/listing_page.dart';
 export 'listings/models/review_candidate.dart';
 export 'listings/models/review_entry.dart';
+export 'photos/models/get_photo_file_size.dart';
 export 'photos/models/item_card.dart';
 export 'photos/models/photo_check.dart';
 export 'photos/models/reorder_photos_request.dart';

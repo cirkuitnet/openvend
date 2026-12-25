@@ -13,8 +13,8 @@ class PhotoView extends ConsumerWidget {
   final BoxFit fit;
   final String? label;
 
-  /// About how large the photo is shown, in logical pixels, where that is small. Phones then
-  /// don't keep the full-size photo in memory.
+  /// About how large the photo is shown, in logical pixels, where that is small. Our own photos
+  /// then come as a small version, and phones don't keep a larger one in memory.
   final double? thumbnail;
 
   @override
@@ -24,11 +24,12 @@ class PhotoView extends ConsumerWidget {
       child: Center(child: Icon(Icons.photo_outlined, color: context.colors.outline)),
     );
     if (url == null) return placeholder;
-    final (:uri, :headers) = ref.watch(resourceProvider(url!));
+    final own = url!.startsWith('/');
+    final (:uri, :headers) = ref.watch(resourceProvider(own && thumbnail != null ? '$url?size=small' : url!));
     ImageProvider image = NetworkImage(
       '$uri',
       headers: headers,
-      webHtmlElementStrategy: url!.startsWith('/') ? WebHtmlElementStrategy.never : WebHtmlElementStrategy.prefer,
+      webHtmlElementStrategy: own ? WebHtmlElementStrategy.never : WebHtmlElementStrategy.prefer,
     );
     if (thumbnail != null && !kIsWeb) {
       // Twice the size, so a long photo cropped to a square stays sharp.

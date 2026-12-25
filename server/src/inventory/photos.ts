@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { AdapterError } from '@openvend/contract';
 import sharp from 'sharp';
@@ -25,6 +25,11 @@ export async function photoForListing(file: Buffer, side = LISTING_SIDE): Promis
   }
 }
 
+/** The short side of a thumbnail: sharp in a list on a phone, at a fraction of the download. */
+const THUMBNAIL_SIDE = 480;
+
+const thumbnailKey = (storageKey: string) => `${storageKey.replace(/\.\w+$/, '')}.small.jpg`;
+
 const EXT_BY_TYPE: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
@@ -39,9 +44,11 @@ export function isSupportedImageType(type: string): boolean {
   return type in EXT_BY_TYPE;
 }
 
-/** Photo files on the local volume, under UPLOAD_DIR/items/<itemId>/<photoId>.<ext>. */
+/** Photo files on the local volume, under UPLOAD_DIR/items/<itemId>/<photoId>.<ext>, thumbnails next to them. */
 export class PhotoStore {
   private readonly root: string;
+  /** The thumbnail being made. The next one waits for it, so a long list can't use up the memory. */
+  private making: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly db: Database,
@@ -65,11 +72,40 @@ export class PhotoStore {
     const path = this.path(key);
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, body);
+    await this.thumbnail(key);
     await this.db
       .updateTable('photo')
       .set({ storage_key: key, content_type: contentType, bytes: body.length, sha256: sha256Hex(body), ...(await checkPhoto(body)) })
       .where('id', '=', photoId)
       .execute();
+  }
+
+  /**
+   * The file with a small version of a stored photo, made the first time someone asks for it.
+   * Null: the photo can't be read, or its format isn't supported.
+   */
+  async thumbnail(storageKey: string): Promise<string | null> {
+    const path = this.path(thumbnailKey(storageKey));
+    const exists = () => access(path).then(() => true, () => false);
+    if (await exists()) return path;
+    const made = this.making.then(async () => {
+      if (await exists()) return path;
+      try {
+        await sharp(this.path(storageKey))
+          .rotate()
+          .resize(THUMBNAIL_SIDE, THUMBNAIL_SIDE, { fit: 'outside', withoutEnlargement: true })
+          .flatten({ background: '#ffffff' })
+          .jpeg({ quality: 78 })
+          .toFile(`${path}.part`);
+        await rename(`${path}.part`, path);
+        return path;
+      } catch {
+        await rm(`${path}.part`, { force: true }).catch(() => {});
+        return null;
+      }
+    });
+    this.making = made;
+    return made;
   }
 
   /** Check the photos that were stored before OpenVend did that. */
@@ -94,7 +130,8 @@ export class PhotoStore {
   }
 
   async remove(storageKey: string | null): Promise<void> {
-    if (storageKey) await rm(this.path(storageKey), { force: true });
+    if (!storageKey) return;
+    await Promise.all([storageKey, thumbnailKey(storageKey)].map((key) => rm(this.path(key), { force: true })));
   }
 
   /** Download an imported photo (job `fetch_photo`). */

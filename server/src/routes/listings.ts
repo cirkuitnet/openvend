@@ -62,16 +62,19 @@ export const listingRoutes =
           tags: ['listings', 'import'],
           description:
             'Imported listings that look like existing items. For each: link it to a candidate, make it a new item, or ignore it.',
+          querystring: Paging.extend({ limit: Paging.shape.limit.default(500) }),
           response: { 200: z.array(ReviewEntry) },
         },
       },
-      async () => {
+      async (req) => {
         const rows = await db
           .selectFrom('listing')
           .selectAll()
           .where('link_state', '=', 'review')
           .orderBy('created_at')
-          .limit(500)
+          .orderBy('id')
+          .limit(req.query.limit)
+          .offset(req.query.offset)
           .execute();
         const itemIds = [...new Set(rows.flatMap((r) => r.match_candidates.map((c) => c.itemId)))];
         const [items, covers, tags] = itemIds.length

@@ -479,12 +479,22 @@ export const itemRoutes =
 
     app.get(
       '/photos/:id/file',
-      { schema: { operationId: 'getPhotoFile', tags: ['photos'], params: IdParams } },
+      {
+        schema: {
+          operationId: 'getPhotoFile',
+          tags: ['photos'],
+          description: 'The photo as it was stored, or with `size=small` a version for lists.',
+          params: IdParams,
+          querystring: z.object({ size: z.enum(['small']).optional() }),
+        },
+      },
       async (req, reply) => {
         const p = await db.selectFrom('photo').selectAll().where('id', '=', req.params.id).executeTakeFirst();
         if (!p?.storage_key) throw new NotFoundError('photo');
-        reply.header('content-type', p.content_type ?? 'application/octet-stream');
         reply.header('cache-control', 'private, max-age=31536000, immutable');
+        const small = req.query.size === 'small' ? await photos.thumbnail(p.storage_key) : null;
+        if (small) return reply.header('content-type', 'image/jpeg').send(createReadStream(small));
+        reply.header('content-type', p.content_type ?? 'application/octet-stream');
         if (p.sha256) reply.header('etag', `"${p.sha256}"`);
         return reply.send(createReadStream(photos.path(p.storage_key)));
       },

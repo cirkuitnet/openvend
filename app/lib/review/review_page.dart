@@ -28,48 +28,108 @@ class ReviewPage extends ConsumerStatefulWidget {
 
 class _ReviewPageState extends ConsumerState<ReviewPage> {
   bool _ignored = false;
+  final _scroll = ScrollController();
 
   @override
-  Widget build(BuildContext context) => AppPage(
-    title: 'Review',
-    intro: _ignored
-        ? 'OpenVend leaves these listings alone. Bring one back to link it to an item.'
-        : 'Imported listings that look like something you already have. Linking the same item '
-              'across marketplaces is what lets OpenVend take it down everywhere once it sells.',
-    actions: [
-      TextButton(
-        onPressed: () => setState(() => _ignored = !_ignored),
-        child: Text(_ignored ? 'Back to review' : 'Show ignored'),
-      ),
-    ],
-    children: _ignored ? const [_IgnoredList()] : const [_Queue(), _PossibleDuplicates()],
-  );
+  void initState() {
+    super.initState();
+    _scroll.addListener(_maybeLoadMore);
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _maybeLoadMore() {
+    if (!mounted || _ignored || !_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
+    if (_scroll.position.extentAfter > 900) return;
+    unawaited(attempt(context, ref.read(reviewProvider.notifier).loadMore));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Sorting a few leaves room for more, without anyone scrolling.
+    ref.listen(reviewProvider, (_, _) => WidgetsBinding.instance.addPostFrameCallback((_) => _maybeLoadMore()));
+    return AppPage(
+      title: 'Review',
+      intro: _ignored
+          ? 'OpenVend leaves these listings alone. Bring one back to link it to an item.'
+          : 'Imported listings that look like something you already have. Linking the same item '
+                'across marketplaces is what lets OpenVend take it down everywhere once it sells.',
+      controller: _scroll,
+      actions: [
+        TextButton(
+          onPressed: () => setState(() => _ignored = !_ignored),
+          child: Text(_ignored ? 'Back to review' : 'Show ignored'),
+        ),
+      ],
+      slivers: _ignored ? const [SliverToBoxAdapter(child: _IgnoredList())] : const [_Queue(), _PossibleDuplicates()],
+    );
+  }
+}
+
+/// Cards below each other, built when they scroll into view. A card keeps its state when the
+/// ones above it go.
+class _Cards<T> extends StatelessWidget {
+  const _Cards({required this.items, required this.id, required this.card, this.complete = true});
+  final List<T> items;
+  final String Function(T item) id;
+  final Widget Function(T item) card;
+
+  /// False while there is more to load: the last row says so.
+  final bool complete;
+
+  @override
+  Widget build(BuildContext context) {
+    final places = {for (final (i, item) in items.indexed) id(item): i};
+    return SliverList.builder(
+      itemCount: items.length + (complete ? 0 : 1),
+      findChildIndexCallback: (key) => places[(key as ValueKey<String>).value],
+      itemBuilder: (_, i) => i == items.length
+          ? const LoadingState()
+          : Padding(
+              key: ValueKey(id(items[i])),
+              padding: EdgeInsets.only(top: i > 0 ? 16 : 0),
+              child: card(items[i]),
+            ),
+    );
+  }
 }
 
 class _Queue extends ConsumerWidget {
   const _Queue();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => AsyncView(
-    value: ref.watch(reviewProvider),
-    onRetry: () => ref.invalidate(reviewProvider),
-    builder: (entries) => entries.isEmpty
-        ? (ref.watch(duplicatesProvider).value?.pairs.isNotEmpty ?? false)
-              ? const SizedBox.shrink()
-              : EmptyState(
-                  icon: Icons.rule_outlined,
-                  title: 'All sorted',
-                  message: 'New listings show up here after an import, when one might match an item you have.',
-                  action: OutlinedButton(
-                    onPressed: () => context.go('/marketplaces'),
-                    child: const Text('Go to marketplaces'),
-                  ),
-                )
-        : Column(
-            spacing: 16,
-            children: [for (final e in entries) _ReviewCard(key: ValueKey(e.id), entry: e)],
-          ),
-  );
+  Widget build(BuildContext context, WidgetRef ref) {
+    final queue = ref.watch(reviewProvider);
+    if (queue.value case final value? when value.entries.isNotEmpty) {
+      return _Cards(
+        items: value.entries,
+        id: (e) => e.id,
+        card: (e) => _ReviewCard(entry: e),
+        complete: value.complete,
+      );
+    }
+    return SliverToBoxAdapter(
+      child: AsyncView(
+        value: queue,
+        onRetry: () => ref.invalidate(reviewProvider),
+        builder: (_) => (ref.watch(duplicatesProvider).value?.pairs.isNotEmpty ?? false)
+            ? const SizedBox.shrink()
+            : EmptyState(
+                icon: Icons.rule_outlined,
+                title: 'All sorted',
+                message: 'New listings show up here after an import, when one might match an item you have.',
+                action: OutlinedButton(
+                  onPressed: () => context.go('/marketplaces'),
+                  child: const Text('Go to marketplaces'),
+                ),
+              ),
+      ),
+    );
+  }
 }
 
 /// Items that look like one item added twice.
@@ -79,38 +139,56 @@ class _PossibleDuplicates extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final found = ref.watch(duplicatesProvider).value;
-    if (found == null || found.pairs.isEmpty) return const SizedBox.shrink();
-    final waiting = ref.watch(reviewProvider).value?.isNotEmpty ?? false;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 16,
-      children: [
-        Padding(
-          padding: EdgeInsets.only(top: waiting ? 28 : 0),
-          child: Semantics(
-            header: true,
-            child: TipTitle(
-              'Possible duplicates',
-              'Items for sale with the same cover photo, or the same title, size and price. If you added one item '
-                  'twice, keep one: it takes over the listings, photos, tags and missing details of the other. Nothing '
-                  'changes on the marketplaces.',
-              style: context.text.titleMedium,
+    final queue = ref.watch(reviewProvider).value;
+    // After the queue, so not while more of that is still to come.
+    if (found == null || found.pairs.isEmpty || !(queue?.complete ?? true)) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
+    final waiting = queue?.entries.isNotEmpty ?? false;
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: EdgeInsets.only(top: waiting ? 44 : 0, bottom: 16),
+            child: Semantics(
+              header: true,
+              child: TipTitle(
+                'Possible duplicates',
+                'Items for sale with the same cover photo, or the same title, size and price. If you added one item '
+                    'twice, keep one: it takes over the listings, photos, tags and missing details of the other. Nothing '
+                    'changes on the marketplaces.',
+                style: context.text.titleMedium,
+              ),
             ),
           ),
         ),
-        for (final p in found.pairs) _DuplicateCard(key: ValueKey(p.items.map((i) => i.id).join()), pair: p),
+        _Cards(
+          items: found.pairs,
+          id: (p) => p.items.map((i) => i.id).join(),
+          card: (p) => _DuplicateCard(pair: p),
+        ),
         if (found.total > found.pairs.length)
-          Text('And ${found.total - found.pairs.length} more, once these are sorted.', style: context.text.bodyMedium),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: Text(
+                'And ${found.total - found.pairs.length} more, once these are sorted.',
+                style: context.text.bodyMedium,
+              ),
+            ),
+          ),
       ],
     );
   }
 }
 
-class _DuplicateCard extends ConsumerWidget {
-  const _DuplicateCard({super.key, required this.pair});
+class _DuplicateCard extends StatelessWidget {
+  const _DuplicateCard({required this.pair});
   final DuplicatePair pair;
 
-  Future<void> _keep(BuildContext context, WidgetRef ref, ItemCard keep, ItemCard other) async {
+  Future<void> _keep(BuildContext context, ItemCard keep, ItemCard other) async {
+    // The card may have scrolled away by the time the server answers, so go through the container.
+    final container = ProviderScope.containerOf(context);
     final ok = await confirm(
       context,
       title: 'Merge these two items?',
@@ -120,29 +198,30 @@ class _DuplicateCard extends ConsumerWidget {
       destructive: true,
     );
     if (!ok) return;
-    await ref
+    await container
         .read(apiProvider)
         .items
         .mergeItems(
           id: keep.id,
           body: MergeItemsRequest(otherId: other.id),
         );
-    refreshInventory(ref.invalidate);
+    refreshInventory(container.invalidate);
     if (context.mounted) showMessage(context, 'Merged into "${keep.title}".');
   }
 
-  Future<void> _apart(WidgetRef ref) async {
-    await ref
+  Future<void> _apart(BuildContext context) async {
+    final container = ProviderScope.containerOf(context);
+    await container
         .read(apiProvider)
         .items
         .dismissDuplicate(
           body: DismissDuplicateRequest(itemId: pair.items.first.id, otherId: pair.items.last.id),
         );
-    refreshInventory(ref.invalidate);
+    refreshInventory(container.invalidate);
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final [a, b] = pair.items;
     return Card(
       child: Column(
@@ -197,7 +276,7 @@ class _DuplicateCard extends ConsumerWidget {
                 button: AsyncButton(
                   label: 'Keep this one',
                   kind: ButtonKind.outlined,
-                  onPressed: () => _keep(context, ref, item, other),
+                  onPressed: () => _keep(context, item, other),
                 ),
               ),
             ),
@@ -207,7 +286,11 @@ class _DuplicateCard extends ConsumerWidget {
             padding: const EdgeInsets.all(12),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: AsyncButton(label: "They're different items", kind: ButtonKind.text, onPressed: () => _apart(ref)),
+              child: AsyncButton(
+                label: "They're different items",
+                kind: ButtonKind.text,
+                onPressed: () => _apart(context),
+              ),
             ),
           ),
         ],
@@ -236,34 +319,37 @@ class _Beside extends StatelessWidget {
   );
 }
 
-class _ReviewCard extends ConsumerWidget {
-  const _ReviewCard({super.key, required this.entry});
+class _ReviewCard extends StatelessWidget {
+  const _ReviewCard({required this.entry});
   final ReviewEntry entry;
 
-  Future<void> _link(BuildContext context, WidgetRef ref, String itemId, String title) async {
-    await ref
+  Future<void> _link(BuildContext context, String itemId, String title) async {
+    // The card may have scrolled away by the time the server answers, so go through the container.
+    final container = ProviderScope.containerOf(context);
+    await container
         .read(apiProvider)
         .listings
         .linkListing(
           id: entry.id,
           body: LinkListingRequest(itemId: itemId),
         );
-    refreshInventory(ref.invalidate);
+    refreshInventory(container.invalidate);
     if (context.mounted) showMessage(context, 'Linked to "$title".');
   }
 
-  Future<void> _createItem(BuildContext context, WidgetRef ref) async {
-    final created = await ref.read(apiProvider).listings.createItemFromListing(id: entry.id);
-    refreshInventory(ref.invalidate);
+  Future<void> _createItem(BuildContext context) async {
+    final container = ProviderScope.containerOf(context);
+    final created = await container.read(apiProvider).listings.createItemFromListing(id: entry.id);
+    refreshInventory(container.invalidate);
     if (context.mounted) showMessage(context, 'Added "${created.item.title}".');
   }
 
-  Future<void> _ignore(BuildContext context, WidgetRef ref) async {
-    final api = ref.read(apiProvider);
+  Future<void> _ignore(BuildContext context) async {
     // The card is gone by the time someone presses Undo, so go through the container.
     final container = ProviderScope.containerOf(context);
+    final api = container.read(apiProvider);
     await api.listings.ignoreListing(id: entry.id);
-    refreshInventory(ref.invalidate);
+    refreshInventory(container.invalidate);
     if (!context.mounted) return;
     showMessage(
       context,
@@ -279,7 +365,7 @@ class _ReviewCard extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final candidates = entry.candidates;
     return Card(
       child: Column(
@@ -322,7 +408,7 @@ class _ReviewCard extends ConsumerWidget {
               color: context.colors.primaryContainer.withValues(alpha: 0.35),
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                child: _Candidate(candidate: c, onLink: () => _link(context, ref, c.item.id, c.item.title)),
+                child: _Candidate(candidate: c, onLink: () => _link(context, c.item.id, c.item.title)),
               ),
             ),
           ],
@@ -336,7 +422,7 @@ class _ReviewCard extends ConsumerWidget {
                 AsyncButton(
                   label: candidates.isEmpty ? 'Add as new item' : 'None of these: new item',
                   kind: candidates.isEmpty ? ButtonKind.filled : ButtonKind.outlined,
-                  onPressed: () => _createItem(context, ref),
+                  onPressed: () => _createItem(context),
                 ),
                 AsyncButton(
                   label: 'Choose another item',
@@ -346,10 +432,10 @@ class _ReviewCard extends ConsumerWidget {
                       context: context,
                       builder: (_) => ItemPicker(initialText: entry.title.split(' ').take(2).join(' ')),
                     );
-                    if (item != null && context.mounted) await _link(context, ref, item.id, item.title);
+                    if (item != null && context.mounted) await _link(context, item.id, item.title);
                   },
                 ),
-                AsyncButton(label: 'Ignore', kind: ButtonKind.text, onPressed: () => _ignore(context, ref)),
+                AsyncButton(label: 'Ignore', kind: ButtonKind.text, onPressed: () => _ignore(context)),
               ],
             ),
           ),

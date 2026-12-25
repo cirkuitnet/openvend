@@ -4014,7 +4014,19 @@
         "tags": [
           "photos"
         ],
+        "description": "The photo as it was stored, or with `size=small` a version for lists.",
         "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "small"
+              ]
+            },
+            "in": "query",
+            "name": "size",
+            "required": false
+          },
           {
             "schema": {
               "type": "string",
@@ -4385,6 +4397,30 @@
           "import"
         ],
         "description": "Imported listings that look like existing items. For each: link it to a candidate, make it a new item, or ignore it.",
+        "parameters": [
+          {
+            "schema": {
+              "default": 500,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "default": 0,
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "offset",
+            "required": false
+          }
+        ],
         "responses": {
           "200": {
             "description": "Default Response",

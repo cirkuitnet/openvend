@@ -58,6 +58,8 @@ class ListingsClient {
     Map<String, Object?> extra = const {},
     CancelToken? cancelToken,
     Options? options,
+    int? limit,
+    int? offset,
   }) async {
     final _options = (options ?? Options()).copyWith(
       method: "GET",
@@ -69,6 +71,7 @@ class ListingsClient {
     final response = await _transport.request<dynamic>(
       "/api/listings/review",
       options: _options,
+      queryParameters: <String, Object?>{if (limit != null) "limit": limit, if (offset != null) "offset": offset},
       cancelToken: cancelToken,
     );
     return (response.data as List<Object?>)

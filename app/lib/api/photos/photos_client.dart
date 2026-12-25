@@ -6,6 +6,7 @@ import 'package:dio/dio.dart' show Dio, Options, ResponseType, CancelToken;
 
 import '../auth/models/ok.dart' as models show Ok;
 import '../items/models/photo.dart' as models show Photo;
+import 'models/get_photo_file_size.dart' as models show GetPhotoFileSize;
 import 'models/photo_check.dart' as models show PhotoCheck;
 import 'models/reorder_photos_request.dart' as models show ReorderPhotosRequest;
 
@@ -116,10 +117,12 @@ class PhotosClient {
     return models.Ok.fromJson(response.data as Map<String, Object?>);
   }
 
+  /// The photo as it was stored, or with `size=small` a version for lists.
   Future<void> getPhotoFile({
     Map<String, Object?> extra = const {},
     CancelToken? cancelToken,
     Options? options,
+    models.GetPhotoFileSize? size,
     required String id,
   }) async {
     if (const {'', '.', '..'}.contains(Uri.encodeComponent(id))) {
@@ -135,6 +138,7 @@ class PhotosClient {
     await _transport.request<dynamic>(
       "/api/photos/" + Uri.encodeComponent(id) + "/file",
       options: _options,
+      queryParameters: <String, Object?>{if (size != null) "size": size.toJson()},
       cancelToken: cancelToken,
     );
   }

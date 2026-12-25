@@ -1,7 +1,12 @@
+import 'dart:math';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderOrFamily;
 
 import 'api.dart';
+
+/// The most the server sends at once.
+const _maxPage = 500;
 
 final statsProvider = FutureProvider<Stats>((ref) => ref.watch(apiProvider).items.getStats());
 
@@ -11,9 +16,53 @@ final itemProvider = FutureProvider.autoDispose.family<ItemDetail, String>(
 
 final tagsProvider = FutureProvider.autoDispose<List<Tag>>((ref) => ref.watch(apiProvider).tags.listTags());
 
-final reviewProvider = FutureProvider.autoDispose<List<ReviewEntry>>(
-  (ref) => ref.watch(apiProvider).listings.listReviewQueue(),
-);
+typedef ReviewQueue = ({List<ReviewEntry> entries, bool complete});
+
+/// The listings to review, loaded page by page.
+class ReviewNotifier extends AsyncNotifier<ReviewQueue> {
+  static const pageSize = 30;
+  int _wanted = pageSize;
+  bool _loadingMore = false;
+
+  /// A refresh reloads everything already on screen, so nobody loses their place.
+  @override
+  Future<ReviewQueue> build() {
+    ref.watch(apiProvider);
+    return _load(const [], _wanted);
+  }
+
+  /// [entries] and the ones after them, until there are [count].
+  Future<ReviewQueue> _load(List<ReviewEntry> entries, int count) async {
+    final listings = ref.read(apiProvider).listings;
+    var all = entries;
+    while (all.length < count) {
+      final limit = min(count - all.length, _maxPage);
+      final next = await listings.listReviewQueue(offset: all.length, limit: limit);
+      final seen = all.map((e) => e.id).toSet();
+      final added = next.where((e) => !seen.contains(e.id)).toList();
+      all = [...all, ...added];
+      if (next.length < limit || added.isEmpty) return (entries: all, complete: true);
+    }
+    return (entries: all, complete: false);
+  }
+
+  Future<void> loadMore() async {
+    final current = state.value;
+    if (_loadingMore || state.isLoading || current == null || current.complete) return;
+    _loadingMore = true;
+    try {
+      final next = await _load(current.entries, current.entries.length + pageSize);
+      // Refreshed in the meantime: that is newer.
+      if (!ref.mounted || !identical(state.value, current)) return;
+      _wanted = max(pageSize, next.entries.length);
+      state = AsyncData(next);
+    } finally {
+      _loadingMore = false;
+    }
+  }
+}
+
+final reviewProvider = AsyncNotifierProvider.autoDispose<ReviewNotifier, ReviewQueue>(ReviewNotifier.new);
 
 final duplicatesProvider = FutureProvider.autoDispose<Duplicates>(
   (ref) => ref.watch(apiProvider).items.listDuplicates(),
@@ -164,7 +213,25 @@ class ItemsNotifier extends AsyncNotifier<ItemPage> {
 
   /// A refresh reloads everything already on screen, so scrolling back doesn't lose its place.
   @override
-  Future<ItemPage> build() => _fetch(0, _loaded.clamp(pageSize, 500));
+  Future<ItemPage> build() async {
+    final wanted = max(_loaded, pageSize);
+    var page = await _fetch(0, min(wanted, _maxPage));
+    while (ref.mounted && page.items.length < min(wanted, page.total)) {
+      final before = page.items.length;
+      page = _join(page, await _fetch(before, min(wanted - before, _maxPage)));
+      if (page.items.length == before) break;
+    }
+    return page;
+  }
+
+  static ItemPage _join(ItemPage page, ItemPage next) {
+    final seen = page.items.map((i) => i.id).toSet();
+    return ItemPage(
+      items: [...page.items, ...next.items.where((i) => !seen.contains(i.id))],
+      total: next.total,
+      similar: next.similar,
+    );
+  }
 
   Future<void> loadMore() async {
     final current = state.value;
@@ -172,11 +239,11 @@ class ItemsNotifier extends AsyncNotifier<ItemPage> {
     _loadingMore = true;
     try {
       final next = await _fetch(current.items.length, pageSize);
-      if (!ref.mounted) return;
-      final seen = current.items.map((i) => i.id).toSet();
-      final items = [...current.items, ...next.items.where((i) => !seen.contains(i.id))];
-      _loaded = items.length;
-      state = AsyncData(ItemPage(items: items, total: next.total, similar: next.similar));
+      // Refreshed in the meantime: that is newer.
+      if (!ref.mounted || !identical(state.value, current)) return;
+      final page = _join(current, next);
+      _loaded = page.items.length;
+      state = AsyncData(page);
     } finally {
       _loadingMore = false;
     }

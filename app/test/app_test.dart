@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' show PointerDeviceKind;
 
@@ -11,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:openvend/admin/live_sign_in.dart';
 import 'package:openvend/core/api.dart';
 import 'package:openvend/core/connection.dart';
+import 'package:openvend/core/data.dart';
 import 'package:openvend/widgets/dialogs.dart';
 import 'package:openvend/widgets/info_tip.dart';
 
@@ -1057,6 +1059,94 @@ void main() {
     await t.pumpAndSettle();
     expect(server.sent('POST /api/listings/$listingId/link'), {'itemId': itemId});
     expect(find.text('All sorted'), findsOneWidget);
+  });
+
+  testWidgets('a long review queue loads and draws as you scroll, and keeps your place', (t) async {
+    final queue = [
+      for (var i = 0; i < 70; i++)
+        {
+          ...listingJson({
+            'id': '00000000-0000-4000-8000-${'$i'.padLeft(12, '0')}',
+            'itemId': null,
+            'linkState': 'review',
+            'title': 'Listing $i',
+          }),
+          'candidates': <Object?>[],
+        },
+    ];
+    server
+      ..routes['GET /api/listings/review'] = (r) {
+        final from = r.queryParameters['offset'] as int;
+        return (200, queue.skip(from).take(r.queryParameters['limit'] as int).toList());
+      }
+      ..on('GET /api/duplicates', {'total': 0, 'pairs': <Object?>[]});
+    await t.pumpApp(server);
+    await t.tap(find.text('Review'));
+    await t.pumpAndSettle();
+    expect(find.text('Listing 0'), findsOneWidget);
+    expect(find.text('Listing 29'), findsNothing);
+    expect(server.calls.where((c) => c.path == '/api/listings/review'), hasLength(1));
+
+    final page = find.byType(Scrollable).last;
+    await t.scrollUntilVisible(find.text('Listing 65'), 600, scrollable: page, maxScrolls: 100);
+    await t.pumpAndSettle();
+    final id = queue[65]['id'];
+    server.routes['POST /api/listings/$id/ignore'] = (_) {
+      final gone = queue.removeAt(65);
+      return (200, {...gone}..remove('candidates'));
+    };
+    await t.tap(find.descendant(of: find.byKey(ValueKey('$id')), matching: find.text('Ignore')));
+    await t.pumpAndSettle();
+    expect(find.text('Listing 65'), findsNothing);
+    expect(find.text('Listing 66'), findsOneWidget);
+  });
+
+  testWidgets('lists ask for small photos', (t) async {
+    server.on('GET /api/items', {
+      'total': 1,
+      'similar': false,
+      'items': [
+        {...itemJson(), 'coverPhotoUrl': '/api/photos/p1/file', 'listings': <Object?>[]},
+      ],
+    });
+    await t.pumpApp(server);
+    // The same address on every platform; only phones shrink it further.
+    final image = t.widget<Image>(find.byType(Image).first).image;
+    final photo = (image is ResizeImage ? image.imageProvider : image) as NetworkImage;
+    expect(photo.url, endsWith('/api/photos/p1/file?size=small'));
+  });
+
+  testWidgets('a change to an item keeps everything already scrolled past, however much', (t) async {
+    server.routes['GET /api/items'] = (r) {
+      final from = r.queryParameters['offset'] as int;
+      final to = (from + (r.queryParameters['limit'] as int)).clamp(0, 1300);
+      return (
+        200,
+        {
+          'total': 1300,
+          'similar': false,
+          'items': [
+            for (var i = from; i < to; i++)
+              {
+                ...itemJson({'id': 'item-$i', 'title': 'Item $i'}),
+                'coverPhotoUrl': null,
+                'listings': <Object?>[],
+              },
+          ],
+        },
+      );
+    };
+    await t.pumpApp(server);
+    final container = ProviderScope.containerOf(t.element(find.byType(Scaffold).first));
+    final items = itemsProvider(container.read(itemsQueryProvider));
+    while (container.read(items).value!.items.length < 1200) {
+      unawaited(container.read(items.notifier).loadMore());
+      await t.pumpAndSettle();
+    }
+    refreshInventory(container.invalidate);
+    await t.pumpAndSettle();
+    final ids = container.read(items).value!.items.map((i) => i.id).toList();
+    expect(ids, [for (var i = 0; i < 1200; i++) 'item-$i']);
   });
 
   group('possible duplicates', () {
