@@ -167,7 +167,7 @@ another marketplace, stay off eBay until someone picks them or turns on **Also l
 other marketplaces**. Nothing goes up before these are chosen in the same settings:
 
 - a **shipping**, **payment** and **return policy**. These are eBay's business policies; if the
-  account has none, eBay asks to opt in at <https://www.bizpolicy.ebay.com/businesspolicy/manage>.
+  account has none, eBay asks to opt in at <https://www.ebay.com/bp/policyoptin>.
 - the **ZIP or postal code** the items ship from.
 
 Until they are, a `posting_setup` alert says so. It comes up when the account is connected or its

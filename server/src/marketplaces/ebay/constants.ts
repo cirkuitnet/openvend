@@ -20,7 +20,7 @@ export const EBAY_ENDPOINTS: Record<EbayEnv, EbayEndpoints> = {
     media: 'https://apim.ebay.com',
     trading: 'https://api.ebay.com/ws/api.dll',
     viewItem: (id) => `https://www.ebay.com/itm/${encodeURIComponent(id)}`,
-    policies: 'https://www.bizpolicy.ebay.com/businesspolicy',
+    policies: 'https://www.ebay.com/bp',
   },
   sandbox: {
     authorize: 'https://auth.sandbox.ebay.com/oauth2/authorize',
