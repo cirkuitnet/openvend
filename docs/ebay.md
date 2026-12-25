@@ -44,21 +44,15 @@ Start with Sandbox. Production comes after the next step.
 
 ## 3. Marketplace Account Deletion (Production keyset)
 
-eBay disables a Production keyset ("Non Compliant") until you either subscribe to
-Marketplace Account Deletion notifications or opt out. Pick one:
+eBay disables a Production keyset ("Non Compliant") until you subscribe to Marketplace Account
+Deletion notifications or are exempted from them. [eBay's rules](https://developer.ebay.com/marketplace-account-deletion)
+exempt only applications that don't persist **any** eBay data. OpenVend keeps your listings and, from
+orders, the order id, line id, eBay item id, quantity, price and date. So subscribe rather than claim
+the exemption. It keeps no buyer names, usernames, addresses or messages (see
+`src/marketplaces/ebay/mapping.ts`).
 
-**Opt out (most self-hosters).** OpenVend does not store data about eBay users other than
-the seller who connected: from orders it keeps only the order id, line id, eBay item id,
-quantity, price and date. No buyer names, usernames, addresses or messages are read or
-stored (see `src/marketplaces/ebay/mapping.ts`). So:
-
-1. In the developer portal open **Alerts & Notifications** for the Production keyset, then
-   *Marketplace Account Deletion*. (A disabled keyset on the Application Keys page links
-   there too.)
-2. Turn on **Not persisting eBay data**, confirm, pick the reason that fits, submit.
-3. The keyset activates. You can turn notifications on later.
-
-**Subscribe (server reachable from the internet).** OpenVend has the endpoint:
+eBay has to reach this one address over HTTPS. If a login such as Cloudflare Access guards your
+server, let `/api/marketplaces/ebay/account-deletion` through without it. OpenVend has the endpoint:
 
 1. Pick a verification token: 32 to 80 characters, letters, digits, `_` and `-`.
 2. Set in `.env`:
