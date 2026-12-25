@@ -574,20 +574,18 @@ void main() {
       await t.pumpAndSettle();
       expect(find.textContaining(r'An item at $20 costs $23 here'), findsOneWidget);
       await mouse.moveTo(
-        t.getCenter(
-          find.descendant(of: find.widgetWithText(TextFormField, 'New listings a day, at most'), matching: tips),
-        ),
+        t.getCenter(find.descendant(of: find.widgetWithText(TextFormField, 'Maximum listings a day'), matching: tips)),
       );
       await t.pumpAndSettle();
       expect(find.text('One new listing every 1 h 12 min'), findsOneWidget);
       await mouse.removePointer();
       await enter(t, 'Markup in percent', '12.5');
-      await enter(t, 'New listings a day, at most', '0');
+      await enter(t, 'Maximum listings a day', '0');
       await t.tap(find.text('List items automatically'));
       await t.tap(find.widgetWithText(FilledButton, 'Save'));
       await t.pumpAndSettle();
       expect(find.text('Enter a whole number from 1 to 250'), findsOneWidget);
-      await enter(t, 'New listings a day, at most', '24');
+      await enter(t, 'Maximum listings a day', '24');
       await t.tap(find.widgetWithText(FilledButton, 'Save'));
       await t.pumpAndSettle();
       final settings = (server.sent('PATCH /api/accounts/$accountId')! as Map)['settings'] as Map<String, Object?>;

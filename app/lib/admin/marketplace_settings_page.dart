@@ -449,7 +449,7 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                   listenable: _perDay,
                   builder: (_, _) => Field(
                     _perDay,
-                    'New listings a day, at most',
+                    'Maximum listings a day',
                     required: true,
                     help: _pace,
                     keyboard: TextInputType.number,
