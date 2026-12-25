@@ -159,7 +159,7 @@ class _AccountCard extends ConsumerWidget {
       if (p.incomplete > 0)
         '${plural(p.incomplete, 'item needs', 'items need')} a price, a photo, a description or a shorter title first',
       if (p.canList && p.listItems && p.autoList && p.fromOthers > 0)
-        '${plural(p.fromOthers, 'item')} from your other marketplaces ${p.fromOthers == 1 ? "isn't" : "aren't"} listed here. You can list them too in the settings',
+        '${plural(p.fromOthers, 'item')} from other marketplaces not listed here. Add them in the settings',
     ].join('. ');
   }
 

@@ -8,7 +8,6 @@ import '../core/api.dart';
 import '../core/data.dart';
 import '../core/errors.dart';
 import '../core/format.dart';
-import '../theme.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/info_tip.dart';
 import '../widgets/page.dart';
@@ -45,6 +44,9 @@ class MarketplaceSettingsLoader extends ConsumerWidget {
 
 String _clock(int hour) => DateFormat.j().format(DateTime(2000, 1, 1, hour));
 
+/// What OpenVend lists on an account by itself.
+enum _Listing { automatic, picked, off }
+
 /// How OpenVend uses one account: prices, new listings, and how often it looks.
 class MarketplaceSettingsPage extends ConsumerStatefulWidget {
   const MarketplaceSettingsPage({super.key, required this.account, required this.marketplace});
@@ -61,12 +63,15 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
   late final _label = TextEditingController(text: widget.account.label);
   late final _markup = TextEditingController(text: percent(_posting.markupPercent));
   late final _perDay = TextEditingController(text: '${_posting.postsPerDay}');
-  late bool _auto = _posting.autoList;
   late bool _fromOthers = _posting.listFromOthers;
   late int _from = _posting.postHoursFrom;
   late int _to = _posting.postHoursTo;
 
-  late bool _listItems = _posting.listItems;
+  late _Listing _listing = !_posting.listItems
+      ? _Listing.off
+      : _posting.autoList
+      ? _Listing.automatic
+      : _Listing.picked;
   late final _ebay = widget.account.settings['ebay'] as Map?;
 
   /// Someone started on the policies. Until then the page saves without them, as listing starts switched on.
@@ -84,8 +89,9 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
       !widget.account.settings.containsKey('quietHours') || widget.account.settings['quietHours'] != null;
   late bool _quiet = _wasQuiet;
   late final _takeDown = widget.account.takeDown;
-  late bool _markSold = _takeDown?.enabled ?? false;
-  late int _takeDownsPerDay = _takeDown?.perDay ?? 20;
+
+  /// Listings to mark sold a day, at most. 0: off.
+  late int _markSold = _takeDown?.enabled ?? false ? _takeDown!.perDay : 0;
 
   late int? _detailsPerDay = widget.account.detailsPerDay;
 
@@ -98,6 +104,8 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
   String get _name => marketplaceName(widget.account.marketplace);
 
   bool get _canList => _posting.canList;
+  bool get _listItems => _listing != _Listing.off;
+  bool get _auto => _listing == _Listing.automatic;
 
   /// Checking a website too often looks like a bot; only offer API marketplaces short gaps.
   bool get _api => widget.marketplace?.executor != Executor.worker;
@@ -144,12 +152,11 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
     final days = (count / perDay).ceil();
     return choose(
       context,
-      title: 'Also list ${plural(count, 'item')} from your other marketplaces?',
+      title: 'List ${plural(count, 'item')} from other marketplaces?',
       message:
-          'They are for sale elsewhere, but not on $_name yet. OpenVend would put them up as real listings, '
-          'at most $perDay a day${days > 1 ? ', so it takes about $days days' : ''}. '
-          'Items you import later go up too.',
-      action: 'List them too',
+          'They become real listings on $_name, up to $perDay a day${days > 1 ? ' for about $days days' : ''}. '
+          'Items you import later are listed too.',
+      action: 'List them',
       other: 'Only new items',
     );
   }
@@ -180,6 +187,9 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
               label: _label.text.trim(),
               settings: UpdateAccountRequestSettings(
                 listItems: _canList ? _listItems : null,
+                // While listing is off, what it did before stays.
+                autoList: _canList && _listItems ? _auto : null,
+                listFromOthers: _canList ? _auto && _fromOthers : null,
                 ebay: switch ((_shipping, _payment, _returns, _postalCode.text.trim())) {
                   (final shipping?, final payment?, final returns?, final postalCode) when postalCode.isNotEmpty =>
                     UpdateAccountRequestSettingsEbay(
@@ -191,8 +201,6 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                   _ => null,
                 },
                 markupPercent: _parsePercent(_markup.text) ?? 0,
-                autoList: _auto,
-                listFromOthers: _auto && _fromOthers,
                 postsPerDay: _parsePerDay(_perDay.text),
                 postHours: UpdateAccountRequestSettingsPostHours(from: _from, to: _to),
                 // Only when changed, so an account nobody set up keeps following the defaults.
@@ -200,8 +208,8 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                 importPollMinutes: _import,
                 listingsPerDay: _api ? null : _importPerDay,
                 detailsPerDay: _detailsPerDay,
-                takeDown: _markSold == _takeDown?.enabled ? null : _markSold,
-                delistsPerDay: _takeDown == null ? null : _takeDownsPerDay,
+                takeDown: _takeDown == null || (_markSold > 0) == _takeDown.enabled ? null : _markSold > 0,
+                delistsPerDay: _markSold > 0 ? _markSold : null,
                 // Only when switched: someone may have set other hours through the API.
                 quietHours: _api || _quiet == _wasQuiet
                     ? null
@@ -229,17 +237,36 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
       ? 'Every ${minutes == 60 ? 'hour' : '${minutes ~/ 60} hours'}'
       : 'Every $minutes minutes';
 
-  Widget _choice<T>(String label, T value, List<T> options, String Function(T) describe, void Function(T) onChanged) =>
-      DropdownButtonFormField<T>(
-        initialValue: value,
-        isExpanded: true,
-        decoration: InputDecoration(labelText: label),
-        items: [for (final o in options) DropdownMenuItem(value: o, child: Text(describe(o)))],
-        onChanged: (v) => _edit(() => onChanged(v as T)),
-      );
+  Widget _choice<T>(
+    String label,
+    T value,
+    List<T> options,
+    String Function(T) describe,
+    void Function(T) onChanged, {
+    String? help,
+  }) => DropdownButtonFormField<T>(
+    initialValue: value,
+    isExpanded: true,
+    decoration: InputDecoration(
+      labelText: label, // It takes the place of the arrow.
+      suffixIcon: help == null
+          ? null
+          : Row(mainAxisSize: MainAxisSize.min, children: [InfoTip(help), const Icon(Icons.arrow_drop_down)]),
+    ),
+    items: [for (final o in options) DropdownMenuItem(value: o, child: Text(describe(o)))],
+    onChanged: (v) => _edit(() => onChanged(v as T)),
+  );
 
-  Widget _number(String label, int value, List<int> options, String Function(int) describe, void Function(int) set) =>
-      _choice(label, value, {...options, value}.toList()..sort(), describe, set);
+  Widget _number(
+    String label,
+    int value,
+    List<int> options,
+    String Function(int) describe,
+    void Function(int) set, {
+    String? help,
+  }) => _choice(label, value, {...options, value}.toList()..sort(), describe, set, help: help);
+
+  static String _upTo(int n) => n == 0 ? 'Off' : 'Up to $n a day';
 
   Widget _hour(String label, int value, void Function(int) set) =>
       _choice(label, value, [for (var h = 0; h < 24; h++) h], _clock, set);
@@ -277,7 +304,7 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
             crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 12,
             children: [
-              Text('eBay has no business policy for ${empty.join(', ')} on this account. Add one there first.'),
+              Text('eBay needs these policies first: ${empty.join(', ')}.'),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -285,7 +312,7 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                   OutlinedButton.icon(
                     onPressed: () => launchUrl(Uri.parse(p.manageUrl)),
                     icon: const Icon(Icons.open_in_new, size: 18),
-                    label: const Text('Business policies on eBay'),
+                    label: const Text('Add on eBay'),
                   ),
                   TextButton(
                     onPressed: () => ref.invalidate(ebayPoliciesProvider(widget.account.id)),
@@ -305,10 +332,10 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
             _policy('Return policy', p.returns, _returns, (v) => _returns = v),
             Field(
               _postalCode,
-              'ZIP or postal code',
+              'ZIP code',
               required: _settingUp,
-              help: 'Where your items ship from. Buyers see the town, not the code.',
-              validator: (v) => v.length < 2 || v.length > 12 ? 'Enter a ZIP or postal code' : null,
+              help: 'Where your items ship from. Buyers only see the town.',
+              validator: (v) => v.length < 2 || v.length > 12 ? 'Enter a ZIP code' : null,
             ),
           ],
         );
@@ -335,20 +362,19 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
     );
   }
 
-  /// What happens to the items that are for sale elsewhere, and a way to add them later.
+  /// Items that are for sale elsewhere, with a way to add them later.
   Widget _others() {
-    final items = plural(_posting.fromOthers, 'item');
-    if (_fromOthers) return Text('$items from your other marketplaces will be listed here too, once you save.');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 8,
+    final items = '${plural(_posting.fromOthers, 'item')} from other marketplaces';
+    if (_fromOthers) return Text('$items will be listed too');
+    return Row(
+      spacing: 12,
       children: [
-        Text('$items from your other marketplaces ${_posting.fromOthers == 1 ? "isn't" : "aren't"} listed here.'),
+        Expanded(child: Text(items)),
         OutlinedButton(
           onPressed: () async {
             if (await _askAboutOthers() == true && mounted) _edit(() => _fromOthers = true);
           },
-          child: const Text('List them too'),
+          child: const Text('List them'),
         ),
       ],
     );
@@ -357,9 +383,8 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
   String get _example {
     final n = _parsePercent(_markup.text);
     return n == null || n == 0
-        ? 'Items cost the same here as everywhere else'
-        : 'An item at ${money(2000, defaultCurrency)} costs ${money(priceThere(widget.account.marketplace, markedUp(2000, n)), defaultCurrency)} here. '
-              'You can still set another price on any item.';
+        ? 'Raises your price on $_name'
+        : 'A ${money(2000, defaultCurrency)} item costs ${money(priceThere(widget.account.marketplace, markedUp(2000, n)), defaultCurrency)} here';
   }
 
   String get _pace {
@@ -374,23 +399,17 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
         : '${minutes ~/ 60} h ${minutes % 60} min';
     final waiting = _posting.waiting;
     return [
-      if (perDay == 1) 'One new listing a day' else 'One new listing every $gap',
-      if (waiting > 0)
-        'The ${plural(waiting, 'item')} waiting now would take ${plural((waiting / perDay).ceil(), 'day')}',
+      if (perDay > 1) 'About one every $gap',
+      if (waiting > 0) '${plural(waiting, 'item')} waiting: ${plural((waiting / perDay).ceil(), 'day')}',
     ].join('. ');
   }
 
   @override
   Widget build(BuildContext context) {
-    Widget section(String title, List<Widget> children, {String? about}) => Column(
+    Widget section(String title, List<Widget> children) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SectionTitle(title),
-        if (about != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 16),
-            child: Text(about, style: context.text.bodyMedium?.copyWith(color: context.colors.onSurfaceVariant)),
-          ),
         Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: children),
       ],
     );
@@ -408,81 +427,62 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Field(_label, 'Name', required: true),
-              section('Prices', [
-                ListenableBuilder(
-                  listenable: _markup,
-                  builder: (_, _) => Field(
-                    _markup,
-                    'Markup in percent',
-                    help: _example,
-                    keyboard: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                    validator: (v) => _parsePercent(v) == null ? 'Enter a number from -90 to 500' : null,
-                  ),
+              const SizedBox(height: 16),
+              ListenableBuilder(
+                listenable: _markup,
+                builder: (_, _) => Field(
+                  _markup,
+                  'Markup %',
+                  help: _example,
+                  keyboard: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                  validator: (v) => _parsePercent(v) == null ? 'Enter a number from -90 to 500' : null,
                 ),
-              ]),
-              section('New listings', [
-                if (_canList) ...[
-                  _toggle(
+              ),
+              if (_canList)
+                section('Listing', [
+                  _choice(
                     'List items on $_name',
-                    'OpenVend puts up the items that are switched on for $_name, spread over the day as set below.'
-                        '${_api ? '' : ' It fills in the form in its own browser. $_name may restrict accounts that use automation.'}',
-                    _listItems,
-                    (v) => _settingUp = _listItems = v,
+                    _listing,
+                    _Listing.values,
+                    (v) => switch (v) {
+                      _Listing.automatic => 'Automatically',
+                      _Listing.picked => 'Only items I pick',
+                      _Listing.off => 'Off',
+                    },
+                    (v) {
+                      if (v != _Listing.off && !_listItems) _settingUp = true;
+                      // Chosen again, it asks again.
+                      if (v != _Listing.automatic) _fromOthers = false;
+                      _listing = v;
+                    },
+                    help:
+                        'Automatically: new and imported items'
+                        '${_api ? '' : '. $_name may restrict accounts that use automation.'}',
                   ),
-                  if (_listItems && widget.account.marketplace == 'ebay') _policies(),
-                  if (_listItems)
-                    _toggle(
-                      'List items automatically',
-                      'New items start switched on for $_name. Items imported from your other marketplaces are listed '
-                          'here too, a few a day, once you have agreed to it. While this is off, you switch $_name on '
-                          'for each item yourself.',
-                      _auto,
-                      (v) {
-                        _auto = v;
-                        // Switched on again, it asks again.
-                        if (!v) _fromOthers = false;
-                      },
+                  if (_auto && _posting.fromOthers > 0) _others(),
+                  if (_listItems) ...[
+                    if (widget.account.marketplace == 'ebay') _policies(),
+                    ListenableBuilder(
+                      listenable: _perDay,
+                      builder: (_, _) => Field(
+                        _perDay,
+                        'Maximum listings a day',
+                        required: true,
+                        help: _pace,
+                        keyboard: TextInputType.number,
+                        validator: (v) => _parsePerDay(v) == null ? 'Enter a whole number from 1 to 250' : null,
+                      ),
                     ),
-                  if (_listItems && _auto && _posting.fromOthers > 0) _others(),
-                ],
-                ListenableBuilder(
-                  listenable: _perDay,
-                  builder: (_, _) => Field(
-                    _perDay,
-                    'Maximum listings a day',
-                    required: true,
-                    help: _pace,
-                    keyboard: TextInputType.number,
-                    validator: (v) => _parsePerDay(v) == null ? 'Enter a whole number from 1 to 250' : null,
-                  ),
-                ),
-                Row(
-                  spacing: 16,
-                  children: [
-                    Expanded(child: _hour('Between', _from, (v) => _from = v)),
-                    Expanded(child: _hour('and', _to, (v) => _to = v)),
+                    Row(
+                      spacing: 16,
+                      children: [
+                        Expanded(child: _hour('From', _from, (v) => _from = v)),
+                        Expanded(child: _hour('Until', _to, (v) => _to = v)),
+                      ],
+                    ),
                   ],
-                ),
-              ]),
-              if (_takeDown != null)
-                section('When an item sells elsewhere', [
-                  _toggle(
-                    'Mark it sold on $_name',
-                    'OpenVend clicks "Mark as sold" for you, in its own browser. $_name may restrict accounts that '
-                        'use automation. While this is off, an alert asks you to do it.',
-                    _markSold,
-                    (v) => _markSold = v,
-                  ),
-                  if (_markSold)
-                    _number(
-                      'At most',
-                      _takeDownsPerDay,
-                      [5, 10, 20, 40],
-                      (n) => '$n a day',
-                      (v) => _takeDownsPerDay = v,
-                    ),
                 ]),
-              section('Checking $_name', [
+              section('Sync', [
                 _number(
                   'Check for sales',
                   _sales,
@@ -490,22 +490,25 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                   _every,
                   (v) => _sales = v,
                 ),
-                _number('Import new listings', _import, [0, 360, 720, 1440, 10080], _every, (v) => _import = v),
+                if (_takeDown != null)
+                  _number(
+                    'Mark sold when sold elsewhere',
+                    _markSold,
+                    [0, 5, 10, 20, 40],
+                    _upTo,
+                    (v) => _markSold = v,
+                    help: 'Off: you get an alert instead. $_name may restrict accounts that use automation.',
+                  ),
+                _number('Import listings', _import, [0, 360, 720, 1440, 10080], _every, (v) => _import = v),
                 if (!_api) ...[
                   if (widget.account.importProgress?.importing ?? false)
-                    _number(
-                      'First import',
-                      _importPerDay,
-                      [250, 500, 1000],
-                      (n) => 'Up to $n more listings a day',
-                      (v) => _importPerDay = v,
-                    ),
+                    _number('First import', _importPerDay, [250, 500, 1000], _upTo, (v) => _importPerDay = v),
                   if (_detailsPerDay case final perDay?)
                     _number(
                       'Copy descriptions and photos',
                       perDay,
                       [0, 50, 100, 200],
-                      (n) => n == 0 ? 'Off' : 'From up to $n listings a day',
+                      _upTo,
                       (v) => _detailsPerDay = v,
                     ),
                   _toggle('Pause overnight', _quietHours, _quiet, (v) => _quiet = v),
@@ -526,6 +529,6 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
 
   String get _quietHours {
     final set = widget.account.settings['quietHours'] as Map?;
-    return 'No visits from ${_clock((set?['from'] ?? 23) as int)} to ${_clock((set?['to'] ?? 7) as int)}, except when you ask';
+    return '${_clock((set?['from'] ?? 23) as int)} to ${_clock((set?['to'] ?? 7) as int)}';
   }
 }

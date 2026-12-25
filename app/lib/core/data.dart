@@ -85,10 +85,10 @@ final accountsProvider = FutureProvider<List<Account>>((ref) => ref.watch(apiPro
 
 /// Why an account lists nothing for now. Null when it does.
 String? holdReason(PostingHold hold) => switch (hold) {
-  PostingHold.off => 'Listing items is switched off in the marketplace settings',
-  PostingHold.setup => 'Choose your shipping, payment and return policies in the marketplace settings first',
-  PostingHold.check => 'Nothing more goes up here until someone has looked into the open alerts',
-  PostingHold.firstImport => 'That starts after the first import',
+  PostingHold.off => 'Listing is off in the settings',
+  PostingHold.setup => 'Choose your policies and ZIP code in the settings first',
+  PostingHold.check => 'Listing is on hold. Check your alerts first',
+  PostingHold.firstImport => 'Starts after the first import',
   _ => null,
 };
 

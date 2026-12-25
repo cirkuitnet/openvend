@@ -161,15 +161,15 @@ SKU in OpenVend and use the same value as the Custom label on eBay.
 
 ## Creating listings
 
-New items go up on eBay unless someone switches off **List items on eBay** in the account's settings
+New items go up on eBay unless **List items on eBay** is set to something else in the account's settings
 under **Marketplaces**, or eBay for that one item. Items that were there before, or came in from
 another marketplace, stay off eBay until someone picks them, or agrees to list
-the imported ones too while **List items automatically** is on. Nothing goes up before these are chosen in
+the imported ones too while that is set to **Automatically**. Nothing goes up before these are chosen in
 the same settings:
 
 - a **shipping**, **payment** and **return policy**. These are eBay's business policies; if the
   account has none, eBay asks to opt in at <https://www.ebay.com/bp/policyoptin>.
-- the **ZIP or postal code** the items ship from.
+- the **ZIP code** the items ship from.
 
 Until they are, a `posting_setup` alert says so. It comes up when the account is connected or its
 settings are saved, and goes away once everything is chosen or listing is switched off.

@@ -21,6 +21,17 @@ import 'fake_server.dart';
 Future<void> enter(WidgetTester t, String label, String text) =>
     t.enterText(find.widgetWithText(TextFormField, label), text);
 
+/// A drop-down menu, by its label.
+Finder menu(String label) =>
+    find.ancestor(of: find.text(label), matching: find.byWidgetPredicate((w) => w is DropdownButtonFormField)).first;
+
+Future<void> pick(WidgetTester t, String label, String option) async {
+  await t.tap(menu(label));
+  await t.pumpAndSettle();
+  await t.tap(find.text(option).last);
+  await t.pumpAndSettle();
+}
+
 void main() {
   late FakeServer server;
   setUp(() {
@@ -433,12 +444,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('Settings').first);
       await t.pumpAndSettle();
-      final toggle = find.widgetWithText(SwitchListTile, 'Mark it sold on Facebook');
-      expect(t.widget<SwitchListTile>(toggle).value, isFalse);
-      expect(find.text('20 a day'), findsNothing);
-      await t.tap(find.descendant(of: toggle, matching: find.byType(Switch)));
-      await t.pumpAndSettle();
-      expect(find.text('20 a day'), findsOneWidget);
+      await pick(t, 'Mark sold when sold elsewhere', 'Up to 20 a day');
       await t.tap(find.text('Save'));
       await t.pumpAndSettle();
       final settings = (server.sent('PATCH /api/accounts/$accountId')! as Map)['settings'];
@@ -483,7 +489,7 @@ void main() {
         expect(untouched, isNot(contains(key)));
       }
       final changed = await save(() async {
-        await t.tap(find.widgetWithText(SwitchListTile, 'Mark it sold on Facebook'));
+        await pick(t, 'Mark sold when sold elsewhere', 'Off');
         await t.tap(find.widgetWithText(SwitchListTile, 'Pause overnight'));
         await t.tap(find.text('Every hour'));
         await t.pumpAndSettle();
@@ -536,10 +542,7 @@ void main() {
       expect(find.text('Done tomorrow, up to 100 a day'), findsOneWidget);
       await t.tap(find.text('Settings').first);
       await t.pumpAndSettle();
-      await t.tap(find.text('From up to 100 listings a day'));
-      await t.pumpAndSettle();
-      await t.tap(find.text('Off').last);
-      await t.pumpAndSettle();
+      await pick(t, 'Copy descriptions and photos', 'Off');
       await t.tap(find.text('Save'));
       await t.pumpAndSettle();
       final settings = (server.sent('PATCH /api/accounts/$accountId')! as Map)['settings'];
@@ -555,13 +558,11 @@ void main() {
       await t.pumpAndSettle();
       // Explanations open with a tap on their "i", and leave the switch next to them alone.
       final tips = find.byType(InfoTip);
-      final others = find.widgetWithText(SwitchListTile, 'List items automatically');
-      final about = find.textContaining('New items start switched on for eBay');
+      final about = find.text('Automatically: new and imported items');
       expect(about, findsNothing);
-      await t.tap(find.descendant(of: others, matching: tips));
+      await t.tap(find.descendant(of: menu('List items on eBay'), matching: tips));
       await t.pumpAndSettle();
       expect(about, findsOneWidget);
-      expect(t.widget<SwitchListTile>(others).value, isTrue);
       await t.tapAt(const Offset(5, 5));
       await t.pumpAndSettle();
       expect(about, findsNothing);
@@ -569,19 +570,19 @@ void main() {
       final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
       await mouse.moveTo(
-        t.getCenter(find.descendant(of: find.widgetWithText(TextFormField, 'Markup in percent'), matching: tips)),
+        t.getCenter(find.descendant(of: find.widgetWithText(TextFormField, 'Markup %'), matching: tips)),
       );
       await t.pumpAndSettle();
-      expect(find.textContaining(r'An item at $20 costs $23 here'), findsOneWidget);
+      expect(find.text(r'A $20 item costs $23 here'), findsOneWidget);
       await mouse.moveTo(
         t.getCenter(find.descendant(of: find.widgetWithText(TextFormField, 'Maximum listings a day'), matching: tips)),
       );
       await t.pumpAndSettle();
-      expect(find.text('One new listing every 1 h 12 min'), findsOneWidget);
+      expect(find.text('About one every 1 h 12 min'), findsOneWidget);
       await mouse.removePointer();
-      await enter(t, 'Markup in percent', '12.5');
+      await enter(t, 'Markup %', '12.5');
       await enter(t, 'Maximum listings a day', '0');
-      await t.tap(find.text('List items automatically'));
+      await pick(t, 'List items on eBay', 'Only items I pick');
       await t.tap(find.widgetWithText(FilledButton, 'Save'));
       await t.pumpAndSettle();
       expect(find.text('Enter a whole number from 1 to 250'), findsOneWidget);
@@ -612,8 +613,7 @@ void main() {
       Future<void> open() async {
         await t.tap(find.text('Settings').first);
         await t.pumpAndSettle();
-        await t.tap(find.text('List items automatically'));
-        await t.pumpAndSettle();
+        await pick(t, 'List items on eBay', 'Automatically');
       }
 
       Map<String, Object?> sent() =>
@@ -624,8 +624,8 @@ void main() {
       await t.pumpAndSettle();
       await open();
       await save();
-      expect(find.text('Also list 1,000 items from your other marketplaces?'), findsOneWidget);
-      expect(find.textContaining('at most 10 a day, so it takes about 100 days'), findsOneWidget);
+      expect(find.text('List 1,000 items from other marketplaces?'), findsOneWidget);
+      expect(find.textContaining('up to 10 a day for about 100 days'), findsOneWidget);
       // Closing the question saves nothing.
       await t.tapAt(const Offset(5, 5));
       await t.pumpAndSettle();
@@ -638,11 +638,11 @@ void main() {
 
       // Agreeing beforehand, it doesn't ask again.
       await open();
-      await t.tap(find.text('List them too'));
+      await t.tap(find.text('List them'));
       await t.pumpAndSettle();
-      await t.tap(find.widgetWithText(FilledButton, 'List them too'));
+      await t.tap(find.widgetWithText(FilledButton, 'List them'));
       await t.pumpAndSettle();
-      expect(find.textContaining('will be listed here too, once you save'), findsOneWidget);
+      expect(find.text('1,000 items from other marketplaces will be listed too'), findsOneWidget);
       await save();
       expect(sent(), containsPair('listFromOthers', true));
     });
@@ -777,7 +777,7 @@ void main() {
       await t.pumpApp(server, size: const Size(1200, 2400));
       await t.tap(find.text('Marketplaces'));
       await t.pumpAndSettle();
-      expect(find.textContaining('until someone has looked into the open alerts'), findsOneWidget);
+      expect(find.textContaining('Listing is on hold'), findsOneWidget);
       await t.tap(find.text('Settings').first);
       await t.pumpAndSettle();
       expect(find.text('List items on Facebook'), findsNothing);
@@ -853,7 +853,7 @@ void main() {
       await t.tap(find.text('Finish'));
       await t.pumpAndSettle();
       expect(find.textContaining('Now choose your business policies'), findsOneWidget);
-      expect(find.textContaining('eBay has no business policy for shipping, payment, returns'), findsOneWidget);
+      expect(find.textContaining('eBay needs these policies first: shipping, payment, returns'), findsOneWidget);
     });
 
     testWidgets('other settings save before the eBay policies are chosen', (t) async {
@@ -879,7 +879,7 @@ void main() {
       await t.tap(find.text('Settings').first);
       await t.pumpAndSettle();
       expect(find.text('Shipping policy'), findsOneWidget);
-      await enter(t, 'Markup in percent', '10');
+      await enter(t, 'Markup %', '10');
       await t.tap(find.widgetWithText(FilledButton, 'Save'));
       await t.pumpAndSettle();
       final settings = (server.sent('PATCH /api/accounts/$accountId')! as Map)['settings'] as Map;
@@ -911,13 +911,12 @@ void main() {
       await t.pumpApp(server, size: const Size(1200, 2400));
       await t.tap(find.text('Marketplaces'));
       await t.pumpAndSettle();
-      expect(find.textContaining('Listing items is switched off in the marketplace settings'), findsOneWidget);
+      expect(find.textContaining('Listing is off in the settings'), findsOneWidget);
       expect(find.textContaining('2 items need a price'), findsOneWidget);
       await t.tap(find.text('Settings').first);
       await t.pumpAndSettle();
       expect(find.text('Shipping policy'), findsNothing);
-      await t.tap(find.text('List items on eBay'));
-      await t.pumpAndSettle();
+      await pick(t, 'List items on eBay', 'Automatically');
       await t.tap(find.widgetWithText(FilledButton, 'Save'));
       await t.pumpAndSettle();
       expect(find.text('Choose one'), findsOneWidget);
@@ -925,7 +924,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('USPS Ground').last);
       await t.pumpAndSettle();
-      await enter(t, 'ZIP or postal code', '46201');
+      await enter(t, 'ZIP code', '46201');
       await t.tap(find.widgetWithText(FilledButton, 'Save'));
       await t.pumpAndSettle();
       final settings = (server.sent('PATCH /api/accounts/$accountId')! as Map)['settings'] as Map<String, Object?>;
