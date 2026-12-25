@@ -340,8 +340,8 @@ describe('"List now" where a worker posts', () => {
     expect(await tell(id, 'complete', { result: { externalId } })).toBe(200);
   };
 
-  it('skips the spacing, but not the daily maximum', async () => {
-    await settings({ postsPerDay: 3 });
+  it('skips the spacing and the daily maximum, and leaves both as they were', async () => {
+    await settings({ postsPerDay: 1 });
     const [a, b, c, d] = [await add({ title: 'A' }), await add({ title: 'B' }), await add({ title: 'C' }), await add({ title: 'D' })];
     const first = await nextPost();
     expect(first.payload.itemId).toBe(d);
@@ -357,9 +357,7 @@ describe('"List now" where a worker posts', () => {
     expect(third.payload.itemId).toBe(b);
     await finish(third.id, '3');
 
-    const full = await listNow(c);
-    expect(full).toMatchObject({ waitsFor: 'daily_limit', canListNow: false });
-    expect(new Date(full.waitsUntil).getHours()).toBe(0);
+    // The day's one automatic post is still the first.
     expect(await nextPost()).toBeNull();
     expect((await nextPost(24)).payload.itemId).toBe(c);
   });

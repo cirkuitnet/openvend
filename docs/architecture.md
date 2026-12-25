@@ -135,9 +135,9 @@ person.
 
 **List now** on an item (`POST /api/items/:id/list-now`) puts it before everything else in line and
 switches the account on for it if it was off. Through an official API it goes up at once, outside the
-hours and over the daily amount too. Through a browser it only skips the wait between two posts: the
-hours, the quiet hours and the daily amount stay, and count from midnight, server time. Posts asked
-for this way count for the day like any other. All the checks above still apply. What only has to
+hours too. Through a browser the posting hours and the quiet hours stay. Posts asked for this way are
+outside the pace: they neither count for the daily amount, which runs from midnight, server time, nor
+move the next automatic post. All the checks above still apply. What only has to
 wait for its time is remembered (`item_marketplace.asked_at`) until its job is queued; when something
 else is in the way, nothing is. The item's `waitsFor` says which it is.
 

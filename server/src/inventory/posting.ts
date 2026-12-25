@@ -151,8 +151,6 @@ export const WAIT_REASONS = [
   'next',
   /** Asked for outside the posting hours, or it is the account's quiet hours. */
   'hours',
-  /** Asked for after the day's last post. */
-  'daily_limit',
   /** The last try failed, and it is tried again by itself. */
   'retry',
 ] as const;
@@ -165,7 +163,7 @@ export interface Turn {
   /** It is going up right now. */
   posting: boolean;
   waitsFor: WaitReason;
-  /** For `hours`, `daily_limit` and `retry`: until when. */
+  /** For `hours` and `retry`: until when. */
   waitsUntil: Date | null;
 }
 
@@ -316,15 +314,14 @@ export class PostingService {
       .executeTakeFirst();
     if (!choice.askedAt) return { ...no(photos ? 'photos' : 'turn'), canListNow: true };
     if (photos) return no('photos');
-    const { today } = await this.posts(account.id, now);
-    const at = this.askedPostAt(account, today, now);
-    if (at > now) return no(today >= postingSettings(account).postsPerDay ? 'daily_limit' : 'hours', afterQuiet(pacing?.quietHours ?? null, at));
+    const at = this.askedPostAt(account, now);
+    if (at > now) return no('hours', afterQuiet(pacing?.quietHours ?? null, at));
     return no('next');
   }
 
-  /** When something asked for with "List now" may go up. An official API needs no pace; a browser keeps to the hours and the daily maximum. */
-  private askedPostAt(account: Account, today: number, now: Date): Date {
-    return this.registry.get(account.marketplace)?.executor === 'server' ? now : nextPostAt(postingSettings(account), null, now, today);
+  /** When something asked for with "List now" may go up. An official API needs no pace; a browser keeps to the hours. */
+  private askedPostAt(account: Account, now: Date): Date {
+    return this.registry.get(account.marketplace)?.executor === 'server' ? now : nextPostAt(postingSettings(account), null, now);
   }
 
   private async workerGone(account: Account, now: Date): Promise<boolean> {
@@ -472,12 +469,12 @@ export class PostingService {
     return account.status === 'connected' && (await this.canList(account)) && (await this.hold(account)) === 'none';
   }
 
-  /** When the account's last post was, and how many there were today. */
+  /** When the account's last post was, and how many there were today. "List now" is outside the pace, so it isn't counted. */
   private async posts(accountId: string, now: Date): Promise<{ last: Date | null; today: number }> {
     const { rows } = await sql<{ last: Date | null; today: string }>`
       SELECT max(created_at) AS last, count(*) FILTER (WHERE created_at >= ${startOfDay(now)}) AS today
       FROM job
-      WHERE account_id = ${accountId} AND type = 'post_listing' AND status <> 'cancelled'
+      WHERE account_id = ${accountId} AND type = 'post_listing' AND status <> 'cancelled' AND priority < ${LIST_NOW}
     `.execute(this.db);
     return { last: rows[0]!.last, today: Number(rows[0]!.today) };
   }
@@ -501,7 +498,7 @@ export class PostingService {
     if (!(await this.ready(account))) return false;
     const { last, today } = await this.posts(account.id, now);
     const due = nextPostAt(postingSettings(account), last, now, today) <= now;
-    const askedDue = this.askedPostAt(account, today, now) <= now;
+    const askedDue = this.askedPostAt(account, now) <= now;
     if (!due && !askedDue) return false;
     const dedupeKey = `post:${account.id}`;
     // Not left to the key: that would hand the front of the line to the post it belongs to.

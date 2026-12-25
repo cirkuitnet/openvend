@@ -105,7 +105,6 @@ String? waitReason(ItemMarketplace m) {
     WaitReason.worker => "The browser worker isn't running",
     WaitReason.photos => 'Its photos are still downloading',
     WaitReason.hours => 'Goes up $until',
-    WaitReason.dailyLimit => 'Daily maximum reached. Goes up $until',
     WaitReason.retry => "Didn't work yet. Tries again $until",
     _ => null,
   };

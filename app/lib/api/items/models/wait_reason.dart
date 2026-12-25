@@ -12,7 +12,6 @@ enum WaitReasonValue {
   turn("turn"),
   next("next"),
   hours("hours"),
-  dailyLimit("daily_limit"),
   retry("retry");
 
   const WaitReasonValue(this.value);
@@ -32,7 +31,6 @@ sealed class WaitReason {
   static const turn = WaitReasonKnown(WaitReasonValue.turn);
   static const next = WaitReasonKnown(WaitReasonValue.next);
   static const hours = WaitReasonKnown(WaitReasonValue.hours);
-  static const dailyLimit = WaitReasonKnown(WaitReasonValue.dailyLimit);
   static const retry = WaitReasonKnown(WaitReasonValue.retry);
   factory WaitReason.fromJson(Object? json) {
     if (!(json is String)) {

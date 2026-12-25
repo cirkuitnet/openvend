@@ -383,8 +383,8 @@ export const itemRoutes =
           tags: ['items'],
           description:
             'Put the item up on this account before everything else in line, and switch it on there if it was off. Through an ' +
-            'official API it goes up right away. Through a browser it keeps to the posting hours and the daily maximum, and goes ' +
-            'up as soon as they allow. The answer says where it stands: when something else is in the way, nothing is remembered.',
+            'official API it goes up right away. Through a browser it keeps to the posting hours. It doesn\'t ' +
+            'count toward the daily maximum. The answer says where it stands: when something else is in the way, nothing is remembered.',
           params: IdParams,
           body: z.object({ accountId: z.uuid() }),
           response: { 200: ItemMarketplaceDto },

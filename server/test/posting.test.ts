@@ -416,11 +416,11 @@ describe('"List now" where an API posts', () => {
     expect(posted.map((p) => p.itemId)).toEqual([first, b, a]);
     expect(await on(a)).toMatchObject({ state: 'listed', canListNow: false, waitsFor: 'none' });
     expect((await on(other)).state).toBe('waiting');
-    // They count for the day: what waits its turn goes on tomorrow.
-    await settings(ebay, { postHours: { from: 0, to: 0 }, postsPerDay: 3 });
-    const tomorrow = new Date();
-    tomorrow.setHours(24, 0, 0, 0);
-    expect(new Date((await account(ebay)).posting.nextAt).getTime()).toBeGreaterThanOrEqual(tomorrow.getTime());
+    // They don't count for the day: with two allowed, the next one still goes up on its own.
+    await settings(ebay, { postHours: { from: 0, to: 0 }, postsPerDay: 2 });
+    await t.db.updateTable('job').set({ created_at: later(-13) as never }).where('item_id', '=', first).execute();
+    await round();
+    expect(posted.map((p) => p.itemId)).toEqual([first, b, a, other]);
   });
 
   it('switches the item on where it was off, and never lists twice', async () => {

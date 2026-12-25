@@ -473,7 +473,7 @@ void main() {
         )
         ..on(
           'POST /api/items/$itemId/list-now',
-          on(facebookId, 'facebook', 'waiting', waitsFor: 'daily_limit', waitsUntil: tomorrow),
+          on(facebookId, 'facebook', 'waiting', waitsFor: 'hours', waitsUntil: tomorrow),
         );
       await t.pumpApp(server);
       await t.tap(find.text('Wool blanket'));
@@ -482,7 +482,7 @@ void main() {
       expect(find.text('Not listed'), findsOneWidget);
       await t.tap(find.text('List now'));
       await t.pumpAndSettle();
-      expect(find.textContaining('Daily maximum reached. Goes up after '), findsOneWidget);
+      expect(find.textContaining('Goes up after '), findsOneWidget);
     });
 
     testWidgets('marking things sold elsewhere is offered where the worker can, and can be switched on', (t) async {
