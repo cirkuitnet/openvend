@@ -69,7 +69,7 @@ beforeEach(async () => {
       () =>
         json({
           aspects: [
-            aspect('Brand', ['Pendleton', 'Patagonia'], { required: true }),
+            aspect('Brand', ['&amp; Other Stories', 'Pendleton', 'Patagonia'], { required: true }),
             aspect('Size Type', ['Regular', 'Plus'], { required: true, mode: 'SELECTION_ONLY' }),
             aspect('Department', ['Women', 'Men'], { required: true }),
             aspect('Size', ['S', 'M', 'L'], { required: true, mode: 'SELECTION_ONLY' }),
@@ -192,7 +192,7 @@ describe('posting to eBay', () => {
   });
 
   it('does not take an ended listing for a live one', async () => {
-    mock.trading('AddFixedPriceItem', () => tradingError('AddFixedPriceItem', '488', 'Duplicate UUID used by item 110591234567.'));
+    mock.trading('AddFixedPriceItem', () => tradingError('AddFixedPriceItem', '488', 'The specified UUID has already been used; isFromSameApplication=1, item ID=110591234567.'));
     mock.trading('GetItem', () => tradingOk('GetItem', tradingItem({ id: '110591234567', title: 'Coat', status: 'Ended' })));
     const id = await add(FULL);
     await round();
@@ -274,6 +274,7 @@ describe('eBay questions for the app', () => {
       aspects: { Brand: ['Pendleton'], Department: ['Men'] },
     });
     expect(form.missing).toEqual(['Size Type', 'Size']);
+    expect(form.aspects.find((x: { name: string }) => x.name === 'Brand').values[0]).toBe('& Other Stories');
     expect(form.conditions.map((c: { id: string }) => c.id)).toEqual(['1000', '2990', '3000']);
   });
 

@@ -137,7 +137,8 @@ export class EbayCatalog {
         if (!a.localizedAspectName) return [];
         const c = a.aspectConstraint ?? {};
         const freeText = c.aspectMode !== 'SELECTION_ONLY';
-        const values = (a.aspectValues ?? []).flatMap((v) => v.localizedValue ?? []);
+        // eBay escapes some of these for HTML, like "&amp; Other Stories".
+        const values = (a.aspectValues ?? []).flatMap((v) => v.localizedValue?.replaceAll('&amp;', '&') ?? []);
         return {
           name: a.localizedAspectName,
           required: c.aspectRequired ?? false,
