@@ -36,7 +36,8 @@ export async function serveWebApp(app: FastifyInstance, webDir: string): Promise
   app.setNotFoundHandler((req, reply) => {
     const navigation = req.method === 'GET' && (req.headers.accept ?? '').includes('text/html');
     if (navigation && !/^\/api(\/|\?|$)/.test(req.url)) return page(reply);
-    return reply.code(404).send({ error: 'not_found', message: `${req.method} ${req.url.split('?')[0]} not found` });
+    // Kept by a cache, it would hide the file once a server that has it is back.
+    return reply.code(404).header('cache-control', 'no-store').send({ error: 'not_found', message: `${req.method} ${req.url.split('?')[0]} not found` });
   });
 }
 

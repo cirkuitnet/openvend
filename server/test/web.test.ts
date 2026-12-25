@@ -44,7 +44,9 @@ describe('web app', () => {
       expect(r.headers['cache-control']).toContain('immutable');
     }
     // A caching proxy must not keep today's files under the address of another version.
-    expect((await app.inject({ method: 'GET', url: '/v/0123456789abcdef/main.dart.js' })).statusCode).toBe(404);
+    const other = await app.inject({ method: 'GET', url: '/v/0123456789abcdef/main.dart.js' });
+    expect(other.statusCode).toBe(404);
+    expect(other.headers['cache-control']).toBe('no-store');
 
     await writeFile(join(dir, 'main.dart.js'), '// another version');
     const { app: updated } = await testApp(await testServices(t.db, new FetchMock().fetch, { WEB_DIR: dir }));
