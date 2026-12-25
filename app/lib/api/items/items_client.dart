@@ -13,11 +13,13 @@ import 'models/duplicates.dart' as models show Duplicates;
 import 'models/item.dart' as models show Item;
 import 'models/item_detail.dart' as models show ItemDetail;
 import 'models/item_fields.dart' as models show ItemFields;
+import 'models/item_marketplace.dart' as models show ItemMarketplace;
 import 'models/item_missing.dart' as models show ItemMissing;
 import 'models/item_page.dart' as models show ItemPage;
 import 'models/item_patch.dart' as models show ItemPatch;
 import 'models/item_sort.dart' as models show ItemSort;
 import 'models/item_status.dart' as models show ItemStatus;
+import 'models/list_item_now_request.dart' as models show ListItemNowRequest;
 import 'models/mark_item_sold_request.dart' as models show MarkItemSoldRequest;
 import 'models/merge_items_request.dart' as models show MergeItemsRequest;
 import 'models/set_sku_settings_request.dart' as models show SetSkuSettingsRequest;
@@ -281,6 +283,38 @@ class ItemsClient {
       cancelToken: cancelToken,
     );
     return models.DelistRequested.fromJson(response.data as Map<String, Object?>);
+  }
+
+  /// Put the item up on this account before everything else in line, and switch it on there if it was off. Through an official API it goes up right away. Through a browser it keeps to the posting hours and the daily maximum, and goes up as soon as they allow. The answer says where it stands: when something else is in the way, nothing is remembered.
+  Future<models.ItemMarketplace> listItemNow({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+    required String id,
+    required models.ListItemNowRequest body,
+  }) async {
+    if (const {'', '.', '..'}.contains(Uri.encodeComponent(id))) {
+      throw ArgumentError('Invalid path segment.');
+    }
+    final _options = (options ?? Options()).copyWith(
+      method: "POST",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      contentType: "application/json",
+      headers: {
+        for (final entry in (options?.headers ?? const <String, Object?>{}).entries)
+          if (entry.key.toLowerCase() != 'content-type') entry.key: entry.value,
+        'Accept': "application/json",
+      },
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/items/" + Uri.encodeComponent(id) + "/list-now",
+      options: _options,
+      data: convert.jsonEncode(body),
+      cancelToken: cancelToken,
+    );
+    return models.ItemMarketplace.fromJson(response.data as Map<String, Object?>);
   }
 
   Future<models.Stats> getStats({

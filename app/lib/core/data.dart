@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderOrFamily;
 
 import 'api.dart';
+import 'format.dart';
 
 /// The most the server sends at once.
 const _maxPage = 500;
@@ -91,6 +92,24 @@ String? holdReason(PostingHold hold) => switch (hold) {
   PostingHold.firstImport => 'Starts after the first import',
   _ => null,
 };
+
+/// Why an item in line isn't up yet. Null when only its turn hasn't come.
+String? waitReason(ItemMarketplace m) {
+  final until = m.waitsUntil == null ? 'later' : 'after ${timeOrDay(m.waitsUntil!)}';
+  return switch (m.waitsFor) {
+    WaitReason.off => holdReason(PostingHold.off),
+    WaitReason.setup => holdReason(PostingHold.setup),
+    WaitReason.firstImport => holdReason(PostingHold.firstImport),
+    WaitReason.check => holdReason(PostingHold.check),
+    WaitReason.disconnected => 'Reconnect ${marketplaceName(m.marketplace)} first',
+    WaitReason.worker => "The browser worker isn't running",
+    WaitReason.photos => 'Its photos are still downloading',
+    WaitReason.hours => 'Goes up $until',
+    WaitReason.dailyLimit => 'Daily maximum reached. Goes up $until',
+    WaitReason.retry => "Didn't work yet. Tries again $until",
+    _ => null,
+  };
+}
 
 final ebayPoliciesProvider = FutureProvider.autoDispose.family<EbayPolicies, String>(
   (ref, accountId) => ref.watch(apiProvider).ebay.listEbayPolicies(id: accountId),

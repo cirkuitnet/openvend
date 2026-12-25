@@ -12,14 +12,15 @@ export interface TakeDownSettings {
 
 export type TakeDownAccount = Pick<Account, 'id' | 'marketplace' | 'worker_id' | 'settings'>;
 
-/** Is there a worker for this account that has said it can do such jobs? Older ones may not. */
-export async function workerCan(db: Database, account: TakeDownAccount, jobType: MarketplaceJobType): Promise<boolean> {
+/** Is there a worker for this account that has said it can do such jobs? Older ones may not. With `seenSince`: one that checked in after that. */
+export async function workerCan(db: Database, account: TakeDownAccount, jobType: MarketplaceJobType, seenSince?: Date): Promise<boolean> {
   const { rows } = await sql`
     SELECT 1 FROM worker
     WHERE revoked_at IS NULL
       AND (${account.worker_id}::uuid IS NULL OR id = ${account.worker_id}::uuid)
       AND (account_ids IS NULL OR ${account.id}::uuid = ANY(account_ids))
       AND capabilities @> ${JSON.stringify([{ marketplace: account.marketplace, jobTypes: [jobType] }])}::jsonb
+      ${seenSince ? sql`AND last_seen_at > ${seenSince}` : sql``}
     LIMIT 1
   `.execute(db);
   return rows.length > 0;

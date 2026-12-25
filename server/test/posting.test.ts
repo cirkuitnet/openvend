@@ -131,6 +131,13 @@ describe('the time of the next post', () => {
     expect(nextPostAt({ postsPerDay: 24, postHours: { from: 0, to: 0 } }, at(23, 30), at(23, 31))).toEqual(at(0, 30, 25));
   });
 
+  it('waits for tomorrow once the day has had its share', () => {
+    expect(nextPostAt(s10, at(12), at(16), 9)).toEqual(at(16));
+    expect(nextPostAt(s10, at(12), at(16), 10)).toEqual(at(9, 0, 25));
+    expect(nextPostAt(s10, null, at(8), 10)).toEqual(at(9, 0, 25));
+    expect(nextPostAt({ postsPerDay: 3, postHours: { from: 0, to: 0 } }, null, at(16), 3)).toEqual(at(0, 0, 25));
+  });
+
   it('never goes over the daily amount', () => {
     for (const postsPerDay of [1, 7, 10, 250]) {
       const perDay = new Map<number, number>();
@@ -375,5 +382,106 @@ describe('posting', () => {
     expect((await claim('post_listing')).statusCode).toBe(204);
     expect(await t.db.selectFrom('alert').select('id').execute()).toEqual([]);
     await t.db.deleteFrom('worker').where('id', '=', poster).execute();
+  });
+});
+
+describe('"List now" where an API posts', () => {
+  const listNow = (itemId: string, accountId = ebay) => call('POST', `/items/${itemId}/list-now`, { accountId });
+  /** What the server does by itself between two rounds of the scheduler. */
+  async function runQueued(): Promise<void> {
+    for (;;) {
+      const job = await s.queue.claim({ executor: 'server', owner: 'test', types: ['post_listing'] });
+      if (!job) return;
+      await runner.execute(job);
+    }
+  }
+  const closed = () => ({ from: (new Date().getHours() + 2) % 24, to: (new Date().getHours() + 3) % 24 });
+
+  it('goes up at once: outside the hours, over the daily amount, and one after the other', async () => {
+    await settings(ebay, { postsPerDay: 1 });
+    const first = await add();
+    await round();
+    expect(posted).toHaveLength(1);
+    await settings(ebay, { postHours: closed() });
+    const [a, b, other] = [await add(), await add(), await add()];
+    expect(await on(a)).toMatchObject({ state: 'waiting', waitsFor: 'turn', canListNow: true, posting: false });
+    await round();
+    expect(posted).toHaveLength(1);
+
+    expect(await listNow(b)).toMatchObject({ state: 'waiting', waitsFor: 'next', canListNow: false });
+    // The account is busy with the other one.
+    expect(await listNow(a)).toMatchObject({ waitsFor: 'next', canListNow: false });
+    await listNow(a);
+    await runQueued();
+    expect(posted.map((p) => p.itemId)).toEqual([first, b, a]);
+    expect(await on(a)).toMatchObject({ state: 'listed', canListNow: false, waitsFor: 'none' });
+    expect((await on(other)).state).toBe('waiting');
+    // They count for the day: what waits its turn goes on tomorrow.
+    await settings(ebay, { postHours: { from: 0, to: 0 }, postsPerDay: 3 });
+    const tomorrow = new Date();
+    tomorrow.setHours(24, 0, 0, 0);
+    expect(new Date((await account(ebay)).posting.nextAt).getTime()).toBeGreaterThanOrEqual(tomorrow.getTime());
+  });
+
+  it('switches the item on where it was off, and never lists twice', async () => {
+    const id = await imported(1);
+    expect(await on(id)).toMatchObject({ state: 'off', enabled: false, canListNow: true });
+    expect(await listNow(id)).toMatchObject({ enabled: true });
+    await runQueued();
+    await listNow(id);
+    await runQueued();
+    await round(later(30));
+    expect(posted).toHaveLength(1);
+    expect((await on(id)).state).toBe('listed');
+    // Ended since: OpenVend doesn't put it back.
+    await t.db.updateTable('listing').set({ status: 'ended' }).where('account_id', '=', ebay).execute();
+    expect(await listNow(id)).toMatchObject({ state: 'was_listed', canListNow: false });
+    await round(later(30));
+    expect(posted).toHaveLength(1);
+  });
+
+  it('says what is in the way, and remembers nothing', async () => {
+    const id = await add();
+    const blocked = async (waitsFor: string) => {
+      expect(await on(id)).toMatchObject({ waitsFor, canListNow: false });
+      expect(await listNow(id)).toMatchObject({ waitsFor, canListNow: false });
+    };
+    await settings(ebay, { listItems: false });
+    await blocked('off');
+    await settings(ebay, { listItems: true });
+    await t.db.updateTable('marketplace_account').set({ import_finished_at: null }).where('id', '=', ebay).execute();
+    await blocked('first_import');
+    await t.db.updateTable('marketplace_account').set({ import_finished_at: new Date(), status: 'needs_auth' }).where('id', '=', ebay).execute();
+    await blocked('disconnected');
+    await t.db.updateTable('marketplace_account').set({ status: 'connected' }).where('id', '=', ebay).execute();
+    expect(await t.db.selectFrom('job').select('id').where('type', '=', 'post_listing').execute()).toEqual([]);
+    expect(await on(id)).toMatchObject({ waitsFor: 'turn', canListNow: true });
+
+    // Switching it on shows that a listing there may be this item.
+    const other = await imported(1);
+    await t.db
+      .insertInto('listing')
+      .values({ account_id: ebay, marketplace: 'ebay', external_id: 'X', title: 'Alike', status: 'active', link_state: 'review', match_candidates: JSON.stringify([{ itemId: other, score: 0.8, reasons: [] }]) as never })
+      .execute();
+    expect(await listNow(other)).toMatchObject({ enabled: true, state: 'in_review', canListNow: false });
+    const bare = await add({ marketplaces: [{ accountId: ebay, enabled: false }] }, false);
+    expect(await listNow(bare)).toMatchObject({ state: 'needs_photo', canListNow: false });
+    const draft = await add({ status: 'draft', marketplaces: [{ accountId: ebay, enabled: false }] });
+    expect(await listNow(draft)).toMatchObject({ enabled: false, state: 'off', canListNow: false });
+    expect(await t.db.selectFrom('job').select('id').where('type', '=', 'post_listing').execute()).toEqual([]);
+  });
+
+  it('waits for photos that are still downloading, and forgets when switched off', async () => {
+    const id = await add();
+    await t.db.insertInto('job').values({ type: 'fetch_photo', executor: 'server', item_id: id, payload: '{}' as never }).execute();
+    expect(await listNow(id)).toMatchObject({ waitsFor: 'photos', canListNow: false });
+    await call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: ebay, enabled: false }] });
+    await call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: ebay, enabled: true }] });
+    expect(await on(id)).toMatchObject({ waitsFor: 'photos', canListNow: true });
+    await listNow(id);
+    await t.db.deleteFrom('job').where('type', '=', 'fetch_photo').execute();
+    await settings(ebay, { postHours: closed() });
+    await round();
+    expect(posted).toHaveLength(1);
   });
 });

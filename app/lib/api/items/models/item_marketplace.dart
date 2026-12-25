@@ -2,6 +2,7 @@
 
 import 'item_marketplace_state.dart';
 import 'posting_details.dart';
+import 'wait_reason.dart';
 
 class ItemMarketplace {
   const ItemMarketplace({
@@ -15,6 +16,10 @@ class ItemMarketplace {
     required this.ownDescription,
     required this.priceCents,
     required this.error,
+    required this.canListNow,
+    required this.posting,
+    required this.waitsFor,
+    required this.waitsUntil,
     required this.details,
     this.additionalProperties = const {},
   });
@@ -35,6 +40,9 @@ class ItemMarketplace {
     if (!json.containsKey("error")) {
       throw ArgumentError("Missing required property: error");
     }
+    if (!json.containsKey("waitsUntil")) {
+      throw ArgumentError("Missing required property: waitsUntil");
+    }
     return ItemMarketplace(
       accountId: json["accountId"] as String,
       marketplace: json["marketplace"] as String,
@@ -46,6 +54,10 @@ class ItemMarketplace {
       ownDescription: json["ownDescription"] as String?,
       priceCents: json["priceCents"] as int?,
       error: json["error"] as String?,
+      canListNow: json["canListNow"] as bool,
+      posting: json["posting"] as bool,
+      waitsFor: WaitReason.fromJson(json["waitsFor"]),
+      waitsUntil: json["waitsUntil"] == null ? null : DateTime.parse(json["waitsUntil"] as String).toUtc(),
       details: PostingDetails.fromJson(json["details"] as Map<String, Object?>),
       additionalProperties: {
         for (final entry in json.entries)
@@ -74,6 +86,14 @@ class ItemMarketplace {
 
   final String? error;
 
+  final bool canListNow;
+
+  final bool posting;
+
+  final WaitReason waitsFor;
+
+  final DateTime? waitsUntil;
+
   final PostingDetails details;
 
   static const _knownKeys = <String>{
@@ -87,6 +107,10 @@ class ItemMarketplace {
     "ownDescription",
     "priceCents",
     "error",
+    "canListNow",
+    "posting",
+    "waitsFor",
+    "waitsUntil",
     "details",
   };
 
@@ -105,6 +129,10 @@ class ItemMarketplace {
     "ownDescription": this.ownDescription,
     "priceCents": this.priceCents,
     "error": this.error,
+    "canListNow": this.canListNow,
+    "posting": this.posting,
+    "waitsFor": this.waitsFor.toJson(),
+    "waitsUntil": this.waitsUntil?.toUtc().toIso8601String(),
     "details": this.details.toJson(),
   };
 }

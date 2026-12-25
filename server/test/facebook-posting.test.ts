@@ -329,3 +329,79 @@ describe('what Facebook asks', () => {
     expect(form.categories).toEqual([...FACEBOOK_CATEGORIES]);
   });
 });
+
+describe('"List now" where a worker posts', () => {
+  const listNow = (id: string) => call('POST', `/items/${id}/list-now`, { accountId: facebook });
+  const on = async (id: string) => (await call('GET', `/items/${id}`)).marketplaces[0];
+  const hour = (from: number) => (new Date().getHours() + from) % 24;
+  const seen = (at: Date) => t.db.updateTable('worker').set({ last_seen_at: at }).execute();
+  const finish = async (id: string, externalId: string) => {
+    expect(await publish(id)).toBe(200);
+    expect(await tell(id, 'complete', { result: { externalId } })).toBe(200);
+  };
+
+  it('skips the spacing, but not the daily maximum', async () => {
+    await settings({ postsPerDay: 3 });
+    const [a, b, c, d] = [await add({ title: 'A' }), await add({ title: 'B' }), await add({ title: 'C' }), await add({ title: 'D' })];
+    const first = await nextPost();
+    expect(first.payload.itemId).toBe(d);
+    expect(await on(d)).toMatchObject({ posting: true, canListNow: false });
+    // While the account is busy, others wait behind it, in the order they were asked for.
+    expect(await listNow(a)).toMatchObject({ waitsFor: 'next', posting: false });
+    await listNow(b);
+    await finish(first.id, '1');
+    const second = await claim();
+    expect(second.payload.itemId).toBe(a);
+    await finish(second.id, '2');
+    const third = await claim();
+    expect(third.payload.itemId).toBe(b);
+    await finish(third.id, '3');
+
+    const full = await listNow(c);
+    expect(full).toMatchObject({ waitsFor: 'daily_limit', canListNow: false });
+    expect(new Date(full.waitsUntil).getHours()).toBe(0);
+    expect(await nextPost()).toBeNull();
+    expect((await nextPost(24)).payload.itemId).toBe(c);
+  });
+
+  it('keeps to the posting and quiet hours', async () => {
+    await settings({ postHours: { from: hour(2), to: hour(3) } });
+    const id = await add();
+    const asked = await listNow(id);
+    expect(asked).toMatchObject({ waitsFor: 'hours', canListNow: false });
+    expect(new Date(asked.waitsUntil).getHours()).toBe(hour(2));
+    expect(await nextPost()).toBeNull();
+    // Queued in time, but the worker came by at night.
+    await settings({ postHours: { from: 0, to: 0 }, quietHours: { from: hour(0), to: hour(2) } });
+    expect(await nextPost()).toBeNull();
+    expect(await on(id)).toMatchObject({ waitsFor: 'hours' });
+    expect(new Date((await on(id)).waitsUntil).getHours()).toBe(hour(2));
+    await settings({ quietHours: null });
+    expect((await claim()).payload.itemId).toBe(id);
+  });
+
+  it('says when the worker is away, and when a failed try comes again', async () => {
+    const id = await add();
+    await seen(new Date(Date.now() - 10 * 60_000));
+    expect(await listNow(id)).toMatchObject({ waitsFor: 'worker' });
+    await seen(new Date());
+    expect(await on(id)).toMatchObject({ waitsFor: 'next' });
+    const job = await claim();
+    await fail(job.id, { code: 'transient' });
+    const retry = await on(id);
+    expect(retry).toMatchObject({ waitsFor: 'retry', canListNow: false });
+    expect(new Date(retry.waitsUntil).getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it('stays on hold while a listing may or may not be up', async () => {
+    const [first, second] = [await add({ title: 'A' }), await add({ title: 'B' })];
+    await listNow(first);
+    const job = await claim();
+    await publish(job.id);
+    await fail(job.id, {});
+    expect(await state(first)).toBe('failed');
+    expect(await listNow(first)).toMatchObject({ state: 'failed', canListNow: false });
+    expect(await listNow(second)).toMatchObject({ waitsFor: 'check', canListNow: false });
+    expect(await nextPost(30)).toBeNull();
+  });
+});

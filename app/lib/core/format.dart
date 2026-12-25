@@ -34,6 +34,10 @@ String shortDate(DateTime d) {
 
 String dateTime(DateTime d) => DateFormat.MMMd().add_jm().format(d.toLocal());
 
+/// "9:00 AM", with the date when that isn't today.
+String timeOrDay(DateTime d) =>
+    DateUtils.isSameDay(d.toLocal(), DateTime.now()) ? DateFormat.jm().format(d.toLocal()) : dateTime(d);
+
 /// "today", "tomorrow", "around Jan 4".
 String dayFromNow(DateTime d) {
   final day = DateUtils.dateOnly(d.toLocal());

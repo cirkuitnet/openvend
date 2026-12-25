@@ -376,6 +376,33 @@ export const itemRoutes =
     );
 
     app.post(
+      '/items/:id/list-now',
+      {
+        schema: {
+          operationId: 'listItemNow',
+          tags: ['items'],
+          description:
+            'Put the item up on this account before everything else in line, and switch it on there if it was off. Through an ' +
+            'official API it goes up right away. Through a browser it keeps to the posting hours and the daily maximum, and goes ' +
+            'up as soon as they allow. The answer says where it stands: when something else is in the way, nothing is remembered.',
+          params: IdParams,
+          body: z.object({ accountId: z.uuid() }),
+          response: { 200: ItemMarketplaceDto },
+        },
+      },
+      async (req) => {
+        const item = await db.selectFrom('item').selectAll().where('id', '=', req.params.id).executeTakeFirst();
+        if (!item) throw new NotFoundError('item');
+        const account = await db.selectFrom('marketplace_account').selectAll().where('id', '=', req.body.accountId).executeTakeFirst();
+        if (!account) throw new NotFoundError('account');
+        await posting.listNow(item.id, account);
+        const choice = await posting.choice(item.id, account);
+        if (!choice) throw new NotFoundError('item');
+        return toItemMarketplaceDto(item, choice);
+      },
+    );
+
+    app.post(
       '/items/:id/photos',
       {
         schema: {

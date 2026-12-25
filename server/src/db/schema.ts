@@ -175,6 +175,8 @@ export interface ItemMarketplaceTable {
   /** What the marketplace asks beyond the item's own fields. */
   details: Json<PostingDetails | null> | null;
   post_error: string | null;
+  /** Someone wants it up as soon as possible. Null once its job is queued. */
+  asked_at: Date | null;
   updated_at: UpdatedAt;
 }
 

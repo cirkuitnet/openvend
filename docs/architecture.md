@@ -133,6 +133,14 @@ relist what was up there before, and tries each post only once, unless the adapt
 can't make a second listing (`safeToRepost`). A failed one raises `post_failed` and waits for a
 person.
 
+**List now** on an item (`POST /api/items/:id/list-now`) puts it before everything else in line and
+switches the account on for it if it was off. Through an official API it goes up at once, outside the
+hours and over the daily amount too. Through a browser it only skips the wait between two posts: the
+hours, the quiet hours and the daily amount stay, and count from midnight, server time. Posts asked
+for this way count for the day like any other. All the checks above still apply. What only has to
+wait for its time is remembered (`item_marketplace.asked_at`) until its job is queued; when something
+else is in the way, nothing is. The item's `waitsFor` says which it is.
+
 Workers can do a little better, since they report `publishing` right before the step that makes a
 listing public. The server says yes once per job, and only while the item is still wanted there. Up to
 then, a post that failed or got lost is safe to repeat. From then on it never is, whatever the error,

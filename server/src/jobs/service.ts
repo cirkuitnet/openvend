@@ -174,7 +174,7 @@ export class JobService {
   /** Validate and apply a result, then mark the job succeeded, all in one transaction. */
   async complete(job: Job, owner: string, rawResult: unknown, source: 'api' | 'worker'): Promise<Job | null> {
     const type = JobTypeSchema.safeParse(job.type);
-    return this.db.transaction().execute(async (trx) => {
+    const done = await this.db.transaction().execute(async (trx) => {
       // Hold the job row first: a caller that lost its lease must not apply anything.
       const held = await trx
         .selectFrom('job')
@@ -191,6 +191,13 @@ export class JobService {
       }
       return this.queue.complete(job.id, owner, stored, trx);
     });
+    if (done) await this.nextAsked(done);
+    return done;
+  }
+
+  /** After a post: the next one someone wants up now. If this goes wrong, the scheduler does it within a minute. */
+  private async nextAsked(job: Job): Promise<void> {
+    if (job.type === 'post_listing' && job.account_id) await this.posting.postAsked(job.account_id).catch(() => {});
   }
 
   private async applyMarketplaceResult(
@@ -260,13 +267,15 @@ export class JobService {
 
   /** Record a failure and react to what it means for the account. */
   async fail(job: Job, owner: string, error: JobError): Promise<Job | null> {
-    return this.db.transaction().execute(async (trx) => {
+    const failed = await this.db.transaction().execute(async (trx) => {
       const failed = await this.queue.fail(job.id, owner, error, trx);
       if (!failed) return null;
       await this.closePartialRun(trx, failed.job);
       await this.onFailure(trx, failed.job, error, failed.final);
       return failed.job;
     });
+    if (failed) await this.nextAsked(failed);
+    return failed;
   }
 
   async onFailure(trx: Database, job: Job, error: JobError, final: boolean): Promise<void> {

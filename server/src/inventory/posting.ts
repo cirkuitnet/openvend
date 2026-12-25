@@ -2,7 +2,7 @@ import type { MarketplaceDescriptor, PostListingPayload, PostListingResult, Post
 import { type RawBuilder, sql } from 'kysely';
 import { type Database, json } from '../db/index.js';
 import type { Account, Item, Job } from '../db/schema.js';
-import { afterQuiet } from '../jobs/pacing.js';
+import { ASKED_FOR, afterQuiet, pacingOf } from '../jobs/pacing.js';
 import { type JobQueue, MAY_BE_UP } from '../jobs/queue.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { raiseAlert, resolveAlerts } from './alerts.js';
@@ -13,6 +13,10 @@ import { workerCan } from './take-down.js';
 const DAY_MS = 24 * 3600_000;
 /** A browser marketplace that fails this often probably looks different now. Trying on only adds visits. */
 const MAX_FAILURES = 3;
+/** "List now" goes before everything a schedule queued, but unlike other things people ask for it waits out quiet hours. */
+const LIST_NOW = ASKED_FOR - 1;
+/** Workers check in at least every 25 seconds. */
+const WORKER_GONE_MS = 3 * 60_000;
 
 /** How an account wants to be used for listing items. Stored in `marketplace_account.settings`. */
 export interface PostingSettings {
@@ -69,12 +73,23 @@ export function markedUp(cents: number | null, markupPercent: number): number | 
   return cents === null ? null : Math.round((cents * (100 + markupPercent)) / 100);
 }
 
-/** The earliest time for the next post, given the last one: evenly spread over the posting hours. */
-export function nextPostAt(s: Pick<PostingSettings, 'postsPerDay' | 'postHours'>, last: Date | null, now: Date): Date {
+/**
+ * The earliest time for the next post, given the last one and how many there were today: evenly spread
+ * over the posting hours, and never more in a day than allowed. Without `last`: as soon as the day allows.
+ */
+export function nextPostAt(s: Pick<PostingSettings, 'postsPerDay' | 'postHours'>, last: Date | null, now: Date, today = 0): Date {
   const { from, to } = s.postHours;
   const hours = (to - from + 24) % 24 || 24;
-  const due = last ? last.getTime() + (hours * 3600_000) / s.postsPerDay : 0;
+  const spaced = last ? last.getTime() + (hours * 3600_000) / s.postsPerDay : 0;
+  const due = today >= s.postsPerDay ? Math.max(spaced, startOfDay(now, 1).getTime()) : spaced;
   return afterQuiet({ from: to, to: from }, new Date(Math.max(now.getTime(), due)));
+}
+
+function startOfDay(at: Date, daysLater = 0): Date {
+  const day = new Date(at);
+  day.setHours(0, 0, 0, 0);
+  day.setDate(day.getDate() + daysLater);
+  return day;
 }
 
 export const POSTING_HOLDS = [
@@ -116,6 +131,44 @@ export const CHOICE_STATES = [
 ] as const;
 export type ChoiceState = (typeof CHOICE_STATES)[number];
 
+export const WAIT_REASONS = [
+  /** Nothing in particular, or it isn't in line. */
+  'none',
+  // As in POSTING_HOLDS, for the whole account.
+  'off',
+  'setup',
+  'first_import',
+  'check',
+  /** The account needs a new sign-in, or is paused. */
+  'disconnected',
+  /** No browser worker has checked in lately. */
+  'worker',
+  /** Its photos are still downloading. */
+  'photos',
+  /** Its turn hasn't come. "List now" skips this. */
+  'turn',
+  /** Asked for, and going up as soon as the account is free. */
+  'next',
+  /** Asked for outside the posting hours, or it is the account's quiet hours. */
+  'hours',
+  /** Asked for after the day's last post. */
+  'daily_limit',
+  /** The last try failed, and it is tried again by itself. */
+  'retry',
+] as const;
+export type WaitReason = (typeof WAIT_REASONS)[number];
+
+/** Where an item in line stands. */
+export interface Turn {
+  /** Whether "List now" would do something. */
+  canListNow: boolean;
+  /** It is going up right now. */
+  posting: boolean;
+  waitsFor: WaitReason;
+  /** For `hours`, `daily_limit` and `retry`: until when. */
+  waitsUntil: Date | null;
+}
+
 export interface Choice {
   itemId: string;
   enabled: boolean;
@@ -125,6 +178,8 @@ export interface Choice {
   ownDescription: string | null;
   details: PostingDetails | null;
   postError: string | null;
+  /** Someone pressed "List now", and it isn't queued yet. */
+  askedAt: Date | null;
   state: ChoiceState;
 }
 
@@ -161,7 +216,7 @@ export class PostingService {
         -- Would go up here if someone agreed to list what is live elsewhere.
         NOT e.enabled AND m.item_id IS NULL AND elsewhere.item_id IS NOT NULL AND here.item_id IS NULL
           AND i.status = 'active' AND i.quantity > 0 AS offered,
-        m.price_cents AS "ownPriceCents", m.title AS "ownTitle", m.description AS "ownDescription", m.details, m.post_error AS "postError",
+        m.price_cents AS "ownPriceCents", m.title AS "ownTitle", m.description AS "ownDescription", m.details, m.post_error AS "postError", m.asked_at AS "askedAt",
         CASE
           WHEN here.live THEN 'listed'
           WHEN NOT e.enabled THEN 'off'
@@ -208,15 +263,97 @@ export class PostingService {
   }
 
   /** One item on every account, oldest account first. */
-  async choices(itemId: string, db: Database = this.db): Promise<(Choice & { account: Account })[]> {
-    const accounts = await db.selectFrom('marketplace_account').selectAll().orderBy('created_at').execute();
-    const copying = await this.details.copying();
+  async choices(itemId: string, now = new Date()): Promise<(Choice & Turn & { account: Account })[]> {
+    const accounts = await this.db.selectFrom('marketplace_account').selectAll().orderBy('created_at').execute();
     const out = [];
     for (const account of accounts) {
-      const { rows } = await this.states(account, copying, itemId).execute(db);
-      if (rows[0]) out.push({ ...rows[0], account });
+      const choice = await this.choice(itemId, account, now);
+      if (choice) out.push(choice);
     }
     return out;
+  }
+
+  async choice(itemId: string, account: Account, now = new Date()): Promise<(Choice & Turn & { account: Account }) | null> {
+    const { rows } = await this.states(account, await this.details.copying(), itemId).execute(this.db);
+    const choice = rows[0];
+    return choice ? { ...choice, ...(await this.turn(account, choice, now)), account } : null;
+  }
+
+  /** Why an item in line isn't up yet, and whether someone can send it to the front. */
+  private async turn(account: Account, choice: Choice, now: Date): Promise<Turn> {
+    const no = (waitsFor: WaitReason, waitsUntil: Date | null = null): Turn => ({ canListNow: false, posting: false, waitsFor, waitsUntil });
+    if (choice.state === 'off') {
+      const item = await this.db.selectFrom('item').select(['status', 'quantity']).where('id', '=', choice.itemId).executeTakeFirst();
+      const sellable = item?.status === 'active' && item.quantity > 0;
+      return { ...no('none'), canListNow: sellable && (await this.ready(account)) };
+    }
+    if (choice.state !== 'waiting' || !(await this.canList(account))) return no('none');
+    const job = await this.db
+      .selectFrom('job')
+      .select(['status', 'run_after'])
+      .where('type', '=', 'post_listing')
+      .where('item_id', '=', choice.itemId)
+      .where('account_id', '=', account.id)
+      .where('status', 'in', ['queued', 'running'])
+      .executeTakeFirst();
+    if (job?.status === 'running') return { ...no('none'), posting: true };
+    if (account.status !== 'connected') return no('disconnected');
+    const hold = await this.hold(account);
+    if (hold !== 'none') return no(hold);
+    const pacing = pacingOf(this.registry.get(account.marketplace), account);
+    const awake = afterQuiet(pacing?.quietHours ?? null, now);
+    if (job) {
+      if (job.run_after > now) return no('retry', job.run_after);
+      if (awake > now) return no('hours', awake);
+      return no((await this.workerGone(account, now)) ? 'worker' : 'next');
+    }
+    const photos = await this.db
+      .selectFrom('job')
+      .select('id')
+      .where('type', '=', 'fetch_photo')
+      .where('item_id', '=', choice.itemId)
+      .where('status', 'in', ['queued', 'running'])
+      .executeTakeFirst();
+    if (!choice.askedAt) return { ...no(photos ? 'photos' : 'turn'), canListNow: true };
+    if (photos) return no('photos');
+    const { today } = await this.posts(account.id, now);
+    const at = this.askedPostAt(account, today, now);
+    if (at > now) return no(today >= postingSettings(account).postsPerDay ? 'daily_limit' : 'hours', afterQuiet(pacing?.quietHours ?? null, at));
+    return no('next');
+  }
+
+  /** When something asked for with "List now" may go up. An official API needs no pace; a browser keeps to the hours and the daily maximum. */
+  private askedPostAt(account: Account, today: number, now: Date): Date {
+    return this.registry.get(account.marketplace)?.executor === 'server' ? now : nextPostAt(postingSettings(account), null, now, today);
+  }
+
+  private async workerGone(account: Account, now: Date): Promise<boolean> {
+    if (this.registry.get(account.marketplace)?.executor !== 'worker') return false;
+    return !(await workerCan(this.db, account, 'post_listing', new Date(now.getTime() - WORKER_GONE_MS)));
+  }
+
+  /**
+   * "List now": switch the item on for this account if it wasn't, and send it to the front of the line.
+   * Does nothing while something else than its turn holds it up; its `state` and `waitsFor` say what.
+   */
+  async listNow(itemId: string, account: Account, now = new Date()): Promise<void> {
+    const before = await this.choice(itemId, account, now);
+    if (!before?.canListNow) return;
+    if (before.state === 'off') await this.mark(itemId, account.id, { enabled: true });
+    // Switched on, it may turn out to lack something, or to be there already.
+    const after = await this.choice(itemId, account, now);
+    if (after?.state !== 'waiting') return;
+    await this.mark(itemId, account.id, { enabled: true, asked_at: now });
+    await this.postNext(account, this.registry.get(account.marketplace)!, now);
+  }
+
+  private async mark(itemId: string, accountId: string, values: { enabled: boolean; asked_at?: Date | null }): Promise<void> {
+    const row = { ...values, updated_at: new Date() };
+    await this.db
+      .insertInto('item_marketplace')
+      .values({ item_id: itemId, account_id: accountId, ...row })
+      .onConflict((oc) => oc.columns(['item_id', 'account_id']).doUpdateSet(row))
+      .execute();
   }
 
   /** Save what a person chose. */
@@ -232,6 +369,7 @@ export class PostingService {
         updated_at: new Date(),
         // Another title or price doesn't settle whether it went up. Only "Try again" does.
         ...(unclear ? {} : { post_error: null }),
+        ...(c.enabled ? {} : { asked_at: null }),
       };
       await trx
         .insertInto('item_marketplace')
@@ -284,7 +422,8 @@ export class PostingService {
     };
     if (!waiting || hold !== 'none' || !(await this.ready(account))) return { ...counts, nextAt: null, doneAt: null };
     const s = postingSettings(account);
-    const nextAt = nextPostAt(s, await this.lastPost(account.id), now);
+    const { last, today } = await this.posts(account.id, now);
+    const nextAt = nextPostAt(s, last, now, today);
     return { ...counts, nextAt, doneAt: new Date(nextAt.getTime() + Math.floor((waiting - 1) / s.postsPerDay) * DAY_MS) };
   }
 
@@ -333,28 +472,48 @@ export class PostingService {
     return account.status === 'connected' && (await this.canList(account)) && (await this.hold(account)) === 'none';
   }
 
-  private async lastPost(accountId: string): Promise<Date | null> {
-    const row = await this.db
-      .selectFrom('job')
-      .select((eb) => eb.fn.max('created_at').as('last'))
-      .where('account_id', '=', accountId)
-      .where('type', '=', 'post_listing')
-      .where('status', '!=', 'cancelled')
-      .executeTakeFirst();
-    return (row?.last as Date | null | undefined) ?? null;
+  /** When the account's last post was, and how many there were today. */
+  private async posts(accountId: string, now: Date): Promise<{ last: Date | null; today: number }> {
+    const { rows } = await sql<{ last: Date | null; today: string }>`
+      SELECT max(created_at) AS last, count(*) FILTER (WHERE created_at >= ${startOfDay(now)}) AS today
+      FROM job
+      WHERE account_id = ${accountId} AND type = 'post_listing' AND status <> 'cancelled'
+    `.execute(this.db);
+    return { last: rows[0]!.last, today: Number(rows[0]!.today) };
   }
 
-  /** Queue the next post for an account if its time has come. One at a time. */
+  /** Queue what else someone asked for with "List now", without waiting for the scheduler. */
+  async postAsked(accountId: string, now = new Date()): Promise<void> {
+    const account = await this.db
+      .selectFrom('marketplace_account')
+      .selectAll()
+      .where('id', '=', accountId)
+      .where((eb) =>
+        eb.exists(eb.selectFrom('item_marketplace').select('item_id').where('account_id', '=', accountId).where('asked_at', 'is not', null)),
+      )
+      .executeTakeFirst();
+    const descriptor = account && this.registry.get(account.marketplace);
+    if (descriptor) await this.postNext(account, descriptor, now);
+  }
+
+  /** Queue the next post for an account if its time has come: what someone asked for, or whatever is next. One at a time. */
   async postNext(account: Account, descriptor: MarketplaceDescriptor, now = new Date()): Promise<boolean> {
     if (!(await this.ready(account))) return false;
-    if (nextPostAt(postingSettings(account), await this.lastPost(account.id), now) > now) return false;
-    // What someone chose goes first, then the newest. Imported items wait for their photos.
+    const { last, today } = await this.posts(account.id, now);
+    const due = nextPostAt(postingSettings(account), last, now, today) <= now;
+    const askedDue = this.askedPostAt(account, today, now) <= now;
+    if (!due && !askedDue) return false;
+    const dedupeKey = `post:${account.id}`;
+    // Not left to the key: that would hand the front of the line to the post it belongs to.
+    const busy = await this.db.selectFrom('job').select('id').where('dedupe_key', '=', dedupeKey).where('status', 'in', ['queued', 'running']).executeTakeFirst();
+    if (busy) return false;
+    // "List now" goes first, then what someone chose, then the newest. Imported items wait for their photos.
     const { rows } = await sql<Choice>`
       SELECT * FROM (${this.states(account, await this.details.copying())}) s
-      WHERE state = 'waiting' AND NOT EXISTS (
+      WHERE state = 'waiting' ${due ? sql`` : sql`AND "askedAt" IS NOT NULL`} AND NOT EXISTS (
         SELECT 1 FROM job WHERE item_id = "itemId" AND type = 'fetch_photo' AND status IN ('queued', 'running')
       )
-      ORDER BY chosen DESC, created_at DESC LIMIT 1
+      ORDER BY "askedAt" NULLS LAST, chosen DESC, created_at DESC LIMIT 1
     `.execute(this.db);
     const next = rows[0];
     if (!next) return false;
@@ -368,8 +527,10 @@ export class PostingService {
       // Elsewhere a second try could put the item up twice: when the answer got lost, a person has to look.
       // A worker says when it publishes, and nothing is tried again after that (see mayBeUp).
       maxAttempts: descriptor.safeToRepost ? 5 : descriptor.executor === 'worker' ? 3 : 1,
-      dedupeKey: `post:${account.id}`,
+      ...(next.askedAt ? { priority: LIST_NOW } : {}),
+      dedupeKey,
     });
+    if (created && next.askedAt) await this.mark(next.itemId, account.id, { enabled: true, asked_at: null });
     return created;
   }
 

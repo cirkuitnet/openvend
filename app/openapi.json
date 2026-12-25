@@ -811,6 +811,24 @@
           "was_listed"
         ]
       },
+      "WaitReason": {
+        "type": "string",
+        "enum": [
+          "none",
+          "off",
+          "setup",
+          "first_import",
+          "check",
+          "disconnected",
+          "worker",
+          "photos",
+          "turn",
+          "next",
+          "hours",
+          "daily_limit",
+          "retry"
+        ]
+      },
       "ItemMarketplace": {
         "type": "object",
         "properties": {
@@ -855,6 +873,21 @@
             "nullable": true,
             "type": "string"
           },
+          "canListNow": {
+            "type": "boolean"
+          },
+          "posting": {
+            "type": "boolean"
+          },
+          "waitsFor": {
+            "$ref": "#/components/schemas/WaitReason"
+          },
+          "waitsUntil": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
           "details": {
             "$ref": "#/components/schemas/PostingDetails"
           }
@@ -870,6 +903,10 @@
           "ownDescription",
           "priceCents",
           "error",
+          "canListNow",
+          "posting",
+          "waitsFor",
+          "waitsUntil",
           "details"
         ]
       },
@@ -3866,6 +3903,59 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DelistRequested"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/items/{id}/list-now": {
+      "post": {
+        "operationId": "listItemNow",
+        "tags": [
+          "items"
+        ],
+        "description": "Put the item up on this account before everything else in line, and switch it on there if it was off. Through an official API it goes up right away. Through a browser it keeps to the posting hours and the daily maximum, and goes up as soon as they allow. The answer says where it stands: when something else is in the way, nothing is remembered.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "accountId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  }
+                },
+                "required": [
+                  "accountId"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemMarketplace"
                 }
               }
             }

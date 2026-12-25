@@ -65,6 +65,8 @@ for Facebook. Try it with a throwaway item first. Posting may draw more attentio
 - Facebook has no cents, so prices are rounded to whole dollars, and never below one.
 - Location, delivery and groups stay as Facebook fills them in.
 - One at a time, 10 a day between 9 AM and 9 PM unless you change that, never in the quiet hours.
+- **List now** on an item skips the wait between two posts. The hours, the daily maximum and every check
+  below still apply. The item says when it goes up.
 - Every field is read back. If the form looks different than expected, the worker leaves without
   publishing, and an alert says why.
 

@@ -15,6 +15,7 @@ import * as m0011 from './migrations/0011_listing_details.js';
 import * as m0012 from './migrations/0012_posting_details.js';
 import * as m0013 from './migrations/0013_ai_headers.js';
 import * as m0014 from './migrations/0014_list_automatically.js';
+import * as m0015 from './migrations/0015_list_now.js';
 import type { DB } from './schema.js';
 
 export type Database = Kysely<DB>;
@@ -40,6 +41,7 @@ const migrations: Record<string, Migration> = {
   '0012_posting_details': m0012,
   '0013_ai_headers': m0013,
   '0014_list_automatically': m0014,
+  '0015_list_now': m0015,
 };
 
 class StaticProvider implements MigrationProvider {

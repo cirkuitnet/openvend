@@ -229,6 +229,10 @@ void main() {
       int? own,
       String? error,
       String? title,
+      bool canListNow = false,
+      bool posting = false,
+      String waitsFor = 'none',
+      String? waitsUntil,
     }) => {
       'accountId': account,
       'marketplace': marketplace,
@@ -240,6 +244,10 @@ void main() {
       'ownDescription': null,
       'priceCents': own ?? 2000,
       'error': error,
+      'canListNow': canListNow,
+      'posting': posting,
+      'waitsFor': waitsFor,
+      'waitsUntil': waitsUntil,
       'details': <String, Object?>{},
     };
     setUp(() {
@@ -428,6 +436,53 @@ void main() {
           {'accountId': accountId, 'enabled': true, 'priceCents': 2500},
         ],
       });
+    });
+
+    testWidgets('an item can be listed now, and shows it until it is live', (t) async {
+      server
+        ..on('GET /api/items/$itemId', detail([on(accountId, 'ebay', 'waiting', canListNow: true, waitsFor: 'turn')]))
+        ..on('POST /api/items/$itemId/list-now', on(accountId, 'ebay', 'waiting', waitsFor: 'next'));
+      await t.pumpApp(server);
+      await t.tap(find.text('Wool blanket'));
+      await t.pumpAndSettle();
+      expect(find.text('Waiting to be listed'), findsOneWidget);
+      server.on('GET /api/items/$itemId', detail([on(accountId, 'ebay', 'waiting', posting: true)]));
+      await t.tap(find.text('List now'));
+      await t.pumpAndSettle();
+      expect(server.sent('POST /api/items/$itemId/list-now'), {'accountId': accountId});
+      expect(find.text('Listing on eBay.'), findsOneWidget);
+      expect(find.text('Listing now'), findsOneWidget);
+      expect(find.text('List now'), findsNothing);
+
+      server.on('GET /api/items/$itemId', detail([on(accountId, 'ebay', 'listed')], [listingJson()]));
+      await t.pump(const Duration(seconds: 3));
+      await t.pumpAndSettle();
+      expect(find.text('Live'), findsOneWidget);
+      expect(find.text('Listing now'), findsNothing);
+    });
+
+    testWidgets('an item says why it is not up yet', (t) async {
+      final tomorrow = DateTime.now().add(const Duration(days: 1)).toUtc().toIso8601String();
+      server
+        ..on(
+          'GET /api/items/$itemId',
+          detail([
+            on(accountId, 'ebay', 'waiting', waitsFor: 'photos'),
+            on(facebookId, 'facebook', 'off', canListNow: true),
+          ]),
+        )
+        ..on(
+          'POST /api/items/$itemId/list-now',
+          on(facebookId, 'facebook', 'waiting', waitsFor: 'daily_limit', waitsUntil: tomorrow),
+        );
+      await t.pumpApp(server);
+      await t.tap(find.text('Wool blanket'));
+      await t.pumpAndSettle();
+      expect(find.text('Its photos are still downloading'), findsOneWidget);
+      expect(find.text('Not listed'), findsOneWidget);
+      await t.tap(find.text('List now'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Daily maximum reached. Goes up after '), findsOneWidget);
     });
 
     testWidgets('marking things sold elsewhere is offered where the worker can, and can be switched on', (t) async {

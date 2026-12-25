@@ -1,6 +1,6 @@
 import { PostingDetails } from '@openvend/contract';
 import { z } from 'zod';
-import { CHOICE_STATES, type Choice, POSTING_HOLDS, type PostingHold, type PostingSettings, onForNewItems, postingSettings, priceOn } from '../inventory/posting.js';
+import { CHOICE_STATES, type Choice, POSTING_HOLDS, type PostingHold, type PostingSettings, type Turn, WAIT_REASONS, onForNewItems, postingSettings, priceOn } from '../inventory/posting.js';
 import type { Account, Alert, Item, Job, Listing, Photo, SaleEvent, Worker } from '../db/schema.js';
 
 // `.meta({ id })` names a schema in the OpenAPI spec; the app's Dart classes take these names.
@@ -175,10 +175,17 @@ export const ItemMarketplaceDto = z.object({
   priceCents: z.number().int().nullable(),
   /** Why listing it failed. */
   error: z.string().nullable(),
+  /** Whether "List now" would do something. */
+  canListNow: z.boolean(),
+  /** It is going up right now. */
+  posting: z.boolean(),
+  /** While `state` is waiting: what it waits for, and until when if that is known. */
+  waitsFor: z.enum(WAIT_REASONS).meta({ id: 'WaitReason' }),
+  waitsUntil: nullableDate,
   /** What was filled in of what the marketplace asks. Empty: nothing. */
   details: PostingDetailsDto,
 }).meta({ id: 'ItemMarketplace' });
-export const toItemMarketplaceDto = (item: Item, c: Choice & { account: Account }): z.infer<typeof ItemMarketplaceDto> => ({
+export const toItemMarketplaceDto = (item: Item, c: Choice & Turn & { account: Account }): z.infer<typeof ItemMarketplaceDto> => ({
   accountId: c.account.id,
   marketplace: c.account.marketplace,
   label: c.account.label,
@@ -189,6 +196,10 @@ export const toItemMarketplaceDto = (item: Item, c: Choice & { account: Account 
   ownDescription: c.ownDescription,
   priceCents: priceOn(item, c, c.account),
   error: c.postError,
+  canListNow: c.canListNow,
+  posting: c.posting,
+  waitsFor: c.waitsFor,
+  waitsUntil: iso(c.waitsUntil),
   details: c.details ?? {},
 });
 

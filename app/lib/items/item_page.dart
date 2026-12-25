@@ -7,9 +7,11 @@ import '../core/api.dart';
 import '../core/data.dart';
 import '../core/format.dart';
 import '../theme.dart';
+import '../widgets/buttons.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/page.dart';
 import '../widgets/photo_view.dart';
+import '../widgets/poll.dart';
 import '../widgets/states.dart';
 import '../widgets/stickers.dart';
 import 'sold_dialog.dart';
@@ -33,7 +35,19 @@ class ItemPageView extends ConsumerWidget {
         ),
       );
     }
-    return _ItemView(loaded);
+    // It went up while someone was looking.
+    ref.listen(itemProvider(id), (before, now) {
+      if (before?.value case final before? when before.listings.length != now.value?.listings.length) {
+        ref.invalidate(itemsProvider);
+      }
+    });
+    final soon = loaded.marketplaces.any((m) => m.posting || m.waitsFor == WaitReason.next);
+    if (!soon) return _ItemView(loaded);
+    return Poll(
+      every: const Duration(seconds: 3),
+      onTick: () => ref.invalidate(itemProvider(id)),
+      child: _ItemView(loaded),
+    );
   }
 }
 
@@ -163,15 +177,14 @@ class _ItemView extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final hasLive = item.listings.any((l) => isLive(l.status) && l.delistRequestedAt == null);
     final sellable = item.status == ItemStatus.active || item.status == ItemStatus.draft;
-    // Where it is meant to go but isn't yet.
+    // Where it is meant to go but isn't yet, or could go.
     final planned = item.marketplaces.where(
-      (m) =>
-          m.enabled &&
-          switch (m.state) {
-            ItemMarketplaceState.listed || ItemMarketplaceState.wasListed || ItemMarketplaceState.off => false,
-            ItemMarketplaceState.notForSale => item.status == ItemStatus.draft,
-            _ => true,
-          },
+      (m) => switch (m.state) {
+        ItemMarketplaceState.listed || ItemMarketplaceState.wasListed => false,
+        ItemMarketplaceState.off => m.canListNow,
+        ItemMarketplaceState.notForSale => m.enabled && item.status == ItemStatus.draft,
+        _ => m.enabled,
+      },
     );
     final gallery = _Gallery(photos: item.photos, title: item.title);
     final details = Column(
@@ -448,7 +461,7 @@ class _ListingRow extends ConsumerWidget {
   }
 }
 
-/// A marketplace the item is switched on for, before it is listed there.
+/// A marketplace the item isn't listed on yet, and what it waits for there.
 class _PlannedRow extends ConsumerWidget {
   const _PlannedRow({required this.item, required this.choice});
   final ItemDetail item;
@@ -467,13 +480,10 @@ class _PlannedRow extends ConsumerWidget {
       ItemMarketplaceState.notForSale => ('Not for sale yet', null),
       ItemMarketplaceState.inReview => ('Waiting for you', 'A listing there may be this item. Check it under Review.'),
       ItemMarketplaceState.failed => ("Couldn't be listed", choice.error),
-      _ => (
-        'Waiting to be listed',
-        switch (ref.watch(accountsProvider).value?.where((a) => a.id == choice.accountId).firstOrNull) {
-          final account? => holdReason(account.posting.hold),
-          _ => null,
-        },
-      ),
+      ItemMarketplaceState.off => ('Not listed', null),
+      _ when choice.posting => ('Listing now', null),
+      _ when choice.waitsFor == WaitReason.next => ('Up next', null),
+      _ => ('Waiting to be listed', waitReason(choice)),
     };
     return ListTile(
       contentPadding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
@@ -488,7 +498,14 @@ class _PlannedRow extends ConsumerWidget {
               spacing: 14,
               runSpacing: 4,
               children: [
-                StatusDot(color: failed ? context.stickers.sold : context.stickers.pending, label: label),
+                StatusDot(
+                  color: failed
+                      ? context.stickers.sold
+                      : choice.state == ItemMarketplaceState.off
+                      ? context.colors.outline
+                      : context.stickers.pending,
+                  label: label,
+                ),
                 if (choice.priceCents != null) Text(money(choice.priceCents, item.currency)),
               ],
             ),
@@ -518,6 +535,23 @@ class _PlannedRow extends ConsumerWidget {
                 if (context.mounted) showMessage(context, 'OpenVend tries $name again.');
               }),
               child: const Text('Try again'),
+            )
+          : choice.canListNow
+          ? AsyncButton(
+              label: 'List now',
+              kind: ButtonKind.text,
+              onPressed: () async {
+                final now = await ref
+                    .read(apiProvider)
+                    .items
+                    .listItemNow(
+                      id: item.id,
+                      body: ListItemNowRequest(accountId: choice.accountId),
+                    );
+                refreshInventory(ref.invalidate);
+                if (!context.mounted || now.state != ItemMarketplaceState.waiting) return;
+                showMessage(context, waitReason(now) ?? 'Listing on $name.');
+              },
             )
           : null,
     );
