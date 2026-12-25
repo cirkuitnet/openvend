@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -31,7 +32,17 @@ Future<void> showEbayConnect(BuildContext context, WidgetRef ref, {Account? acco
     ..invalidate(accountsProvider)
     ..invalidate(jobsProvider)
     ..invalidate(statsProvider);
-  if (context.mounted) showMessage(context, '${connected.label} is connected. Importing its listings.');
+  // Before anything can go up, eBay wants to know how the seller ships, gets paid and takes returns.
+  final accounts = await ref.read(accountsProvider.future).catchError((_) => const <Account>[]);
+  if (!context.mounted) return;
+  final setup = accounts.any((a) => a.id == connected.id && a.posting.hold == PostingHold.setup);
+  showMessage(
+    context,
+    setup
+        ? '${connected.label} is connected. Now choose your business policies, so OpenVend can list items there.'
+        : '${connected.label} is connected. Importing its listings.',
+  );
+  if (setup) context.go('/marketplaces/${connected.id}');
 }
 
 class _EbayConnectDialog extends ConsumerStatefulWidget {

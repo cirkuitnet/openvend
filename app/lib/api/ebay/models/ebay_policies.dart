@@ -8,6 +8,7 @@ class EbayPolicies {
     required this.shipping,
     required this.payment,
     required this.returns,
+    required this.manageUrl,
     this.additionalProperties = const {},
   });
 
@@ -22,6 +23,7 @@ class EbayPolicies {
     returns: (json["returns"] as List<Object?>)
         .map((item) => EbayPolicy.fromJson(item as Map<String, Object?>))
         .toList(),
+    manageUrl: json["manageUrl"] as String,
     additionalProperties: {
       for (final entry in json.entries)
         if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -36,7 +38,9 @@ class EbayPolicies {
 
   final List<EbayPolicy> returns;
 
-  static const _knownKeys = <String>{"available", "shipping", "payment", "returns"};
+  final String manageUrl;
+
+  static const _knownKeys = <String>{"available", "shipping", "payment", "returns", "manageUrl"};
 
   final Map<String, Object?> additionalProperties;
 
@@ -47,5 +51,6 @@ class EbayPolicies {
     "shipping": this.shipping.map((item) => item.toJson()).toList(),
     "payment": this.payment.map((item) => item.toJson()).toList(),
     "returns": this.returns.map((item) => item.toJson()).toList(),
+    "manageUrl": this.manageUrl,
   };
 }

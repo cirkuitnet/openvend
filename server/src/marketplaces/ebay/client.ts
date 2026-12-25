@@ -84,6 +84,11 @@ export class EbayClient {
     return this.endpoints.viewItem(itemId);
   }
 
+  /** eBay's page with the seller's business policies, or the one to start using them. */
+  policiesUrl(optedIn: boolean): string {
+    return `${this.endpoints.policies}/${optedIn ? 'manage' : 'policyoptin'}`;
+  }
+
   private async accessToken(force = false): Promise<string> {
     const expires = new Date(this.creds.accessTokenExpiresAt).getTime();
     if (force || expires - Date.now() < 120_000) {

@@ -234,12 +234,33 @@ describe('posting to eBay', () => {
     expect((await t.db.selectFrom('alert').select('resolved_at').executeTakeFirstOrThrow()).resolved_at).not.toBeNull();
   });
 
+  it('lists new items by default, but not the ones from before', async () => {
+    await t.db.updateTable('marketplace_account').set({ settings: JSON.stringify({ ebay: POLICIES, postHours: { from: 0, to: 0 } }) }).execute();
+    const { id: old } = await call('POST', '/items', { title: 'From before' });
+    const id = await add(FULL);
+    expect((await call('GET', '/accounts'))[0].posting).toMatchObject({ listItems: true, hold: 'none', waiting: 1 });
+    expect((await on(old)).state).toBe('off');
+    expect((await on(id)).state).toBe('waiting');
+  });
+
   it('holds everything back until shipping, payment and returns are chosen', async () => {
-    await t.db.updateTable('marketplace_account').set({ settings: JSON.stringify({ listItems: true, postHours: { from: 0, to: 0 } }) }).execute();
+    await t.db.updateTable('marketplace_account').set({ settings: JSON.stringify({ postHours: { from: 0, to: 0 } }) }).execute();
     await add(FULL);
     await round();
     expect(sent()).toHaveLength(0);
     expect((await call('GET', '/accounts'))[0].posting).toMatchObject({ hold: 'setup', waiting: 1, nextAt: null });
+
+    // Said once, until it is done or someone closes it.
+    const open = () => t.db.selectFrom('alert').select(['kind', 'message']).where('resolved_at', 'is', null).execute();
+    await call('PATCH', `/accounts/${ebay}`, { settings: { markupPercent: 5 } });
+    await call('PATCH', `/accounts/${ebay}`, { settings: { markupPercent: 0 } });
+    expect(await open()).toEqual([{ kind: 'posting_setup', message: expect.stringContaining('a shipping, a payment and a return policy') }]);
+    await call('PATCH', `/accounts/${ebay}`, { settings: { listItems: false } });
+    expect(await open()).toEqual([]);
+    await call('PATCH', `/accounts/${ebay}`, { settings: { listItems: true } });
+    expect(await open()).toHaveLength(1);
+    await call('PATCH', `/accounts/${ebay}`, { settings: { ebay: POLICIES } });
+    expect(await open()).toEqual([]);
   });
 });
 
@@ -266,6 +287,7 @@ describe('eBay questions for the app', () => {
     }
     expect(await call('GET', `/accounts/${ebay}/ebay-policies`)).toEqual({
       available: true,
+      manageUrl: 'https://www.bizpolicy.sandbox.ebay.com/businesspolicy/manage',
       shipping: [{ id: '5', name: 'My fulfillment' }],
       payment: [{ id: '5', name: 'My payment' }],
       returns: [{ id: '5', name: 'My return' }],

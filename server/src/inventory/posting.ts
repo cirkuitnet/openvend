@@ -5,7 +5,7 @@ import type { Account, Item, Job } from '../db/schema.js';
 import { afterQuiet } from '../jobs/pacing.js';
 import { type JobQueue, MAY_BE_UP } from '../jobs/queue.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
-import { resolveAlerts } from './alerts.js';
+import { raiseAlert, resolveAlerts } from './alerts.js';
 import { type DetailsService, MAX_TRIES } from './details.js';
 import type { InventoryService } from './service.js';
 import { workerCan } from './take-down.js';
@@ -29,8 +29,13 @@ export interface PostingSettings {
   postHours: { from: number; to: number };
 }
 
-export const DEFAULT_POSTING: PostingSettings = {
-  listItems: false,
+/**
+ * Marketplaces that list new items unless someone switches it off. An account still has to be set up
+ * first, and items from before it was connected stay off it until a person picks them.
+ */
+const LISTS_BY_DEFAULT: ReadonlySet<string> = new Set(['ebay']);
+
+export const DEFAULT_POSTING: Omit<PostingSettings, 'listItems'> = {
   markupPercent: 0,
   newItems: 'last',
   listFromOthers: false,
@@ -38,10 +43,10 @@ export const DEFAULT_POSTING: PostingSettings = {
   postHours: { from: 9, to: 21 },
 };
 
-export function postingSettings(account: Pick<Account, 'settings'>): PostingSettings {
+export function postingSettings(account: Pick<Account, 'marketplace' | 'settings'>): PostingSettings {
   const s = account.settings as Partial<PostingSettings>;
   return {
-    listItems: s.listItems ?? DEFAULT_POSTING.listItems,
+    listItems: s.listItems ?? LISTS_BY_DEFAULT.has(account.marketplace),
     markupPercent: s.markupPercent ?? DEFAULT_POSTING.markupPercent,
     newItems: s.newItems ?? DEFAULT_POSTING.newItems,
     listFromOthers: s.listFromOthers ?? DEFAULT_POSTING.listFromOthers,
@@ -51,7 +56,7 @@ export function postingSettings(account: Pick<Account, 'settings'>): PostingSett
 }
 
 /** Whether an item someone adds starts out switched on for this account. */
-export function onForNewItems(account: Pick<Account, 'settings' | 'last_choice'>): boolean {
+export function onForNewItems(account: Pick<Account, 'marketplace' | 'settings' | 'last_choice'>): boolean {
   const { newItems } = postingSettings(account);
   return newItems === 'last' ? (account.last_choice ?? true) : newItems === 'always';
 }
@@ -72,7 +77,7 @@ export function nextPostAt(s: Pick<PostingSettings, 'postsPerDay' | 'postHours'>
 export const POSTING_HOLDS = [
   /** Nothing in the way, or this account can't be posted to at all. */
   'none',
-  /** Nobody switched it on. */
+  /** Listing is switched off. */
   'off',
   /** Choices are missing that the marketplace needs, like how to ship. */
   'setup',
@@ -286,6 +291,20 @@ export class PostingService {
     if (this.registry.serverAdapter(account.marketplace)?.readyToPost?.(account) === false) return 'setup';
     if (!account.import_finished_at) return 'first_import';
     return (await this.needsALook(account)) ? 'check' : 'none';
+  }
+
+  /**
+   * Tell people about choices the marketplace needs before anything can go up, or stop doing so once
+   * they are made. Called when an account is connected or changed: an alert someone closes stays closed.
+   */
+  async remindOfSetup(db: Database, account: Account): Promise<void> {
+    if ((await this.hold(account)) !== 'setup') return resolveAlerts(db, { kinds: ['posting_setup'], accountId: account.id });
+    const name = this.registry.get(account.marketplace)?.displayName ?? account.marketplace;
+    await raiseAlert(db, {
+      kind: 'posting_setup',
+      accountId: account.id,
+      message: `${name} lists nothing for ${account.label} until you choose a shipping, a payment and a return policy, and where your items ship from. ${name} calls these business policies.`,
+    });
   }
 
   /** Can anything post here? Older workers can't. */

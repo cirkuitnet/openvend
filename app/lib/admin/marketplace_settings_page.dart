@@ -68,6 +68,9 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
 
   late bool _listItems = _posting.listItems;
   late final _ebay = widget.account.settings['ebay'] as Map?;
+
+  /// Someone started on the policies. Until then the page saves without them, as listing starts switched on.
+  late bool _settingUp = _ebay != null;
   late String? _shipping = _ebay?['shippingPolicyId'] as String?;
   late String? _payment = _ebay?['paymentPolicyId'] as String?;
   late String? _returns = _ebay?['returnPolicyId'] as String?;
@@ -257,7 +260,7 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                 runSpacing: 8,
                 children: [
                   OutlinedButton.icon(
-                    onPressed: () => launchUrl(Uri.parse('https://www.bizpolicy.ebay.com/businesspolicy/manage')),
+                    onPressed: () => launchUrl(Uri.parse(p.manageUrl)),
                     icon: const Icon(Icons.open_in_new, size: 18),
                     label: const Text('Business policies on eBay'),
                   ),
@@ -280,7 +283,7 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
             Field(
               _postalCode,
               'ZIP or postal code',
-              required: true,
+              required: _settingUp,
               help: 'Where your items ship from. Buyers see the town, not the code.',
               validator: (v) => v.length < 2 || v.length > 12 ? 'Enter a ZIP or postal code' : null,
             ),
@@ -301,8 +304,11 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
       isExpanded: true,
       decoration: InputDecoration(labelText: label),
       items: [for (final p in policies) DropdownMenuItem(value: p.id, child: Text(p.name))],
-      validator: (v) => v == null ? 'Choose one' : null,
-      onChanged: (v) => _edit(() => set(v)),
+      validator: (v) => v == null && (_settingUp || _postalCode.text.trim().isNotEmpty) ? 'Choose one' : null,
+      onChanged: (v) => _edit(() {
+        _settingUp = true;
+        set(v);
+      }),
     );
   }
 
@@ -379,7 +385,7 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                     'OpenVend puts up the items that are switched on for $_name, spread over the day as set below.'
                         '${_api ? '' : ' It fills in the form in its own browser. $_name may restrict accounts that use automation.'}',
                     _listItems,
-                    (v) => _listItems = v,
+                    (v) => _settingUp = _listItems = v,
                   ),
                   if (_listItems && widget.account.marketplace == 'ebay') _policies(),
                 ],

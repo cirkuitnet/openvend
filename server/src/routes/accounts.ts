@@ -225,6 +225,7 @@ export const accountRoutes =
           // A visit that is under way stops within a minute, and picks up again on resume.
           await s.queue.releaseAccount(a.id);
         }
+        if (req.body.settings) await s.posting.remindOfSetup(db, a);
         if (req.body.settings?.takeDown === false) await s.inventory.handBackTakeDowns(a);
         return accountDto(a);
       },

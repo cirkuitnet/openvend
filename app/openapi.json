@@ -2852,13 +2852,18 @@
             "items": {
               "$ref": "#/components/schemas/EbayPolicy"
             }
+          },
+          "manageUrl": {
+            "type": "string",
+            "format": "uri"
           }
         },
         "required": [
           "available",
           "shipping",
           "payment",
-          "returns"
+          "returns",
+          "manageUrl"
         ]
       },
       "FacebookForm": {

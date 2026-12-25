@@ -8,6 +8,8 @@ export interface EbayEndpoints {
   media: string;
   trading: string;
   viewItem: (itemId: string) => string;
+  /** Where a seller sets up business policies. */
+  policies: string;
 }
 
 export const EBAY_ENDPOINTS: Record<EbayEnv, EbayEndpoints> = {
@@ -18,6 +20,7 @@ export const EBAY_ENDPOINTS: Record<EbayEnv, EbayEndpoints> = {
     media: 'https://apim.ebay.com',
     trading: 'https://api.ebay.com/ws/api.dll',
     viewItem: (id) => `https://www.ebay.com/itm/${encodeURIComponent(id)}`,
+    policies: 'https://www.bizpolicy.ebay.com/businesspolicy',
   },
   sandbox: {
     authorize: 'https://auth.sandbox.ebay.com/oauth2/authorize',
@@ -26,6 +29,7 @@ export const EBAY_ENDPOINTS: Record<EbayEnv, EbayEndpoints> = {
     media: 'https://apim.sandbox.ebay.com',
     trading: 'https://api.sandbox.ebay.com/ws/api.dll',
     viewItem: (id) => `https://sandbox.ebay.com/itm/${encodeURIComponent(id)}`,
+    policies: 'https://www.bizpolicy.sandbox.ebay.com/businesspolicy',
   },
 };
 

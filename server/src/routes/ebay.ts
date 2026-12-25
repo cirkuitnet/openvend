@@ -122,6 +122,7 @@ export const ebayRoutes =
       await resolveAlerts(db, { kinds: ['auth_required', 'checkpoint'], accountId: account.id });
       await jobs.enqueueForAccount(account.id, 'import_listings', { priority: 5 });
       await jobs.enqueueForAccount(account.id, 'check_sales');
+      await s.posting.remindOfSetup(db, account);
       return account;
     }
 
@@ -245,6 +246,8 @@ export const ebayRoutes =
                 shipping: z.array(PolicyDto),
                 payment: z.array(PolicyDto),
                 returns: z.array(PolicyDto),
+                /** eBay's page to set them up. */
+                manageUrl: z.url(),
               })
               .meta({ id: 'EbayPolicies' }),
           },
@@ -257,7 +260,8 @@ export const ebayRoutes =
         if (!account) throw new NotFoundError('account');
         return asking(async () => {
           const { client } = await s.ebay!.context(account);
-          return ebayPolicies(client, s.ebay!.catalog.marketplaceId);
+          const policies = await ebayPolicies(client, s.ebay!.catalog.marketplaceId);
+          return { ...policies, manageUrl: client.policiesUrl(policies.available) };
         });
       },
     );

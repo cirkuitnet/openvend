@@ -771,7 +771,75 @@ void main() {
       ]);
     });
 
-    testWidgets('listing on eBay is off until someone switches it on and picks policies', (t) async {
+    testWidgets('connecting eBay leads on to the policies it still needs', (t) async {
+      const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcher, (_) async => true);
+      addTearDown(() => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcher, null));
+      final account = accountJson({
+        'posting': postingJson({'hold': 'setup'}),
+      });
+      server
+        ..on('GET /api/accounts', <Object>[])
+        ..on('POST /api/marketplaces/ebay/connect', {
+          'authorizeUrl': 'https://ebay.test/sign-in',
+          'state': 's',
+          'expiresAt': '2030-01-01T00:00:00Z',
+        })
+        ..on('POST /api/marketplaces/ebay/oauth/complete', account)
+        ..on('GET /api/accounts/$accountId/ebay-policies', {
+          'available': false,
+          'manageUrl': 'https://ebay.test/policies',
+          'shipping': <Object>[],
+          'payment': <Object>[],
+          'returns': <Object>[],
+        });
+      await t.pumpApp(server, size: const Size(1200, 2400));
+      await t.tap(find.text('Marketplaces'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Connect').first);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Sign in on eBay'));
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField).last, 'https://ebay.test/thanks?code=1');
+      server.on('GET /api/accounts', [account]);
+      await t.tap(find.text('Finish'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Now choose your business policies'), findsOneWidget);
+      expect(find.textContaining('eBay has no business policy for shipping, payment, returns'), findsOneWidget);
+    });
+
+    testWidgets('other settings save before the eBay policies are chosen', (t) async {
+      server
+        ..on('PATCH /api/accounts/$accountId', accountJson())
+        ..on('GET /api/accounts/$accountId/ebay-policies', {
+          'available': true,
+          'manageUrl': 'https://ebay.test/policies',
+          'shipping': [
+            {'id': '1', 'name': 'USPS Ground'},
+            {'id': '2', 'name': 'Freight'},
+          ],
+          'payment': [
+            {'id': '3', 'name': 'Pay now'},
+          ],
+          'returns': [
+            {'id': '4', 'name': '30 days'},
+          ],
+        });
+      await t.pumpApp(server, size: const Size(1200, 2400));
+      await t.tap(find.text('Marketplaces'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Settings').first);
+      await t.pumpAndSettle();
+      expect(find.text('Shipping policy'), findsOneWidget);
+      await enter(t, 'Markup in percent', '10');
+      await t.tap(find.widgetWithText(FilledButton, 'Save'));
+      await t.pumpAndSettle();
+      final settings = (server.sent('PATCH /api/accounts/$accountId')! as Map)['settings'] as Map;
+      expect(settings, containsPair('markupPercent', 10));
+      expect(settings['ebay'], isNull);
+    });
+
+    testWidgets('switched off, eBay asks for its policies once someone switches it on', (t) async {
       final account = accountJson({
         'posting': postingJson({'listItems': false, 'hold': 'off', 'waiting': 3, 'incomplete': 2}),
       });
@@ -780,6 +848,7 @@ void main() {
         ..on('PATCH /api/accounts/$accountId', account)
         ..on('GET /api/accounts/$accountId/ebay-policies', {
           'available': true,
+          'manageUrl': 'https://ebay.test/policies',
           'shipping': [
             {'id': '1', 'name': 'USPS Ground'},
             {'id': '2', 'name': 'Freight'},

@@ -152,6 +152,7 @@ class _AccountCard extends ConsumerWidget {
     final items = '${plural(p.waiting, 'item')} waiting to be listed here';
     final why = holdReason(p.hold);
     return [
+      if (p.waiting == 0 && p.hold == PostingHold.setup) 'Nothing can be listed here yet. $why',
       if (p.waiting > 0) why == null ? '$items, up to ${p.postsPerDay} a day' : '$items. $why',
       if (p.doneAt != null) 'Done ${dayFromNow(p.doneAt!)}',
       if (p.copying > 0) '${plural(p.copying, 'item')} waiting for a description and photos to be copied',

@@ -167,12 +167,17 @@ SKU in OpenVend and use the same value as the Custom label on eBay.
 
 ## Creating listings
 
-OpenVend puts nothing up until someone turns on **List items on eBay** in the account's settings
-under **Marketplaces**. That needs:
+New items go up on eBay unless someone switches off **List items on eBay** in the account's settings
+under **Marketplaces**, or eBay for that one item. Items that were there before, or came in from
+another marketplace, stay off eBay until someone picks them or turns on **Also list items from your
+other marketplaces**. Nothing goes up before these are chosen in the same settings:
 
 - a **shipping**, **payment** and **return policy**. These are eBay's business policies; if the
   account has none, eBay asks to opt in at <https://www.bizpolicy.ebay.com/businesspolicy/manage>.
 - the **ZIP or postal code** the items ship from.
+
+Until they are, a `posting_setup` alert says so. It comes up when the account is connected or its
+settings are saved, and goes away once everything is chosen or listing is switched off.
 
 Each item can have **eBay details**: category, condition, item specifics and packaged weight.
 What nobody filled in, OpenVend takes from the item's own fields and eBay's category suggestion
