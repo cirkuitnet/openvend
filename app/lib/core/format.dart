@@ -1,3 +1,5 @@
+import 'dart:math' show max;
+
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart' show DateUtils;
 
@@ -82,9 +84,8 @@ String accountName(Iterable<Account> all, {required String id, required String m
 int? markedUp(int? cents, num percent) => cents == null ? null : (cents * (100 + percent) / 100).round();
 
 /// What a price comes to on a marketplace. Facebook has no cents. Rounded like the server does.
-int? priceThere(String marketplace, int? cents) => cents == null || cents == 0 || marketplace != 'facebook'
-    ? cents
-    : ((cents / 100).round() * 100).clamp(100, 1 << 50);
+int? priceThere(String marketplace, int? cents) =>
+    cents == null || cents == 0 || marketplace != 'facebook' ? cents : max(100, (cents / 100).round() * 100);
 
 /// "10", "12.5"
 String percent(num n) => n == n.roundToDouble() ? '${n.round()}' : '$n';

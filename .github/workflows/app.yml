@@ -53,6 +53,9 @@ jobs:
         working-directory: app
       - run: flutter test
         working-directory: app
+      - name: Numbers work in the browser too
+        run: flutter test --platform chrome test/unit_test.dart
+        working-directory: app
 
   # The image people run, with the web app in it. Pushes to main publish it once the tests have passed.
   image:

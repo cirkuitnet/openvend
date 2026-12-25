@@ -29,6 +29,15 @@ void main() {
     expect(money(null, 'USD'), 'No price');
   });
 
+  test('Facebook prices are whole dollars, at least one', () {
+    expect(priceThere('facebook', 2500), 2500);
+    expect(priceThere('facebook', 1250), 1300);
+    expect(priceThere('facebook', 20), 100);
+    expect(priceThere('facebook', 0), 0);
+    expect(priceThere('facebook', null), null);
+    expect(priceThere('ebay', 1250), 1250);
+  });
+
   test('a sign-in picture gets a buffer of its own', () {
     final picture = readPicture(Uint8List.fromList([0x04, 0x4c, 0x02, 0xd1, 0xff, 0xd8, 0xff]));
     expect(picture.page, const Size(1100, 721));
