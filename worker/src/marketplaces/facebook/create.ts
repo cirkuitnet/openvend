@@ -12,9 +12,9 @@ type Pause = (minSeconds: number, maxSeconds: number) => Promise<void>;
  * changes often, those less so. Every field is read back, and anything unexpected ends the visit
  * before the form is published.
  *
- * The names come from descriptions of the form by others, not from a look at it: "Title", "Price",
- * "Category", "Condition" and "Description" (perhaps under "More details"), then "Next" once or
- * more, for delivery and for groups, and "Publish". Delivery, location and groups stay as they are.
+ * As seen on 2026-12-24: photos, "Title", "Price" (whole dollars), "Category" (a menu of buttons),
+ * "Condition" (a list of options) and "Description", then "Next" to delivery, "Next" to groups, and
+ * "Publish". Delivery, location and groups stay as they are.
  */
 export class CreateForm {
   constructor(
@@ -103,7 +103,8 @@ export class CreateForm {
     const box = this.page.getByRole('combobox', { name: called }).or(boxes.filter({ hasText: called })).first();
     await this.appears(box, `"${name}"`);
     await box.click({ timeout: this.patience });
-    const exactly = new RegExp(`^\\s*${escape(choice).replace(/'/g, "['’]")}\\s*$`, 'i');
+    // "Garden" is called "Garden Shipping available".
+    const exactly = new RegExp(`^\\s*${escape(choice).replace(/'/g, "['’]")}\\s*(Shipping available\\s*)?$`, 'i');
     const option = this.page
       .getByRole('option', { name: exactly })
       .or(this.page.getByRole('radio', { name: exactly }))

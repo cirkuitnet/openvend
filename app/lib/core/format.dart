@@ -76,6 +76,11 @@ String accountName(Iterable<Account> all, {required String id, required String m
 /// A price plus a markup, rounded like the server does.
 int? markedUp(int? cents, num percent) => cents == null ? null : (cents * (100 + percent) / 100).round();
 
+/// What a price comes to on a marketplace. Facebook has no cents. Rounded like the server does.
+int? priceThere(String marketplace, int? cents) => cents == null || cents == 0 || marketplace != 'facebook'
+    ? cents
+    : ((cents / 100).round() * 100).clamp(100, 1 << 50);
+
 /// "10", "12.5"
 String percent(num n) => n == n.roundToDouble() ? '${n.round()}' : '$n';
 

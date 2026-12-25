@@ -28,8 +28,6 @@ export interface FakeFacebook {
   form: {
     /** Where the form sends you instead. */
     goTo: string | null;
-    /** Whether a price can have cents. */
-    cents: boolean;
     /** Pages between the first and "Publish". */
     pages: number;
     categories: string[];
@@ -48,9 +46,9 @@ const html = (body: string) =>
   <style>body{font:16px sans-serif;margin:0;padding:40px;background:#f0f2f5;overflow-anchor:none}form{background:#fff;padding:24px;max-width:340px;display:grid;gap:12px;border-radius:8px}
   input,button{font:inherit;padding:12px}</style>${body}`;
 
-export const newForm = (): FakeFacebook['form'] => ({ goTo: null, cents: true, pages: 2, categories: ["Women's clothing & shoes", 'Furniture', 'Miscellaneous'], onPublish: null });
+export const newForm = (): FakeFacebook['form'] => ({ goTo: null, pages: 2, categories: ["Women's clothing & shoes", 'Furniture', 'Miscellaneous'], onPublish: null });
 
-/** Built from descriptions of the real form: fields that show up late, and dropdowns that aren't selects. */
+/** Built like the real form, and a little worse: fields that show up late, and dropdowns that aren't selects. */
 const formPage = (form: FakeFacebook['form']) => `
   <h1>Item for sale</h1><style>label{display:block;margin:12px 0}[hidden]{display:none!important}[role=option],[role=combobox],[role=button]{cursor:pointer;padding:8px}</style>
   <p>Photos · <span id="count">0</span> / 10</p>
@@ -77,9 +75,8 @@ const formPage = (form: FakeFacebook['form']) => `
     };
     $('#title').oninput = refresh;
     $('#price').oninput = () => {
-      const digits = $('#price').value.replace(form.cents ? /[^\\d.]/g : /\\D/g, '');
-      const [whole, part] = digits.split('.');
-      $('#price').value = digits && '$' + Number(whole).toLocaleString('en-US') + (part === undefined ? '' : '.' + part);
+      const digits = $('#price').value.replace(/\\D/g, '');
+      $('#price').value = digits && '$' + Number(digits).toLocaleString('en-US');
       refresh();
     };
     $('[type=file]').onchange = async (e) => {
@@ -92,9 +89,10 @@ const formPage = (form: FakeFacebook['form']) => `
       list.hidden = false;
       list.replaceChildren(...choices[name].map((c) => {
         const o = document.createElement('div');
-        o.setAttribute('role', 'option');
+        o.setAttribute('role', name === 'category' ? 'button' : 'option');
         o.tabIndex = 0;
-        o.textContent = c;
+        o.innerHTML = '<div><span></span></div>' + (name === 'category' && c !== 'Furniture' ? '<div><i>Shipping available</i></div>' : '');
+        o.querySelector('span').textContent = c;
         o.onclick = () => { sent[name] = c; $('#' + name + ' b').textContent = c; list.hidden = true; refresh(); };
         return o;
       }));

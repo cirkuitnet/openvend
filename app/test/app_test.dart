@@ -283,6 +283,11 @@ void main() {
       await enter(t, 'Price on Facebook', '18');
       await t.pump();
       expect(find.text('Its own price'), findsOneWidget);
+      await enter(t, 'Price on Facebook', '18.50');
+      await t.pump();
+      expect(find.text(r'$19'), findsOneWidget);
+      expect(find.text('Rounded, because Facebook has no cents'), findsOneWidget);
+      await enter(t, 'Price on Facebook', '18');
 
       server
         ..on('POST /api/items', itemJson())

@@ -254,7 +254,7 @@ describe('an account with many listings', () => {
     const coat = {
       title: "Wool coat, women's M",
       description: 'Warm.\n\nNot subject to unusual activity.',
-      price: { amountCents: 125_050, currency: 'USD' },
+      price: { amountCents: 125_000, currency: 'USD' },
       details: { categoryId: "Women's clothing & shoes", conditionId: 'Used - Good' },
     };
     const posting = async (o: object = {}, extra: Partial<PageContext> = {}) => {
@@ -271,7 +271,7 @@ describe('an account with many listings', () => {
       expect(asked()).toBe(1);
       expect(fb.published).toHaveLength(1);
       const sent = fb.published[0]!;
-      expect(sent).toMatchObject({ title: coat.title, description: coat.description, price: '$1,250.50', category: coat.details.categoryId, condition: 'Used - Good' });
+      expect(sent).toMatchObject({ title: coat.title, description: coat.description, price: '$1,250', category: coat.details.categoryId, condition: 'Used - Good' });
       expect(sent.photos).toHaveLength(10);
       expect(sent.photos).toContainEqual({ name: 'photo-1.jpg', size: 2002, head: [0xff, 0xd8] });
     });
@@ -293,7 +293,6 @@ describe('an account with many listings', () => {
     });
 
     it.each([
-      ['a price it can’t have', { cents: false }, 'unsupported', 'didn\'t take the price'],
       ['a category that is gone', { categories: ['Furniture'] }, 'error', 'the category "Women'],
       ['no way to publish', { pages: 9 }, 'error', '"Publish" wasn\'t there'],
       ['another page', { goTo: '/marketplace/' }, 'error', 'different page'],
@@ -303,6 +302,12 @@ describe('an account with many listings', () => {
       const { result, asked } = await posting();
       expect(result).toMatchObject({ code, message: expect.stringContaining(message) });
       expect(asked()).toBe(0);
+      expect(fb.published).toEqual([]);
+    });
+
+    it('publishes nothing at a price Facebook reads differently', async () => {
+      const { result } = await posting({ price: { amountCents: 1250, currency: 'USD' } });
+      expect(result).toMatchObject({ code: 'unsupported', message: expect.stringContaining('It made "$1,250" of it') });
       expect(fb.published).toEqual([]);
     });
 

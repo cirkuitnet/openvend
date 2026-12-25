@@ -55,14 +55,14 @@ This has only been tested against a stand-in for Facebook.
 
 OpenVend can fill in Facebook's form for a new listing and publish it. Switch it on per account:
 **Marketplaces → Settings → List items on Facebook**. The switch appears once the account's worker is
-new enough. So far this has only been tested against a stand-in for Facebook, and the names of the
-fields on it come from descriptions of the real form, not from a look at it. Try it with a
-throwaway item first. Posting may draw more attention to an account than reading does.
+new enough. It was built after a look at the real form, but has only been tested against a stand-in for
+Facebook. Try it with a throwaway item first. Posting may draw more attention to an account than reading does.
 
 - It uses the title, description and price for Facebook where an item has its own, up to 10 photos
   (without the location phones add to them), and a category and condition. Those two come from the
   item. Check or change them on the item under **Facebook details**. Without a condition
   it can use, the item isn't listed, and an alert says so.
+- Facebook has no cents, so prices are rounded to whole dollars, and never below one.
 - Location, delivery and groups stay as Facebook fills them in.
 - One at a time, 10 a day between 9 AM and 9 PM unless you change that, never in the quiet hours.
 - Every field is read back. If the form looks different than expected, the worker leaves without

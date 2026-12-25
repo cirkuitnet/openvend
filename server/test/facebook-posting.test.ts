@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Services } from '../src/app.js';
+import { priceOn } from '../src/inventory/posting.js';
 import type { Scheduler } from '../src/jobs/scheduler.js';
 import { hashToken } from '../src/lib/crypto.js';
 import { FACEBOOK_CATEGORIES, prepareFacebookListing } from '../src/marketplaces/facebook/listing.js';
@@ -90,6 +91,14 @@ const expireLease = async (id: string) => {
   await t.db.updateTable('job').set({ lease_expires_at: new Date(Date.now() - 1000) }).where('id', '=', id).execute();
   await s.jobs.reapExpired();
 };
+
+it('asks for whole dollars, since Facebook has no cents', async () => {
+  const id = await add({ sku: 'A9' }, { title: 'Coat', priceCents: 1250 });
+  expect((await call('GET', `/items/${id}`)).marketplaces[0]).toMatchObject({ ownPriceCents: 1250, priceCents: 1300 });
+  expect((await nextPost()).payload.price).toEqual({ amountCents: 1300, currency: 'USD' });
+  expect(priceOn({ price_cents: 40 }, { ownPriceCents: null }, { marketplace: 'facebook', settings: {} })).toBe(100);
+  expect(priceOn({ price_cents: 1250 }, { ownPriceCents: null }, { marketplace: 'ebay', settings: {} })).toBe(1250);
+});
 
 it('hands the worker everything the form asks, and tracks the listing', async () => {
   const id = await add({ sku: 'A1' }, { title: 'Coat for a neighbour', priceCents: 1800, description: 'Come and see.' });

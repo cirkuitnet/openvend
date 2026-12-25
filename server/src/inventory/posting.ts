@@ -438,13 +438,18 @@ export class PostingService {
   }
 }
 
-/** What the item costs on an account: its own price there, or the item's price plus the markup. */
+/** Facebook drops the point from "12.50" and asks for $1,250. */
+const NO_CENTS: ReadonlySet<string> = new Set(['facebook']);
+
+/** What the item costs on an account: its own price there, or the item's price plus the markup, in whole dollars where it has to be. */
 export function priceOn(
   item: Pick<Item, 'price_cents'>,
   choice: Pick<Choice, 'ownPriceCents'>,
-  account: Pick<Account, 'settings'>,
+  account: Pick<Account, 'marketplace' | 'settings'>,
 ): number | null {
-  return choice.ownPriceCents ?? markedUp(item.price_cents, postingSettings(account).markupPercent);
+  const cents = choice.ownPriceCents ?? markedUp(item.price_cents, postingSettings(account).markupPercent);
+  if (!cents || !NO_CENTS.has(account.marketplace)) return cents;
+  return Math.max(100, Math.round(cents / 100) * 100);
 }
 
 const sameTitle = (a: string, b: string) => squash(a) === squash(b);

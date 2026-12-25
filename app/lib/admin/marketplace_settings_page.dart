@@ -308,7 +308,7 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
     final n = _parsePercent(_markup.text);
     return n == null || n == 0
         ? 'Items cost the same here as everywhere else'
-        : 'An item at ${money(2000, defaultCurrency)} costs ${money(markedUp(2000, n), defaultCurrency)} here. '
+        : 'An item at ${money(2000, defaultCurrency)} costs ${money(priceThere(widget.account.marketplace, markedUp(2000, n)), defaultCurrency)} here. '
               'You can still set another price on any item.';
   }
 

@@ -323,13 +323,15 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
     final markup = c.account.posting.markupPercent;
     final own = parseCents(c.price.text);
     final standard = markedUp(parseCents(widget.price.text), markup);
-    final cents = own ?? standard;
+    final cents = priceThere(c.account.marketplace, own ?? standard);
+    final rounded = cents != (own ?? standard);
     final how = markup == 0 ? null : '${percent(markup.abs())}% ${markup > 0 ? 'above' : 'below'} your price';
     final note = switch (c.saved?.state) {
       ItemMarketplaceState.wasListed => 'Was listed here before',
       ItemMarketplaceState.inReview => 'A listing there may be this item. Check it under Review first.',
       ItemMarketplaceState.failed => "Couldn't be listed: ${c.saved?.error}",
       ItemMarketplaceState.copying => 'Its description and photos are still being copied',
+      _ when rounded => 'Rounded, because ${marketplaceName(c.account.marketplace)} has no cents',
       _ => own != null ? 'Its own price' : how,
     };
     final length = widget.title.text.trim().length;
