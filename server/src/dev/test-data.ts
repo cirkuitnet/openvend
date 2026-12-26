@@ -54,13 +54,13 @@ function draw({ background, drawing, blurry }: NonNullable<Sample['photo']>): Pr
  * accounts stay; the accounts import again like new ones.
  */
 export async function wipe({ db, photos }: Services): Promise<void> {
-  const files = await db.transaction().execute(async (trx) => {
+  const { files, covers } = await db.transaction().execute(async (trx) => {
     // Jobs first: whatever is running finds its job gone, and its result is dropped.
     await trx.deleteFrom('job').execute();
     await trx.deleteFrom('alert').execute();
     await trx.deleteFrom('import_run').execute();
     await trx.deleteFrom('sale_event').execute();
-    await trx.deleteFrom('listing').execute();
+    const listings = await trx.deleteFrom('listing').returning(['id', 'cover_stored']).execute();
     const stored = await trx.deleteFrom('photo').returning('storage_key').execute();
     await trx.deleteFrom('item').execute();
     await trx.deleteFrom('tag').execute();
@@ -78,7 +78,8 @@ export async function wipe({ db, photos }: Services): Promise<void> {
         updated_at: now,
       })
       .execute();
-    return stored;
+    return { files: stored, covers: listings.filter((l) => l.cover_stored).map((l) => l.id) };
   });
   for (const f of files) await photos.remove(f.storage_key);
+  await photos.removeCovers(covers);
 }

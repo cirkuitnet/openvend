@@ -55,8 +55,10 @@ String ago(DateTime d) {
   return shortDate(d);
 }
 
-String plural(int n, String one, [String? many]) =>
-    '${NumberFormat.decimalPattern().format(n)} ${n == 1 ? one : many ?? '${one}s'}';
+/// 1250 to "1,250".
+String count(int n) => NumberFormat.decimalPattern().format(n);
+
+String plural(int n, String one, [String? many]) => '${count(n)} ${n == 1 ? one : many ?? '${one}s'}';
 
 /// [base], or "[base] 2", "[base] 3"... when it is taken.
 String uniqueName(String base, Iterable<String> taken) {

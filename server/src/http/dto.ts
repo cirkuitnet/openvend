@@ -140,6 +140,8 @@ export const toListingDto = (l: Listing): z.infer<typeof ListingDto> => ({
   soldAt: iso(l.sold_at),
 });
 
+export const DuplicateReasonDto = z.enum(['photo', 'title']).meta({ id: 'DuplicateReason' });
+
 /** Just enough of an item to recognise it. */
 export const ItemCardDto = z
   .object({

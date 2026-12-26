@@ -3,6 +3,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pg from 'pg';
+import sharp from 'sharp';
 import { type Services, buildApp, createServices } from '../src/app.js';
 import { type Config, loadConfig } from '../src/config.js';
 import { type Database, createDb, migrateToLatest } from '../src/db/index.js';
@@ -232,4 +233,15 @@ export async function seedFacebookAccount(s: Services) {
     .values({ marketplace: 'facebook', label: 'Facebook: Robin', status: 'connected' })
     .returningAll()
     .executeTakeFirstOrThrow();
+}
+
+/** A picture with edges and shades. Another seed, another picture. */
+export function picture(seed: number): Promise<Buffer> {
+  let x = seed;
+  const next = () => (x = (x * 48271) % 2147483647) / 2147483647;
+  const boxes = Array.from({ length: 60 }, () => {
+    const shade = Math.round(next() * 255);
+    return `<rect x="${next() * 700}" y="${next() * 500}" width="${40 + next() * 200}" height="${40 + next() * 200}" fill="rgb(${shade},${shade},${shade})"/>`;
+  });
+  return sharp(Buffer.from(`<svg width="800" height="600"><rect width="800" height="600" fill="#ddd"/>${boxes.join('')}</svg>`)).jpeg({ quality: 92 }).toBuffer();
 }

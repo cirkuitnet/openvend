@@ -178,7 +178,7 @@ class FakeServer implements HttpClientAdapter {
     'GET /api/marketplaces': (_) => (200, [marketJson('ebay'), marketJson('facebook')]),
     'GET /api/users': (_) => (200, [sam, robin]),
     'GET /api/ai': (_) => (200, {'draft': false, 'autoDraft': false, 'search': false, 'adapt': false}),
-    'GET /api/duplicates': (_) => (200, {'total': 0, 'pairs': <Object?>[]}),
+    'GET /api/matches': (_) => (200, {'total': 0, 'matches': <Object?>[]}),
     'GET /api/sku-settings': (_) => (200, {'prefix': 'OV-', 'automatic': false, 'next': 'OV-0002'}),
     'GET /api/login-provider': (_) => (200, {'redirectUrl': loginRedirect, 'provider': null}),
   };

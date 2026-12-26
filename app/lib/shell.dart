@@ -45,8 +45,7 @@ class AppShell extends ConsumerWidget {
         ref
           ..invalidate(itemsProvider)
           ..invalidate(itemProvider)
-          ..invalidate(reviewProvider)
-          ..invalidate(duplicatesProvider)
+          ..invalidate(matchesProvider)
           ..invalidate(alertsProvider);
       }
     });

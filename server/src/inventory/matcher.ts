@@ -61,7 +61,28 @@ export function titleSimilarity(a: string, b: string): number {
   return (2 * shared) / (ta.size + tb.size);
 }
 
-function sameText(a: string | null | undefined, b: string | null | undefined): boolean | null {
+const SIZE_NAMES: Record<string, string> = { small: 's', medium: 'm', large: 'l' };
+
+/** The sizes and numbers in a title: "Women's jacket M, 32 in" has m and 32. */
+function measures(title: string): Set<string> {
+  return new Set(
+    normalizeText(title.replace(/['’]s\b/gi, ''))
+      .split(' ')
+      .map((w) => SIZE_NAMES[w] ?? w)
+      .flatMap((w) => /^(?:x*[sl]|m|\dx+l?)$/.exec(w)?.[0] ?? w.match(/\d+/g) ?? []),
+  );
+}
+
+/**
+ * Do these name another size, year or model? Shops photograph a shirt once and list it in M and L.
+ * One that only says more than the other is no contradiction.
+ */
+export function measuresDiffer(a: string, b: string): boolean {
+  const [x, y] = [measures(a), measures(b)];
+  return [...x].some((m) => !y.has(m)) && [...y].some((m) => !x.has(m));
+}
+
+export function sameText(a: string | null | undefined, b: string | null | undefined): boolean | null {
   if (!a || !b) return null;
   return normalizeText(a) === normalizeText(b);
 }

@@ -20,6 +20,7 @@ import { LoginLimiter } from './http/login-limiter.js';
 import { serveWebApp } from './http/web.js';
 import { Importer } from './inventory/importer.js';
 import { Duplicates } from './inventory/duplicates.js';
+import { Matches } from './inventory/matches.js';
 import { MAX_PHOTO_BYTES, PhotoStore } from './inventory/photos.js';
 import { DetailsService } from './inventory/details.js';
 import { PostingService } from './inventory/posting.js';
@@ -41,6 +42,7 @@ import { devRoutes } from './routes/dev.js';
 import { ebayRoutes } from './routes/ebay.js';
 import { itemRoutes } from './routes/items.js';
 import { duplicateRoutes } from './routes/duplicates.js';
+import { matchRoutes } from './routes/matches.js';
 import { tagRoutes } from './routes/tags.js';
 import { jobRoutes } from './routes/jobs.js';
 import { marketplaceRoutes } from './routes/marketplaces.js';
@@ -63,6 +65,7 @@ export interface Services {
   jobs: JobService;
   photos: PhotoStore;
   duplicates: Duplicates;
+  matches: Matches;
   ebay: EbayAdapter | null;
   signIns: SignInHub;
   loginProviders: LoginProviders;
@@ -97,6 +100,7 @@ export function createServices(
   const posting = new PostingService(db, queue, registry, inventory, details);
   const jobs = new JobService(db, queue, registry, inventory, importer, posting, details);
   const signIns = new SignInHub(db, jobs);
+  const duplicates = new Duplicates(db, photos);
   return {
     config,
     db,
@@ -109,7 +113,8 @@ export function createServices(
     details,
     jobs,
     photos,
-    duplicates: new Duplicates(db, photos),
+    duplicates,
+    matches: new Matches(db, inventory, duplicates, photos),
     ebay,
     signIns,
     loginProviders: new LoginProviders(db, sealer, fetchImpl),
@@ -210,6 +215,7 @@ export async function buildApp(services: Services): Promise<{
   await app.register(itemRoutes(services), { prefix: '/api' });
   await app.register(tagRoutes(services), { prefix: '/api' });
   await app.register(duplicateRoutes(services), { prefix: '/api' });
+  await app.register(matchRoutes(services), { prefix: '/api' });
   await app.register(listingRoutes(services), { prefix: '/api' });
   await app.register(accountRoutes(services), { prefix: '/api' });
   await app.register(jobRoutes(services), { prefix: '/api' });

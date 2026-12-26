@@ -73,6 +73,8 @@ export class Importer {
       const prev = existing.get(ext.externalId);
       if (prev) {
         await this.refresh(trx, prev, ext, opts.source, stats);
+        // Imported before covers were kept, or its photo had moved.
+        if (prev.link_state === 'review' && !prev.cover_stored && photosOf(prev, ext).length) await this.inventory.fetchCover(trx, prev);
         continue;
       }
       // Ended or sold listings we never tracked are history, not inventory.
@@ -226,10 +228,12 @@ export class Importer {
 
     const decision = decideMatch(ext, candidates);
     if (decision.kind === 'review') {
-      await trx
+      const listing = await trx
         .insertInto('listing')
         .values({ ...base, item_id: null, link_state: 'review', match_candidates: json(decision.candidates) })
-        .execute();
+        .returning(['id', 'account_id', 'marketplace'])
+        .executeTakeFirstOrThrow();
+      if (ext.photoUrls.length) await this.inventory.fetchCover(trx, listing);
       stats.needsReview++;
       return;
     }

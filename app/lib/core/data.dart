@@ -18,34 +18,33 @@ final itemProvider = FutureProvider.autoDispose.family<ItemDetail, String>(
 
 final tagsProvider = FutureProvider.autoDispose<List<Tag>>((ref) => ref.watch(apiProvider).tags.listTags());
 
-typedef ReviewQueue = ({List<ReviewEntry> entries, bool complete});
-
-/// The listings to review, loaded page by page.
-class ReviewNotifier extends AsyncNotifier<ReviewQueue> {
+/// What may be the same, loaded page by page.
+class MatchesNotifier extends AsyncNotifier<Matches> {
   static const pageSize = 30;
   int _wanted = pageSize;
   bool _loadingMore = false;
 
   /// A refresh reloads everything already on screen, so nobody loses their place.
   @override
-  Future<ReviewQueue> build() {
+  Future<Matches> build() {
     ref.watch(apiProvider);
     return _load(const [], _wanted);
   }
 
-  /// [entries] and the ones after them, until there are [count].
-  Future<ReviewQueue> _load(List<ReviewEntry> entries, int count) async {
-    final listings = ref.read(apiProvider).listings;
-    var all = entries;
-    while (all.length < count) {
-      final limit = min(count - all.length, _maxPage);
-      final next = await listings.listReviewQueue(offset: all.length, limit: limit);
-      final seen = all.map((e) => e.id).toSet();
-      final added = next.where((e) => !seen.contains(e.id)).toList();
+  /// [before] and the ones after them, until there are [count].
+  Future<Matches> _load(List<Match> before, int count) async {
+    final client = ref.read(apiProvider).matches;
+    var all = before;
+    while (true) {
+      final next = await client.listMatches(offset: all.length, limit: min(count - all.length, _maxPage));
+      final seen = all.map((m) => m.id).toSet();
+      final added = next.matches.where((m) => !seen.contains(m.id)).toList();
       all = [...all, ...added];
-      if (next.length < limit || added.isEmpty) return (entries: all, complete: true);
+      // Nothing new: the order changed meanwhile. The rest comes with the next refresh.
+      if (all.length >= min(count, next.total) || added.isEmpty) {
+        return Matches(matches: all, total: added.isEmpty ? all.length : next.total);
+      }
     }
-    return (entries: all, complete: false);
   }
 
   Future<void> loadMore() async {
@@ -53,10 +52,10 @@ class ReviewNotifier extends AsyncNotifier<ReviewQueue> {
     if (_loadingMore || state.isLoading || current == null || current.complete) return;
     _loadingMore = true;
     try {
-      final next = await _load(current.entries, current.entries.length + pageSize);
+      final next = await _load(current.matches, current.matches.length + pageSize);
       // Refreshed in the meantime: that is newer.
       if (!ref.mounted || !identical(state.value, current)) return;
-      _wanted = max(pageSize, next.entries.length);
+      _wanted = max(pageSize, next.matches.length);
       state = AsyncData(next);
     } finally {
       _loadingMore = false;
@@ -64,11 +63,16 @@ class ReviewNotifier extends AsyncNotifier<ReviewQueue> {
   }
 }
 
-final reviewProvider = AsyncNotifierProvider.autoDispose<ReviewNotifier, ReviewQueue>(ReviewNotifier.new);
+extension MatchesX on Matches {
+  bool get complete => matches.length >= total;
+}
 
-final duplicatesProvider = FutureProvider.autoDispose<Duplicates>(
-  (ref) => ref.watch(apiProvider).items.listDuplicates(),
-);
+extension MatchX on Match {
+  /// The same while the question is: it changes when another item becomes the best guess.
+  String get id => '${from.id} ${items.firstOrNull?.id}';
+}
+
+final matchesProvider = AsyncNotifierProvider.autoDispose<MatchesNotifier, Matches>(MatchesNotifier.new);
 
 final ignoredListingsProvider = FutureProvider.autoDispose<List<Listing>>(
   (ref) async =>
@@ -277,8 +281,7 @@ void refreshInventory(void Function(ProviderOrFamily) invalidate) {
     itemProvider,
     tagsProvider,
     skuSettingsProvider,
-    reviewProvider,
-    duplicatesProvider,
+    matchesProvider,
     ignoredListingsProvider,
     alertsProvider,
   ]) {

@@ -2,10 +2,10 @@ import { type SqlBool, sql } from 'kysely';
 import { type Database, json } from '../db/index.js';
 import type { Item, ItemUpdate, MatchCandidate } from '../db/schema.js';
 import type { ItemCard } from '../http/dto.js';
-import { normalizeText, titleTokens } from './matcher.js';
-import { samePicture } from './photo-check.js';
+import { sameText, titleTokens } from './matcher.js';
+import { PictureIndex, samePicture } from './photo-check.js';
 import type { PhotoStore } from './photos.js';
-import { ConflictError, NotFoundError } from './service.js';
+import { ConflictError, NotFoundError, keepApart } from './service.js';
 
 export type DuplicateReason = 'photo' | 'title';
 
@@ -15,7 +15,7 @@ export interface DuplicatePair {
 }
 
 /** With more look-alikes than this, it is a stock photo or a standard title, not one item twice. */
-const MAX_ALIKE = 3;
+export const MAX_ALIKE = 3;
 /** "Wool coat" says too little to call two items the same. */
 const MIN_TITLE_WORDS = 3;
 const MAX_PAIRS = 100;
@@ -25,7 +25,15 @@ interface Row {
   title: string;
   size: string | null;
   price_cents: number | null;
+  created_at: Date;
   fingerprint: string | null;
+}
+
+/** The newer item first. */
+export interface FoundPair {
+  a: Row;
+  b: Row;
+  reasons: DuplicateReason[];
 }
 
 /** Items that may have been added twice, for a person to decide. */
@@ -51,7 +59,7 @@ export class Duplicates {
             .as('cover'),
         (join) => join.onRef('cover.item_id', '=', 'item.id'),
       )
-      .select(['item.id', 'item.title', 'item.size', 'item.price_cents', 'cover.fingerprint'])
+      .select(['item.id', 'item.title', 'item.size', 'item.price_cents', 'item.created_at', 'cover.fingerprint'])
       .where('item.status', 'in', ['active', 'draft'])
       .orderBy('item.created_at', 'desc')
       .orderBy('item.id')
@@ -81,10 +89,10 @@ export class Duplicates {
     };
   }
 
-  private async find(): Promise<{ a: Row; b: Row; reasons: DuplicateReason[] }[]> {
+  async find(): Promise<FoundPair[]> {
     const [items, distinct] = await Promise.all([this.forSale(), this.db.selectFrom('item_distinct').selectAll().execute()]);
     const apart = new Set(distinct.map((d) => pairKey(d.a, d.b)));
-    const found = new Map<string, { a: Row; b: Row; reasons: DuplicateReason[] }>();
+    const found = new Map<string, FoundPair>();
     const add = (reason: DuplicateReason, pairs: [Row, Row][]) => {
       const alike = new Map<string, number>();
       for (const i of pairs.flat()) alike.set(i.id, (alike.get(i.id) ?? 0) + 1);
@@ -106,7 +114,7 @@ export class Duplicates {
     if (first === second) throw new ConflictError('Choose two different items');
     const found = await this.db.selectFrom('item').select('id').where('id', 'in', [first, second]).execute();
     if (found.length < 2) throw new NotFoundError('item');
-    await this.db.insertInto('item_distinct').values(ordered(first, second)).onConflict((oc) => oc.doNothing()).execute();
+    await keepApart(this.db, first, [second]);
   }
 
   /**
@@ -174,6 +182,10 @@ export class Duplicates {
 
   /** Listings in review may name the item that goes. */
   private async moveCandidates(trx: Database, keepId: string, otherId: string): Promise<void> {
+    await sql`
+      UPDATE listing SET rejected_items = array_replace(rejected_items, ${otherId}::uuid, ${keepId}::uuid)
+      WHERE link_state = 'review' AND ${otherId}::uuid = ANY(rejected_items)
+    `.execute(trx);
     const listings = await trx
       .selectFrom('listing')
       .select(['id', 'match_candidates'])
@@ -252,11 +264,10 @@ export class Duplicates {
   }
 }
 
-const ordered = (x: string, y: string) => (x < y ? { a: x, b: y } : { a: y, b: x });
-const pairKey = (x: string, y: string) => Object.values(ordered(x, y)).join();
+const pairKey = (x: string, y: string) => (x < y ? `${x},${y}` : `${y},${x}`);
 
 /** The same photo on two sizes is one design, sold in two sizes. */
-const otherSize = (x: Row, y: Row) => Boolean(x.size && y.size && normalizeText(x.size) !== normalizeText(y.size));
+const otherSize = (x: Row, y: Row) => sameText(x.size, y.size) === false;
 
 function pairsWithin(groups: Iterable<Row[]>, same: (x: Row, y: Row) => boolean): [Row, Row][] {
   const pairs = new Map<string, [Row, Row]>();
@@ -268,22 +279,16 @@ function pairsWithin(groups: Iterable<Row[]>, same: (x: Row, y: Row) => boolean)
   return [...pairs.values()];
 }
 
-/**
- * Comparing every photo with every other takes long with thousands of items. Fingerprints at most
- * seven bits apart have at least one of eight parts in common, so only compare those.
- */
 function samePhoto(items: Row[]): [Row, Row][] {
-  const parts = new Map<string, Row[]>();
-  for (const i of items) {
+  const pictures = new PictureIndex<Row>();
+  const pairs: [Row, Row][] = [];
+  // Backwards, so that each pair has the newer item first.
+  for (const i of items.toReversed()) {
     if (!i.fingerprint) continue;
-    for (let n = 0; n < 16; n += 2) {
-      const part = `${n}:${i.fingerprint.slice(n, n + 2)}`;
-      const same = parts.get(part);
-      if (same) same.push(i);
-      else parts.set(part, [i]);
-    }
+    for (const older of pictures.find(i.fingerprint)) if (!otherSize(i, older)) pairs.push([i, older]);
+    pictures.add(i.fingerprint, i);
   }
-  return pairsWithin(parts.values(), (x, y) => !otherSize(x, y) && samePicture(x.fingerprint!, y.fingerprint!));
+  return pairs;
 }
 
 function sameTitle(items: Row[]): [Row, Row][] {

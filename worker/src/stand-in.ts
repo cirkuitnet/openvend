@@ -296,10 +296,24 @@ function picture(seed: number): { image: { uri: string } } {
   return { image: { uri: `data:image/png;base64,${png.toString('base64')}` } };
 }
 
-const detailsOf = (id: number, text: string, condition: string) => ({
+/** The photo of the server's sample blanket (server/src/dev/samples.ts), as another marketplace would have it: smaller. */
+const BLANKET = {
+  image: {
+    uri:
+      'data:image/png;base64,' +
+      'iVBORw0KGgoAAAANSUhEUgAAASwAAAEsBAMAAACLU5NGAAAAJFBMVEW1QCzz47Pf5tofP0ZqQDm3STbVvK68WkfAalfGgnHZzsHa0MIbX92pAA' +
+      'AACXBIWXMAAAsTAAALEwEAmpwYAAABU0lEQVR42u3dLY4CURCF0TLNj2QLiAkByRZmAa3QhGQ8FkdYAQ7PElghciyppJICzreCI/t1+t2OZcsC' +
+      'CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLC+udWD+3MUoaToc8a32Osmb3NOsvCttlWeuxkjU8kqxVlHZJsva1rEmSda' +
+      '1lzZOsYy1rmmSNtawhyYrisLCwsLCwsLCwsF5nLYrDwsLCwsLCwsLC8iyPhYWFhYWFhYWFhYX1329xSda2OCwsLCwsLCwsLCwsLCysz2U1Pex7' +
+      'Y4OFhYWFhYWFhYWFFW5F+UoXCwsLCwsLCwvLrSgsLCwsLCwsLKwvZDWdYW06Wtt04ncfLQeRm85Hb3qObTedJq8dcn982uz90r8LsLCwsLCwsL' +
+      'CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsDr0BDnsY1QV4Kw/AAAAAElFTkSuQmCC',
+  },
+};
+
+const detailsOf = (id: number, text: string, condition: string, cover = picture(id)) => ({
   redacted_description: { text },
   attribute_data: [{ attribute_name: 'Condition', label: condition }],
-  listing_photos: [picture(id), picture(id + 500)],
+  listing_photos: [cover, picture(id + 500)],
 });
 
 /** The ones on the real form that OpenVend picks from (server/src/marketplaces/facebook/listing.ts). */
@@ -312,14 +326,17 @@ const CATEGORIES = [
 
 function firstListings(): Pick<FakeFacebook, 'listings' | 'details'> {
   const first: [title: string, price: string, condition: string, sold?: boolean][] = [
-    // Close to one of the server's sample items, so an import asks about it.
+    // One of the server's sample items, with the same photo, so an import asks about it.
     ['Pendleton wool blanket twin size', '$65', 'Used - Good'],
     ['Oak side table', '$40', 'Used - Good'],
     ['Kids bike, 16 inch', '$35', 'Used - Fair'],
     ['Set of 4 wine glasses', '$12', 'Used - Like New'],
     ['Garden hose reel', '$15', 'Used - Good', true],
+    // Only a title like that of a sample item.
+    ['Brass desk lamp, dented', '$20', 'Used - Fair'],
   ];
   const id = (i: number) => String(1001 + i);
+  const cover = (i: number) => (i === 0 ? BLANKET : picture(1001 + i));
   return {
     listings: first.map(([title, price, , sold = false], i) => ({
       id: id(i),
@@ -327,9 +344,9 @@ function firstListings(): Pick<FakeFacebook, 'listings' | 'details'> {
       is_sold: sold,
       is_live: !sold,
       listing_price: { formatted_amount: price },
-      primary_listing_photo: picture(1001 + i),
+      primary_listing_photo: cover(i),
     })),
-    details: Object.fromEntries(first.map(([title, , condition], i) => [id(i), detailsOf(1001 + i, `${title}. A made-up listing for testing.`, condition)])),
+    details: Object.fromEntries(first.map(([title, , condition], i) => [id(i), detailsOf(1001 + i, `${title}. A made-up listing for testing.`, condition, cover(i))])),
   };
 }
 

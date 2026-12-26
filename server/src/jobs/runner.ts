@@ -99,7 +99,8 @@ export class ServerJobRunner {
 
   private async run(job: Job): Promise<unknown> {
     if (job.type === 'fetch_photo') {
-      return this.photos.fetchRemote(String(job.payload.photoId));
+      // Of an item, or the cover of a listing under review.
+      return job.payload.photoId ? this.photos.fetchRemote(String(job.payload.photoId)) : this.photos.fetchCover(String(job.listing_id));
     }
     const type = MarketplaceJobType.safeParse(job.type);
     if (!type.success) throw new AdapterError('unsupported', `Unknown job type ${job.type}`);

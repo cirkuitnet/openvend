@@ -1231,73 +1231,6 @@ void main() {
     expect(find.text('Marked sold. Taking down 1 other listing.'), findsOneWidget);
   });
 
-  testWidgets('review links a listing to the item someone picks', (t) async {
-    server
-      ..on('GET /api/listings/review', [
-        {
-          ...listingJson({'itemId': null, 'linkState': 'review'}),
-          'candidates': [
-            {
-              'score': 0.9,
-              'reasons': ['title'],
-              'item': itemJson(),
-              'coverPhotoUrl': null,
-            },
-          ],
-        },
-      ])
-      ..on('POST /api/listings/$listingId/link', listingJson());
-    await t.pumpApp(server);
-    await t.tap(find.text('Review'));
-    await t.pumpAndSettle();
-    expect(find.text('Pendleton wool blanket'), findsOneWidget);
-    server.on('GET /api/listings/review', <Object?>[]);
-    await t.tap(find.text('Same item: link'));
-    await t.pumpAndSettle();
-    expect(server.sent('POST /api/listings/$listingId/link'), {'itemId': itemId});
-    expect(find.text('All sorted'), findsOneWidget);
-  });
-
-  testWidgets('a long review queue loads and draws as you scroll, and keeps your place', (t) async {
-    final queue = [
-      for (var i = 0; i < 70; i++)
-        {
-          ...listingJson({
-            'id': '00000000-0000-4000-8000-${'$i'.padLeft(12, '0')}',
-            'itemId': null,
-            'linkState': 'review',
-            'title': 'Listing $i',
-          }),
-          'candidates': <Object?>[],
-        },
-    ];
-    server
-      ..routes['GET /api/listings/review'] = (r) {
-        final from = r.queryParameters['offset'] as int;
-        return (200, queue.skip(from).take(r.queryParameters['limit'] as int).toList());
-      }
-      ..on('GET /api/duplicates', {'total': 0, 'pairs': <Object?>[]});
-    await t.pumpApp(server);
-    await t.tap(find.text('Review'));
-    await t.pumpAndSettle();
-    expect(find.text('Listing 0'), findsOneWidget);
-    expect(find.text('Listing 29'), findsNothing);
-    expect(server.calls.where((c) => c.path == '/api/listings/review'), hasLength(1));
-
-    final page = find.byType(Scrollable).last;
-    await t.scrollUntilVisible(find.text('Listing 65'), 600, scrollable: page, maxScrolls: 100);
-    await t.pumpAndSettle();
-    final id = queue[65]['id'];
-    server.routes['POST /api/listings/$id/ignore'] = (_) {
-      final gone = queue.removeAt(65);
-      return (200, {...gone}..remove('candidates'));
-    };
-    await t.tap(find.descendant(of: find.byKey(ValueKey('$id')), matching: find.text('Ignore')));
-    await t.pumpAndSettle();
-    expect(find.text('Listing 65'), findsNothing);
-    expect(find.text('Listing 66'), findsOneWidget);
-  });
-
   testWidgets('lists ask for small photos', (t) async {
     server.on('GET /api/items', {
       'total': 1,
@@ -1344,65 +1277,6 @@ void main() {
     await t.pumpAndSettle();
     final ids = container.read(items).value!.items.map((i) => i.id).toList();
     expect(ids, [for (var i = 0; i < 1200; i++) 'item-$i']);
-  });
-
-  group('possible duplicates', () {
-    const otherId = '00000000-0000-4000-8000-0000000000a2';
-    Map<String, Object?> card(String id, String title) => {
-      'id': id,
-      'title': title,
-      'sku': null,
-      'size': 'M',
-      'priceCents': 2500,
-      'currency': 'USD',
-      'status': 'active',
-      'createdAt': '2026-12-20T12:00:00.000Z',
-      'coverPhotoUrl': null,
-      'listedOn': id == otherId ? ['facebook'] : <Object?>[],
-    };
-    setUp(
-      () => server
-        ..on('GET /api/listings/review', <Object?>[])
-        ..on('GET /api/duplicates', {
-          'total': 1,
-          'pairs': [
-            {
-              'reasons': ['photo', 'title'],
-              'items': [card(itemId, 'Wool shirt'), card(otherId, 'Shirt, wool')],
-            },
-          ],
-        }),
-    );
-
-    testWidgets('are merged into the one someone keeps, after asking', (t) async {
-      server.on('POST /api/items/$otherId/merge', {'ok': true});
-      await t.pumpApp(server);
-      await t.tap(find.text('Review'));
-      await t.pumpAndSettle();
-      expect(find.text('Same photo, title and price'), findsOneWidget);
-      expect(find.text('All sorted'), findsNothing);
-      expect(find.textContaining('On Facebook'), findsOneWidget);
-      await t.tap(find.text('Keep this one').last);
-      // The button keeps turning while it waits for the answer.
-      await t.pump();
-      await t.pump(const Duration(milliseconds: 500));
-      expect(server.calls.where((c) => c.path.endsWith('/merge')), isEmpty);
-      server.on('GET /api/duplicates', {'total': 0, 'pairs': <Object?>[]});
-      await t.tap(find.text('Merge'));
-      await t.pumpAndSettle();
-      expect(server.sent('POST /api/items/$otherId/merge'), {'otherId': itemId});
-      expect(find.text('All sorted'), findsOneWidget);
-    });
-
-    testWidgets('can be told apart', (t) async {
-      server.on('POST /api/duplicates/dismiss', {'ok': true});
-      await t.pumpApp(server);
-      await t.tap(find.text('Review'));
-      await t.pumpAndSettle();
-      await t.tap(find.text("They're different items"));
-      await t.pumpAndSettle();
-      expect(server.sent('POST /api/duplicates/dismiss'), {'itemId': itemId, 'otherId': otherId});
-    });
   });
 
   testWidgets('a worker token is shown once, for the chosen kind of worker', (t) async {

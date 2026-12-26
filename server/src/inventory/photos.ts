@@ -30,6 +30,8 @@ const THUMBNAIL_SIDE = 480;
 
 const thumbnailKey = (storageKey: string) => `${storageKey.replace(/\.\w+$/, '')}.small.jpg`;
 
+const coverKey = (listingId: string) => join('covers', `${listingId}.jpg`);
+
 const EXT_BY_TYPE: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
@@ -44,7 +46,10 @@ export function isSupportedImageType(type: string): boolean {
   return type in EXT_BY_TYPE;
 }
 
-/** Photo files on the local volume, under UPLOAD_DIR/items/<itemId>/<photoId>.<ext>, thumbnails next to them. */
+/**
+ * Photo files on the local volume, under UPLOAD_DIR/items/<itemId>/<photoId>.<ext>, thumbnails next to
+ * them. The covers of listings under review are in UPLOAD_DIR/covers, only as a small version.
+ */
 export class PhotoStore {
   private readonly root: string;
   /** The thumbnail being made. The next one waits for it, so a long list can't use up the memory. */
@@ -91,16 +96,9 @@ export class PhotoStore {
     const made = this.making.then(async () => {
       if (await exists()) return path;
       try {
-        await sharp(this.path(storageKey))
-          .rotate()
-          .resize(THUMBNAIL_SIDE, THUMBNAIL_SIDE, { fit: 'outside', withoutEnlargement: true })
-          .flatten({ background: '#ffffff' })
-          .jpeg({ quality: 78 })
-          .toFile(`${path}.part`);
-        await rename(`${path}.part`, path);
+        await writeSmall(this.path(storageKey), path);
         return path;
       } catch {
-        await rm(`${path}.part`, { force: true }).catch(() => {});
         return null;
       }
     });
@@ -140,10 +138,52 @@ export class PhotoStore {
     if (!photo) return { skipped: 'photo deleted' };
     if (photo.storage_key) return { skipped: 'already stored' };
     if (!photo.source_url) return { skipped: 'no source url' };
+    const { body, type } = await this.download(photo.source_url);
+    await this.write(photo.item_id, photo.id, body, type);
+    return { bytes: body.length };
+  }
 
+  /**
+   * Download the cover of a listing under review (job `fetch_photo`), to compare it with the photos of
+   * the items, and to show it: the marketplace's address for it may expire before someone looks.
+   */
+  async fetchCover(listingId: string): Promise<{ bytes: number } | { skipped: string }> {
+    const listing = await this.db.selectFrom('listing').selectAll().where('id', '=', listingId).executeTakeFirst();
+    if (!listing || listing.link_state !== 'review') return { skipped: 'no longer under review' };
+    if (listing.cover_stored) return { skipped: 'already stored' };
+    const [url] = (listing.data.photoUrls as string[] | undefined) ?? [];
+    if (!url) return { skipped: 'no photo' };
+    const { body } = await this.download(url);
+    const { fingerprint } = await checkPhoto(body);
+    const path = this.path(coverKey(listingId));
+    await mkdir(dirname(path), { recursive: true });
+    await writeSmall(body, path);
+    const kept = await this.db
+      .updateTable('listing')
+      .set({ cover_stored: true, cover_fingerprint: fingerprint })
+      .where('id', '=', listingId)
+      .where('link_state', '=', 'review')
+      .executeTakeFirst();
+    // Someone decided while it was on its way.
+    if (!kept.numUpdatedRows) await rm(path, { force: true });
+    return { bytes: body.length };
+  }
+
+  coverPath(listingId: string): string {
+    return this.path(coverKey(listingId));
+  }
+
+  /** For listings that were decided on, or are gone. */
+  async removeCovers(listingIds: readonly string[]): Promise<void> {
+    if (!listingIds.length) return;
+    await this.db.updateTable('listing').set({ cover_stored: false, cover_fingerprint: null }).where('id', 'in', listingIds).execute();
+    await Promise.all(listingIds.map((id) => rm(this.coverPath(id), { force: true })));
+  }
+
+  private async download(url: string): Promise<{ body: Buffer; type: string }> {
     let res: Response;
     try {
-      res = await this.fetchImpl(photo.source_url, { signal: AbortSignal.timeout(30_000), redirect: 'follow' });
+      res = await this.fetchImpl(url, { signal: AbortSignal.timeout(30_000), redirect: 'follow' });
     } catch (cause) {
       throw new AdapterError('transient', `Photo download failed: ${String(cause)}`, { cause });
     }
@@ -159,7 +199,23 @@ export class PhotoStore {
     if (length > MAX_PHOTO_BYTES) throw new AdapterError('error', 'Photo too large');
     const body = Buffer.from(await res.arrayBuffer());
     if (body.length > MAX_PHOTO_BYTES) throw new AdapterError('error', 'Photo too large');
-    await this.write(photo.item_id, photo.id, body, type);
-    return { bytes: body.length };
+    return { body, type };
+  }
+}
+
+/** Written next to its place first, so nobody gets half a file. */
+async function writeSmall(from: string | Buffer, to: string): Promise<void> {
+  const part = `${to}.part`;
+  try {
+    await sharp(from)
+      .rotate()
+      .resize(THUMBNAIL_SIDE, THUMBNAIL_SIDE, { fit: 'outside', withoutEnlargement: true })
+      .flatten({ background: '#ffffff' })
+      .jpeg({ quality: 78 })
+      .toFile(part);
+    await rename(part, to);
+  } catch (cause) {
+    await rm(part, { force: true }).catch(() => {});
+    throw new AdapterError('error', "The photo can't be read", { cause });
   }
 }

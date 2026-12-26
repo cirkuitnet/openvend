@@ -32,8 +32,8 @@ there is something to do on Facebook. Don't need Facebook? Set `WORKER_REPLICAS=
 ## Facebook
 
 Connect it under **Marketplaces** as usual. The page that opens is the stand-in: any email address,
-password and code will do. Don't type a real password. It starts with a few listings. One is close to a
-sample item, so an import asks whether they are the same.
+password and code will do. Don't type a real password. It starts with a few listings. One has the
+photo of a sample item and one only a similar title, so an import asks about both.
 
 Open the stand-in yourself on port 2292. **Mark as sold** there is how something "sells on Facebook":
 the next sales check finds it. **Start over** on its home page brings the first listings back.

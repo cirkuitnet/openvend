@@ -6,6 +6,7 @@ import type {
   ExternalSale,
   ListingStatus,
 } from '@openvend/contract';
+import { sql } from 'kysely';
 import { type Database, json } from '../db/index.js';
 import type { Account, Item, ItemUpdate, Job, Listing, SaleSource } from '../db/schema.js';
 import { type JobQueue, mayHaveActed } from '../jobs/queue.js';
@@ -640,14 +641,15 @@ export class InventoryService {
   }
 
   /** Link a reviewed listing to an existing item. A listing that already sold counts as a sale. */
-  async linkListing(listingId: string, itemId: string): Promise<Listing> {
+  async linkListing(listingId: string, itemId: string, opts: { onlyFromReview?: boolean } = {}): Promise<Listing> {
     return this.db.transaction().execute(async (trx) => {
       const item = await trx.selectFrom('item').select(['id', 'status']).where('id', '=', itemId).executeTakeFirst();
       if (!item) throw new NotFoundError('item');
       const listing = await trx
         .updateTable('listing')
-        .set({ item_id: itemId, link_state: 'linked', match_candidates: json([]), ...READ_DETAILS_AGAIN, updated_at: new Date() })
+        .set({ item_id: itemId, link_state: 'linked', match_candidates: json([]), rejected_items: [], ...READ_DETAILS_AGAIN, updated_at: new Date() })
         .where('id', '=', listingId)
+        .$if(!!opts.onlyFromReview, (q) => q.where('link_state', '=', 'review'))
         .returningAll()
         .executeTakeFirst();
       if (!listing) throw new NotFoundError('listing');
@@ -659,16 +661,19 @@ export class InventoryService {
     });
   }
 
-  /** Turn a reviewed listing into a new item. */
-  async createItemFromListing(listingId: string): Promise<{ item: Item; listing: Listing }> {
+  /** Turn a reviewed listing into a new item, which is none of the items in `notItems`. */
+  async createItemFromListing(listingId: string, notItems: readonly string[] = []): Promise<{ item: Item; listing: Listing }> {
     return this.db.transaction().execute(async (trx) => {
       const listing = await trx.selectFrom('listing').selectAll().where('id', '=', listingId).forUpdate().executeTakeFirst();
       if (!listing) throw new NotFoundError('listing');
       if (listing.item_id) throw new ConflictError('Listing is already linked to an item');
       const item = await this.createItem(trx, listing.data as unknown as ExternalListing, listing.status, listing);
+      // Or it would come back as a possible duplicate, once its photos are here.
+      const others = [...new Set([...listing.rejected_items, ...listing.match_candidates.map((c) => c.itemId), ...notItems])];
+      if (others.length) await keepApart(trx, item.id, others);
       const linked = await trx
         .updateTable('listing')
-        .set({ item_id: item.id, link_state: 'linked', match_candidates: json([]), ...READ_DETAILS_AGAIN, updated_at: new Date() })
+        .set({ item_id: item.id, link_state: 'linked', match_candidates: json([]), rejected_items: [], ...READ_DETAILS_AGAIN, updated_at: new Date() })
         .where('id', '=', listingId)
         .returningAll()
         .executeTakeFirstOrThrow();
@@ -746,20 +751,28 @@ export class InventoryService {
   }
 
   private async fetchPhoto(trx: Database, itemId: string, photoId: string, from: ListingSource): Promise<void> {
-    // Paced marketplaces: spaced out by the runner, and none while the account is paused.
-    const paced = this.registry.get(from.marketplace)?.pacing;
     await this.queue.enqueue(
-      {
-        type: 'fetch_photo',
-        executor: 'server',
-        payload: { photoId },
-        ...(paced ? { marketplace: from.marketplace, accountId: from.account_id } : {}),
-        itemId,
-        priority: -5,
-        dedupeKey: `photo:${photoId}`,
-      },
+      { ...this.photoJob(from), payload: { photoId }, itemId, priority: -5, dedupeKey: `photo:${photoId}` },
       trx,
     );
+  }
+
+  /** The cover of a listing under review, before the photos of items: a person needs it to decide. */
+  async fetchCover(trx: Database, listing: ListingSource & { id: string }): Promise<void> {
+    await this.queue.enqueue(
+      { ...this.photoJob(listing), payload: {}, listingId: listing.id, priority: -4, dedupeKey: `cover:${listing.id}` },
+      trx,
+    );
+  }
+
+  private photoJob(from: ListingSource) {
+    // Paced marketplaces: spaced out by the runner, and none while the account is paused.
+    const paced = this.registry.get(from.marketplace)?.pacing;
+    return {
+      type: 'fetch_photo',
+      executor: 'server' as const,
+      ...(paced ? { marketplace: from.marketplace, accountId: from.account_id } : {}),
+    };
   }
 
   /**
@@ -832,6 +845,15 @@ export class InventoryService {
       trx,
     );
   }
+}
+
+/** Remember that these are different items, so nobody is asked again. */
+export async function keepApart(db: Database, itemId: string, others: readonly string[]): Promise<void> {
+  await sql`
+    INSERT INTO item_distinct (a, b)
+    SELECT least(id, ${itemId}::uuid), greatest(id, ${itemId}::uuid) FROM item WHERE id = ANY(${others}::uuid[]) AND id <> ${itemId}
+    ON CONFLICT DO NOTHING
+  `.execute(db);
 }
 
 /** For a listing that gets another item: the photo addresses from its first reading have expired. */

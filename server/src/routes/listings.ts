@@ -1,7 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { sql } from 'kysely';
 import { z } from 'zod';
 import type { Services } from '../app.js';
-import { json } from '../db/index.js';
 import { requireUser } from '../http/auth.js';
 import { IdParams, ItemDto, LinkStateDto, ListingDto, ListingStatusDto, Paging, toItemDto, toListingDto } from '../http/dto.js';
 import { listingReviewed } from '../inventory/alerts.js';
@@ -19,7 +19,7 @@ const ReviewEntry = ListingDto.extend({
 export const listingRoutes =
   (s: Services): FastifyPluginAsyncZod =>
   async (app) => {
-    const { db, inventory } = s;
+    const { db, inventory, photos } = s;
     app.addHook('preHandler', requireUser(db));
 
     app.get(
@@ -124,7 +124,11 @@ export const listingRoutes =
           response: { 200: ListingDto },
         },
       },
-      async (req) => toListingDto(await inventory.linkListing(req.params.id, req.body.itemId)),
+      async (req) => {
+        const listing = await inventory.linkListing(req.params.id, req.body.itemId);
+        await photos.removeCovers([listing.id]);
+        return toListingDto(listing);
+      },
     );
 
     app.post(
@@ -140,6 +144,7 @@ export const listingRoutes =
       },
       async (req) => {
         const { item, listing } = await inventory.createItemFromListing(req.params.id);
+        await photos.removeCovers([listing.id]);
         return { item: toItemDto(item, []), listing: toListingDto(listing) };
       },
     );
@@ -154,12 +159,23 @@ export const listingRoutes =
         async (req) => {
           const l = await db
             .updateTable('listing')
-            .set({ item_id: null, link_state: state, match_candidates: json([]), updated_at: new Date() })
+            // Detached from an item, it isn't that one. Brought back, it may still be what it was before.
+            .set({
+              rejected_items: sql<string[]>`CASE WHEN item_id IS NULL THEN rejected_items ELSE ARRAY[item_id] END`,
+              item_id: null,
+              link_state: state,
+              updated_at: new Date(),
+            })
             .where('id', '=', req.params.id)
             .returningAll()
             .executeTakeFirst();
           if (!l) throw new NotFoundError('listing');
-          if (state === 'ignored') await listingReviewed(db, l);
+          if (state === 'ignored') {
+            await photos.removeCovers([l.id]);
+            await listingReviewed(db, l);
+          } else {
+            await inventory.fetchCover(db, l);
+          }
           return toListingDto(l);
         },
       );

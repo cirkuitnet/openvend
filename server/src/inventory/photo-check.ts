@@ -87,9 +87,42 @@ function fingerprintOf(px: Uint8Array): string | null {
 }
 
 export function samePicture(a: string, b: string): boolean {
-  let different = 0;
-  for (let diff = BigInt(`0x${a}`) ^ BigInt(`0x${b}`); diff; diff &= diff - 1n) {
-    if (++different > SAME_PICTURE) return false;
-  }
-  return true;
+  return bitsApart(halves(a), halves(b)) <= SAME_PICTURE;
 }
+
+type Halves = [number, number];
+const halves = (fingerprint: string): Halves => [parseInt(fingerprint.slice(0, 8), 16), parseInt(fingerprint.slice(8), 16)];
+const bitsApart = (a: Halves, b: Halves) => bitsSet(a[0] ^ b[0]) + bitsSet(a[1] ^ b[1]);
+
+/** Adds them up in pairs, then in fours, then in eights. A loop over the bits takes several times as long. */
+function bitsSet(n: number): number {
+  n -= (n >>> 1) & 0x55555555;
+  n = (n & 0x33333333) + ((n >>> 2) & 0x33333333);
+  return Math.imul((n + (n >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
+}
+
+/**
+ * Finds the same picture among thousands. Fingerprints at most seven bits apart have at least one
+ * of eight parts in common, so only those are compared.
+ */
+export class PictureIndex<T> {
+  /** By the number of the part and its eight bits. */
+  private readonly parts: { bits: Halves; value: T }[][] = Array.from({ length: 8 * 256 }, () => []);
+
+  add(fingerprint: string, value: T): void {
+    const bits = halves(fingerprint);
+    for (let n = 0; n < 8; n++) this.parts[place(bits, n)]!.push({ bits, value });
+  }
+
+  /** Everything added with the same picture, each once. */
+  find(fingerprint: string): Set<T> {
+    const bits = halves(fingerprint);
+    const found = new Set<T>();
+    for (let n = 0; n < 8; n++) {
+      for (const e of this.parts[place(bits, n)]!) if (bitsApart(bits, e.bits) <= SAME_PICTURE) found.add(e.value);
+    }
+    return found;
+  }
+}
+
+const place = (bits: Halves, n: number) => n * 256 + ((bits[n >> 2]! >>> (8 * (n & 3))) & 255);

@@ -209,6 +209,11 @@ export interface ListingTable {
   details_read_at: Timestamp | null;
   details_tried_at: Timestamp | null;
   details_tries: Generated<number>;
+  /** Under review only: is a small copy of the cover stored, and its fingerprint (inventory/photo-check.ts). */
+  cover_stored: Generated<boolean>;
+  cover_fingerprint: string | null;
+  /** Items a person said it isn't. */
+  rejected_items: Generated<string[]>;
   listed_at: Timestamp | null;
   first_seen_at: CreatedAt;
   last_seen_at: UpdatedAt;

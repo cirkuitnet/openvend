@@ -17,7 +17,7 @@ export interface Sample {
 
 export const SAMPLES: Sample[] = [
   {
-    // The stand-in for Facebook has a listing much like this one, so an import asks about it.
+    // The stand-in for Facebook has it too, with the same photo, so an import asks about it.
     title: 'Pendleton wool blanket, twin',
     description: 'Heavy wool, striped. No holes or stains.',
     priceCents: 6500,

@@ -211,9 +211,11 @@ export const accountRoutes =
         },
       },
       async (req) => {
+        const covers = await db.selectFrom('listing').select('id').where('account_id', '=', req.params.id).where('cover_stored', '=', true).execute();
         const r = await db.deleteFrom('marketplace_account').where('id', '=', req.params.id).executeTakeFirst();
         if (!r.numDeletedRows) throw new NotFoundError('account');
         s.signIns.accountDeleted(req.params.id);
+        await s.photos.removeCovers(covers.map((l) => l.id));
         return { ok: true as const };
       },
     );

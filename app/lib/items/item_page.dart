@@ -171,7 +171,7 @@ class _ItemView extends ConsumerWidget {
       ..invalidate(statsProvider)
       ..invalidate(itemsProvider)
       ..invalidate(tagsProvider)
-      ..invalidate(reviewProvider);
+      ..invalidate(matchesProvider);
     showMessage(context, 'Item deleted.');
   }
 

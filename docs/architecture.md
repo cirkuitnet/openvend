@@ -44,7 +44,7 @@
 | `tag`, `item_tag` | The household's own labels for items (a shelf, a season). Unique without regard to case, created when first put on an item, never sent to a marketplace. |
 | `photo` | Item photos on the uploads volume. Imported photos start with `source_url` and are downloaded by a `fetch_photo` job. Each stored photo is checked once (`inventory/photo-check.ts`): `issues` says if it is dark or blurry, `fingerprint` recognises the same picture. `GET /api/photos/:id/file?size=small` is the version for lists: made when a photo is stored, or for older photos the first time someone asks, one at a time. |
 | `marketplace_account` | A seller account on one marketplace. OAuth tokens sealed in `credentials`; browser-session marketplaces store nothing here. Status `connected/needs_auth/paused`. `worker_id`: the worker whose browser holds the login; only it gets the account's jobs. |
-| `listing` | An item's listing on one account: external id, URL, status, price, last normalized snapshot (`data`). `link_state`: `linked` (has `item_id`), `review` (imported, waiting for a human, with `match_candidates`), `ignored`. `delist_requested_at` marks listings OpenVend wants gone; `taken_down_at` ones that came down for it, or may have, so that "sold" there isn't read as a sale. |
+| `listing` | An item's listing on one account: external id, URL, status, price, last normalized snapshot (`data`). `link_state`: `linked` (has `item_id`), `review` (imported, waiting for a human, with `match_candidates`, the `rejected_items` it isn't, and a small copy of its cover with a `cover_fingerprint`), `ignored`. `delist_requested_at` marks listings OpenVend wants gone; `taken_down_at` ones that came down for it, or may have, so that "sold" there isn't read as a sale. |
 | `item_marketplace` | A person's choice for one item on one account: listed there or not, its own price, title and description if it has them, what only that marketplace asks (`details`), and why posting it failed. No row: the account's settings decide. |
 | `sale_event` | One sale: order and line id (unique per account, so reports are idempotent), quantity, price, date, source `api/worker/manual`, `awaiting_payment`, and `applied_quantity` (what it took off the item, put back exactly if the sale is cancelled). No buyer data. |
 | `job` | Queue (below). |
@@ -292,3 +292,15 @@ reseller filler words like *NWT*, *EUC*, *vintage* dropped), brand, size and pri
 ≥ 0.5 go to review with the top three candidates; below that, a new item is created.
 Listings from the same import are only compared by exact title: a shop is full of similar things.
 Fuzzy matches never link on their own, because a wrong link turns into a wrong delist.
+
+`server/src/inventory/matches.ts` puts together what the Review screen shows: listings under review, and
+the pairs of items from [Duplicates](#duplicates). A `fetch_photo` job stores the cover of a listing
+under review in `covers/` until someone decides. Its fingerprint is compared with every photo of the
+items for sale when someone opens the screen, because photos arrive later than titles, on either side.
+An item found by its photo comes before those found by their title. On more than three items it counts as
+a stock photo.
+
+`suggested` rows start ticked: the same photo, on one item only, and nothing speaks against it. What
+does: another size, or another number in the title (one shirt photographed once, listed in M and L), an
+item that is already up on that account, two listings on one account with the same photo, or a listing
+that has sold. Nothing here knows a marketplace by name, so a new one needs no changes.

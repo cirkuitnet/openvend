@@ -5,23 +5,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Services } from '../src/app.js';
 import { checkPhoto, samePicture } from '../src/inventory/photo-check.js';
 import { hashToken } from '../src/lib/crypto.js';
-import { FetchMock, type TestDb, createTestDb, seedEbayAccount, seedFacebookAccount, testApp, testServices } from './helpers.js';
+import { FetchMock, type TestDb, createTestDb, picture, seedEbayAccount, seedFacebookAccount, testApp, testServices } from './helpers.js';
 
 let t: TestDb;
 let s: Services;
 let app: FastifyInstance;
 const headers = { authorization: 'Bearer ovs_user' };
-
-/** A picture with edges and shades. Another seed, another picture. */
-function picture(seed: number): Promise<Buffer> {
-  let x = seed;
-  const next = () => (x = (x * 48271) % 2147483647) / 2147483647;
-  const boxes = Array.from({ length: 60 }, () => {
-    const shade = Math.round(next() * 255);
-    return `<rect x="${next() * 700}" y="${next() * 500}" width="${40 + next() * 200}" height="${40 + next() * 200}" fill="rgb(${shade},${shade},${shade})"/>`;
-  });
-  return sharp(Buffer.from(`<svg width="800" height="600"><rect width="800" height="600" fill="#ddd"/>${boxes.join('')}</svg>`)).jpeg({ quality: 92 }).toBuffer();
-}
 
 beforeAll(async () => {
   t = await createTestDb();

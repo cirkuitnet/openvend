@@ -2,7 +2,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Services } from '../app.js';
 import { requireUser } from '../http/auth.js';
-import { IdParams, ItemCardDto, Ok } from '../http/dto.js';
+import { DuplicateReasonDto, IdParams, ItemCardDto, Ok } from '../http/dto.js';
 
 export const duplicateRoutes =
   (s: Services): FastifyPluginAsyncZod =>
@@ -25,7 +25,7 @@ export const duplicateRoutes =
                 pairs: z.array(
                   z
                     .object({
-                      reasons: z.array(z.enum(['photo', 'title']).meta({ id: 'DuplicateReason' })),
+                      reasons: z.array(DuplicateReasonDto),
                       /** Two items, the newer one first. */
                       items: z.array(ItemCardDto),
                     })
