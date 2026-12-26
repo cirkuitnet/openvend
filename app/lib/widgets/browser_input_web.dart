@@ -169,6 +169,8 @@ void _prepareDocument() {
   box-sizing: border-box; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; outline: 0;
   background: transparent; color: var(--color); caret-color: var(--color);
   font-family: "Archivo", sans-serif; line-height: 24px;
+  /* Flutter's page forbids selecting, and Safari would apply that in here too. */
+  -webkit-user-select: text; user-select: text;
 }
 .openvend-input::-ms-reveal { display: none; }
 /* Browsers color what they filled in. This puts it off for good. */
