@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/errors.dart';
 import '../theme.dart';
+import 'browser_input.dart';
 import 'info_tip.dart';
 
 Future<bool> confirm(
@@ -192,6 +193,37 @@ class Field extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final submit = FormSubmitScope.of(context);
+    final decoration = InputDecoration(
+      labelText: label,
+      hintText: hint,
+      prefixText: prefix,
+      suffixIcon: switch ((help, button)) {
+        (final help?, final button?) => Row(mainAxisSize: MainAxisSize.min, children: [button, InfoTip(help)]),
+        (final help?, null) => InfoTip(help),
+        (null, final button) => button,
+      },
+      suffixText: suffix,
+      floatingLabelBehavior: labelAbove ? FloatingLabelBehavior.always : null,
+      alignLabelWithHint: lines > 1,
+    );
+    String? validate(String? value) {
+      final v = value?.trim() ?? '';
+      if (required && v.isEmpty) return 'Enter ${_inSentence(label)}';
+      return v.isEmpty ? null : validator?.call(v);
+    }
+
+    if (autofill case final autofill? when hasBrowserInput) {
+      return _BrowserField(
+        controller: controller,
+        label: label,
+        type: keyboard == TextInputType.emailAddress ? 'email' : 'text',
+        autofill: autofill,
+        autofocus: autofocus,
+        decoration: decoration,
+        validator: validate,
+        onSubmitted: submit,
+      );
+    }
     return TextFormField(
       controller: controller,
       focusNode: focusNode,
@@ -203,24 +235,8 @@ class Field extends StatelessWidget {
       autofillHints: autofill,
       textCapitalization: capitalization,
       autocorrect: keyboard != TextInputType.emailAddress && keyboard != TextInputType.url,
-      decoration: InputDecoration(
-        labelText: label,
-        hintText: hint,
-        prefixText: prefix,
-        suffixIcon: switch ((help, button)) {
-          (final help?, final button?) => Row(mainAxisSize: MainAxisSize.min, children: [button, InfoTip(help)]),
-          (final help?, null) => InfoTip(help),
-          (null, final button) => button,
-        },
-        suffixText: suffix,
-        floatingLabelBehavior: labelAbove ? FloatingLabelBehavior.always : null,
-        alignLabelWithHint: lines > 1,
-      ),
-      validator: (value) {
-        final v = value?.trim() ?? '';
-        if (required && v.isEmpty) return 'Enter ${_inSentence(label)}';
-        return v.isEmpty ? null : validator?.call(v);
-      },
+      decoration: decoration,
+      validator: validate,
       onFieldSubmitted: submit == null || lines > 1 ? null : (_) => submit(),
     );
   }
@@ -258,26 +274,128 @@ class _PasswordFieldState extends State<PasswordField> {
   @override
   Widget build(BuildContext context) {
     final submit = FormSubmitScope.of(context);
+    final autofill = [widget.isNew ? AutofillHints.newPassword : AutofillHints.password];
+    final decoration = InputDecoration(
+      labelText: widget.label,
+      helperText: widget.isNew ? 'At least 10 characters' : null,
+      suffixIcon: IconButton(
+        tooltip: _visible ? 'Hide password' : 'Show password',
+        icon: Icon(_visible ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+        onPressed: () => setState(() => _visible = !_visible),
+      ),
+    );
+    String? validate(String? value) {
+      if (value == null || value.isEmpty) return 'Enter a password';
+      if (widget.isNew && value.length < 10) return 'Use at least 10 characters';
+      return null;
+    }
+
+    if (hasBrowserInput) {
+      return _BrowserField(
+        controller: widget.controller,
+        label: widget.label,
+        type: _visible ? 'text' : 'password',
+        autofill: autofill,
+        autofocus: widget.autofocus,
+        decoration: decoration,
+        validator: validate,
+        onSubmitted: submit,
+      );
+    }
     return TextFormField(
       controller: widget.controller,
       autofocus: widget.autofocus,
       obscureText: !_visible,
-      autofillHints: [widget.isNew ? AutofillHints.newPassword : AutofillHints.password],
-      decoration: InputDecoration(
-        labelText: widget.label,
-        helperText: widget.isNew ? 'At least 10 characters' : null,
-        suffixIcon: IconButton(
-          tooltip: _visible ? 'Hide password' : 'Show password',
-          icon: Icon(_visible ? Icons.visibility_off_outlined : Icons.visibility_outlined),
-          onPressed: () => setState(() => _visible = !_visible),
-        ),
-      ),
-      validator: (value) {
-        if (value == null || value.isEmpty) return 'Enter a password';
-        if (widget.isNew && value.length < 10) return 'Use at least 10 characters';
-        return null;
-      },
+      autofillHints: autofill,
+      decoration: decoration,
+      validator: validate,
       onFieldSubmitted: submit == null ? null : (_) => submit(),
     );
   }
+}
+
+/// A form field around a [BrowserInput], looking like the others.
+class _BrowserField extends StatefulWidget {
+  const _BrowserField({
+    required this.controller,
+    required this.label,
+    required this.type,
+    required this.autofill,
+    required this.autofocus,
+    required this.decoration,
+    required this.validator,
+    required this.onSubmitted,
+  });
+  final TextEditingController controller;
+  final String label;
+  final String type;
+  final Iterable<String> autofill;
+  final bool autofocus;
+  final InputDecoration decoration;
+  final FormFieldValidator<String> validator;
+  final VoidCallback? onSubmitted;
+
+  @override
+  State<_BrowserField> createState() => _BrowserFieldState();
+}
+
+class _BrowserFieldState extends State<_BrowserField> {
+  late final _focus = FocusNode(onKeyEvent: _onKey);
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  /// Leave typing to the browser. Otherwise a space would press a button and arrows would scroll.
+  KeyEventResult _onKey(FocusNode _, KeyEvent event) {
+    if (event.logicalKey == LogicalKeyboardKey.tab || event.logicalKey == LogicalKeyboardKey.escape) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent &&
+        (event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
+      widget.onSubmitted?.call();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.skipRemainingHandlers;
+  }
+
+  @override
+  Widget build(BuildContext context) => FormField<String>(
+    validator: (_) => widget.validator(widget.controller.text),
+    builder: (field) => Focus(
+      focusNode: _focus,
+      autofocus: widget.autofocus,
+      descendantsAreFocusable: false,
+      child: ListenableBuilder(
+        listenable: Listenable.merge([_focus, widget.controller]),
+        builder: (context, input) => MouseRegion(
+          cursor: SystemMouseCursors.text,
+          child: GestureDetector(
+            onTap: _focus.requestFocus,
+            child: InputDecorator(
+              decoration: widget.decoration
+                  .applyDefaults(Theme.of(context).inputDecorationTheme)
+                  .copyWith(errorText: field.errorText),
+              isFocused: _focus.hasFocus,
+              isEmpty: widget.controller.text.isEmpty,
+              child: input,
+            ),
+          ),
+        ),
+        child: SizedBox(
+          height: 24,
+          child: BrowserInput(
+            controller: widget.controller,
+            focusNode: _focus,
+            label: widget.label,
+            type: widget.type,
+            autofill: widget.autofill,
+            style: context.text.bodyLarge!,
+          ),
+        ),
+      ),
+    ),
+  );
 }
