@@ -6,8 +6,11 @@ import 'package:openvend/admin/live_sign_in.dart';
 import 'package:openvend/core/api.dart';
 import 'package:openvend/core/connection.dart';
 import 'package:openvend/core/format.dart';
+import 'package:openvend/core/marketplaces.dart';
 import 'package:openvend/core/session.dart';
 import 'package:openvend/router.dart';
+
+import 'fake_server.dart';
 
 void main() {
   test('prices survive the trip through a text field', () {
@@ -29,13 +32,15 @@ void main() {
     expect(money(null, 'USD'), 'No price');
   });
 
-  test('Facebook prices are whole dollars, at least one', () {
-    expect(priceThere('facebook', 2500), 2500);
-    expect(priceThere('facebook', 1250), 1300);
-    expect(priceThere('facebook', 20), 100);
-    expect(priceThere('facebook', 0), 0);
-    expect(priceThere('facebook', null), null);
-    expect(priceThere('ebay', 1250), 1250);
+  test('prices are rounded where a marketplace wants it', () {
+    final markets = Markets([Marketplace.fromJson(marketJson('ebay')), Marketplace.fromJson(marketJson('facebook'))]);
+    expect(markets.price('facebook', 2500), 2500);
+    expect(markets.price('facebook', 1250), 1300);
+    expect(markets.price('facebook', 20), 100);
+    expect(markets.price('facebook', 0), 0);
+    expect(markets.price('facebook', null), null);
+    expect(markets.price('ebay', 1250), 1250);
+    expect(markets.price('elsewhere', 1250), 1250);
   });
 
   test('a sign-in picture gets a buffer of its own', () {

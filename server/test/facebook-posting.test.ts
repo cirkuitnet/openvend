@@ -3,10 +3,11 @@ import type { FastifyInstance } from 'fastify';
 import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Services } from '../src/app.js';
-import { priceOn } from '../src/inventory/posting.js';
+import { fitPrice } from '../src/inventory/posting.js';
 import type { Scheduler } from '../src/jobs/scheduler.js';
 import { hashToken } from '../src/lib/crypto.js';
-import { FACEBOOK_CATEGORIES, prepareFacebookListing } from '../src/marketplaces/facebook/listing.js';
+import { FACEBOOK_CATEGORIES, facebookForm } from '../src/marketplaces/facebook/listing.js';
+import { facebookDescriptor } from '../src/marketplaces/registry.js';
 import { FetchMock, type TestDb, createTestDb, seedFacebookAccount, testApp, testServices } from './helpers.js';
 
 const HOUR = 3600_000;
@@ -96,8 +97,8 @@ it('asks for whole dollars, since Facebook has no cents', async () => {
   const id = await add({ sku: 'A9' }, { title: 'Coat', priceCents: 1250 });
   expect((await call('GET', `/items/${id}`)).marketplaces[0]).toMatchObject({ ownPriceCents: 1250, priceCents: 1300 });
   expect((await nextPost()).payload.price).toEqual({ amountCents: 1300, currency: 'USD' });
-  expect(priceOn({ price_cents: 40 }, { ownPriceCents: null }, { marketplace: 'facebook', settings: {} })).toBe(100);
-  expect(priceOn({ price_cents: 1250 }, { ownPriceCents: null }, { marketplace: 'ebay', settings: {} })).toBe(1250);
+  expect(fitPrice(40, facebookDescriptor.price)).toBe(100);
+  expect(fitPrice(1250)).toBe(1250);
 });
 
 it('hands the worker everything the form asks, and tracks the listing', async () => {
@@ -307,7 +308,7 @@ it('stops after several failures in a row, but not for what an item lacks', asyn
 });
 
 describe('what Facebook asks', () => {
-  const of = (title: string, category?: string, condition?: string) => prepareFacebookListing({ title, category, condition }, {}).details;
+  const of = (title: string, category?: string, condition?: string) => facebookForm({ title, category, condition }, {}).details;
 
   it('comes from the item, never better than it says', () => {
     expect(of('x', 'Furniture').categoryId).toBe('Furniture');

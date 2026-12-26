@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/api.dart';
 import '../core/data.dart';
 import '../core/format.dart';
+import '../core/marketplaces.dart';
 import '../theme.dart';
 import '../widgets/buttons.dart';
 import '../widgets/dialogs.dart';
@@ -78,7 +79,7 @@ class _ItemView extends ConsumerWidget {
   }
 
   Future<void> _takeDown(BuildContext context, WidgetRef ref, {Listing? only}) async {
-    final where = only == null ? 'everywhere it is live' : marketplaceName(only.marketplace);
+    final where = only == null ? 'everywhere it is live' : ref.read(marketsProvider).name(only.marketplace);
     final ok = await confirm(
       context,
       title: 'Take this listing down?',
@@ -114,7 +115,7 @@ class _ItemView extends ConsumerWidget {
       message:
           'Use this when the buyer never paid or backed out. OpenVend puts "${item.title}" back on '
           'sale and stops any takedowns that haven\'t happened yet.'
-          '${sale.marketplace == null ? '' : ' Cancel the order on ${marketplaceName(sale.marketplace)} too.'}',
+          '${sale.marketplace == null ? '' : ' Cancel the order on ${ref.read(marketsProvider).name(sale.marketplace)} too.'}',
       action: 'Make available',
     );
     if (!ok || !context.mounted) return;
@@ -122,8 +123,9 @@ class _ItemView extends ConsumerWidget {
       final r = await ref.read(apiProvider).items.cancelSale(id: sale.id);
       refreshInventory(ref.invalidate);
       if (!context.mounted) return;
-      final where = {for (final l in r.relistOn.where((l) => !l.byHand)) marketplaceName(l.marketplace)}.join(', ');
-      final maybe = {for (final l in r.relistOn.where((l) => l.byHand)) marketplaceName(l.marketplace)}.join(', ');
+      final markets = ref.read(marketsProvider);
+      final where = {for (final l in r.relistOn.where((l) => !l.byHand)) markets.name(l.marketplace)}.join(', ');
+      final maybe = {for (final l in r.relistOn.where((l) => l.byHand)) markets.name(l.marketplace)}.join(', ');
       showMessage(
         context,
         !r.cancelled
@@ -418,10 +420,11 @@ class _ListingRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final accounts = ref.watch(accountsProvider).value ?? const [];
+    final name = ref.watch(marketsProvider).name(listing.marketplace);
     final account = accounts.where((a) => a.id == listing.accountId).firstOrNull;
     return ListTile(
       contentPadding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
-      title: Text(account?.label ?? marketplaceName(listing.marketplace)),
+      title: Text(account?.label ?? name),
       subtitle: Padding(
         padding: const EdgeInsets.only(top: 4),
         child: Wrap(
@@ -439,7 +442,7 @@ class _ListingRow extends ConsumerWidget {
         children: [
           if (listing.url != null)
             IconButton(
-              tooltip: 'Open on ${marketplaceName(listing.marketplace)}',
+              tooltip: 'Open on $name',
               icon: const Icon(Icons.open_in_new, size: 20),
               onPressed: () => launchUrl(Uri.parse(listing.url!)),
             ),
@@ -469,7 +472,8 @@ class _PlannedRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final name = marketplaceName(choice.marketplace);
+    final markets = ref.watch(marketsProvider);
+    final name = markets.name(choice.marketplace);
     final failed = choice.state == ItemMarketplaceState.failed;
     final (label, detail) = switch (choice.state) {
       ItemMarketplaceState.needsPrice => ('Needs a price', null),
@@ -483,7 +487,7 @@ class _PlannedRow extends ConsumerWidget {
       ItemMarketplaceState.off => ('Not listed', null),
       _ when choice.posting => ('Listing now', null),
       _ when choice.waitsFor == WaitReason.next => ('Up next', null),
-      _ => ('Waiting to be listed', waitReason(choice)),
+      _ => ('Waiting to be listed', waitReason(choice, markets)),
     };
     return ListTile(
       contentPadding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
@@ -550,7 +554,7 @@ class _PlannedRow extends ConsumerWidget {
                     );
                 refreshInventory(ref.invalidate);
                 if (!context.mounted || now.state != ItemMarketplaceState.waiting) return;
-                showMessage(context, waitReason(now) ?? 'Listing on $name.');
+                showMessage(context, waitReason(now, markets) ?? 'Listing on $name.');
               },
             )
           : null,
@@ -558,15 +562,15 @@ class _PlannedRow extends ConsumerWidget {
   }
 }
 
-class _SaleRow extends StatelessWidget {
+class _SaleRow extends ConsumerWidget {
   const _SaleRow(this.sale, {required this.onMakeAvailable});
   final Sale sale;
   final VoidCallback onMakeAvailable;
 
   @override
-  Widget build(BuildContext context) => ListTile(
+  Widget build(BuildContext context, WidgetRef ref) => ListTile(
     title: Text(
-      '${marketplaceName(sale.marketplace)}${sale.quantity > 1 ? ', ${sale.quantity} sold' : ''}'
+      '${ref.watch(marketsProvider).name(sale.marketplace)}${sale.quantity > 1 ? ', ${sale.quantity} sold' : ''}'
       '${sale.cancelled ? ' (cancelled)' : ''}',
     ),
     subtitle: Text('${shortDate(sale.soldAt)}${sale.awaitingPayment && !sale.cancelled ? ' · Awaiting payment' : ''}'),

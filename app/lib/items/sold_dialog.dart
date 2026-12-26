@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/api.dart';
 import '../core/data.dart';
 import '../core/format.dart';
+import '../core/marketplaces.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/info_tip.dart';
 import '../widgets/money_field.dart';
@@ -63,7 +64,8 @@ class _SoldDialogState extends ConsumerState<SoldDialog> {
                 DropdownMenuItem(
                   value: l.id,
                   child: Text(
-                    accounts.where((a) => a.id == l.accountId).firstOrNull?.label ?? marketplaceName(l.marketplace),
+                    accounts.where((a) => a.id == l.accountId).firstOrNull?.label ??
+                        ref.watch(marketsProvider).name(l.marketplace),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),

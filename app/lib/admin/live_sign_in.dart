@@ -13,8 +13,8 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../core/api.dart';
 import '../core/clipboard.dart';
-import '../core/format.dart';
 import '../core/live_channel.dart' if (dart.library.js_interop) '../core/live_channel_web.dart';
+import '../core/marketplaces.dart';
 import '../core/session.dart';
 import '../theme.dart';
 import '../widgets/dialogs.dart';
@@ -62,7 +62,7 @@ class _LiveSignInDialogState extends ConsumerState<LiveSignInDialog> {
   ui.Image? _picture;
   Size _page = Size.zero;
 
-  String get _name => marketplaceName(widget.account.marketplace);
+  String get _name => ref.read(marketsProvider).name(widget.account.marketplace);
 
   @override
   void dispose() {

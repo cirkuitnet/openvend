@@ -1,4 +1,5 @@
-import type { PostingDetails } from '@openvend/contract';
+import type { ListingField } from '@openvend/contract';
+import type { ItemFacts, ListingForm } from '../registry.js';
 
 /** What Facebook's form for an item offers, as worded there. */
 export const FACEBOOK_CATEGORIES = [
@@ -77,7 +78,7 @@ const CONDITION_WORDS: [RegExp, Condition | null][] = [
 
 const plain = (text: string | null | undefined) => (text ?? '').trim().toLowerCase().replaceAll('’', "'");
 
-function categoryFor(facts: Pick<FacebookFacts, 'title' | 'category'>): Category {
+function categoryFor(facts: Pick<ItemFacts, 'title' | 'category'>): Category {
   // What the item says it is counts more than words in its title.
   for (const text of [plain(facts.category), plain(facts.title)]) {
     if (!text) continue;
@@ -102,18 +103,18 @@ function conditionFor(text: string | null | undefined): Condition | undefined {
   return FACEBOOK_CONDITIONS.find((c) => plain(c) === said) ?? CONDITION_WORDS.find(([re]) => re.test(said))?.[1] ?? undefined;
 }
 
-export interface FacebookFacts {
-  title: string;
-  condition?: string | null | undefined;
-  category?: string | null | undefined;
-}
+// Facebook has no ids of its own here, so its words are the ids.
+const options = (names: readonly string[]) => names.map((name) => ({ id: name, name }));
+const FIELDS: ListingField[] = [
+  { id: 'category', label: 'Category', options: options(FACEBOOK_CATEGORIES) },
+  { id: 'condition', label: 'Condition', options: options(FACEBOOK_CONDITIONS), needs: 'a condition' },
+];
 
-/** What a person chose, completed with what the item says. Facebook has no ids of its own here, so its words are the ids. */
-export function prepareFacebookListing(facts: FacebookFacts, chosen: PostingDetails): { details: PostingDetails; missing: string[] } {
-  const category = FACEBOOK_CATEGORIES.find((c) => c === chosen.categoryId) ?? categoryFor(facts);
-  const condition = FACEBOOK_CONDITIONS.find((c) => c === chosen.conditionId) ?? conditionFor(facts.condition);
+export const facebookForm: ListingForm = (item, chosen) => {
+  const category = FACEBOOK_CATEGORIES.find((c) => c === chosen.categoryId) ?? categoryFor(item);
+  const condition = FACEBOOK_CONDITIONS.find((c) => c === chosen.conditionId) ?? conditionFor(item.condition);
   return {
+    fields: FIELDS,
     details: { categoryId: category, categoryName: category, ...(condition ? { conditionId: condition } : {}) },
-    missing: condition ? [] : ['a condition'],
   };
-}
+};

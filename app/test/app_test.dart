@@ -251,34 +251,17 @@ void main() {
       'details': <String, Object?>{},
     };
     setUp(() {
-      server
-        ..on('GET /api/accounts', [
-          accountJson({
-            'posting': postingJson({'markupPercent': 15}),
-          }),
-          accountJson({
-            'id': facebookId,
-            'marketplace': 'facebook',
-            'label': 'Facebook: Robin',
-            'posting': postingJson({'onForNewItems': false}),
-          }),
-        ])
-        ..on('GET /api/marketplaces', [
-          for (final (id, jobs) in [
-            ('ebay', ['delist', 'post_listing']),
-            ('facebook', ['import_listings']),
-          ])
-            {
-              'id': id,
-              'displayName': id,
-              'executor': 'server',
-              'auth': 'oauth',
-              'jobTypes': jobs,
-              'salesPollMinutes': 10,
-              'importPollMinutes': 360,
-              'titleMax': id == 'ebay' ? 80 : 99,
-            },
-        ]);
+      server.on('GET /api/accounts', [
+        accountJson({
+          'posting': postingJson({'markupPercent': 15}),
+        }),
+        accountJson({
+          'id': facebookId,
+          'marketplace': 'facebook',
+          'label': 'Facebook: Robin',
+          'posting': postingJson({'onForNewItems': false}),
+        }),
+      ]);
     });
 
     testWidgets('one price for all with the markup on top, until someone sets another', (t) async {
@@ -508,17 +491,6 @@ void main() {
 
     testWidgets('saving sends only the Facebook defaults someone changed', (t) async {
       server
-        ..on('GET /api/marketplaces', [
-          {
-            'id': 'facebook',
-            'displayName': 'Facebook Marketplace',
-            'executor': 'worker',
-            'auth': 'browser_session',
-            'jobTypes': ['import_listings', 'check_sales', 'delist'],
-            'salesPollMinutes': 60,
-            'importPollMinutes': 1440,
-          },
-        ])
         ..on('GET /api/accounts', [
           accountJson({
             'marketplace': 'facebook',
@@ -575,17 +547,6 @@ void main() {
         },
       });
       server
-        ..on('GET /api/marketplaces', [
-          {
-            'id': 'facebook',
-            'displayName': 'Facebook Marketplace',
-            'executor': 'worker',
-            'auth': 'browser_session',
-            'jobTypes': ['import_listings', 'read_details'],
-            'salesPollMinutes': 60,
-            'importPollMinutes': 1440,
-          },
-        ])
         ..on('GET /api/accounts', [account])
         ..on('GET /api/workers', <Object?>[])
         ..on('PATCH /api/accounts/$accountId', account);
@@ -824,8 +785,20 @@ void main() {
         ..on('POST /api/marketplaces/facebook/prepare', {
           'details': {'categoryId': 'Furniture', 'categoryName': 'Furniture'},
           'missing': ['a condition'],
-          'categories': ['Furniture', 'Household'],
-          'conditions': ['New', 'Used - Good'],
+          'fields': [
+            for (final (id, label, options, needs) in [
+              ('category', 'Category', ['Furniture', 'Household'], null),
+              ('condition', 'Condition', ['New', 'Used - Good'], 'a condition'),
+            ])
+              {
+                'id': id,
+                'label': label,
+                'options': [
+                  for (final o in options) {'id': o, 'name': o},
+                ],
+                'needs': ?needs,
+              },
+          ],
         })
         ..on('POST /api/items', itemJson())
         ..on('GET /api/items/$itemId', detail());
@@ -1465,15 +1438,7 @@ void main() {
   });
 
   group('connecting Facebook', () {
-    const facebook = {
-      'id': 'facebook',
-      'displayName': 'Facebook Marketplace',
-      'executor': 'worker',
-      'auth': 'browser_session',
-      'jobTypes': <Object?>['import_listings'],
-      'salesPollMinutes': 60,
-      'importPollMinutes': 1440,
-    };
+    final facebook = marketJson('facebook');
     final pending = accountJson({
       'marketplace': 'facebook',
       'label': "Sam's Facebook",

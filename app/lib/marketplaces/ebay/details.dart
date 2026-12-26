@@ -1,30 +1,26 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../core/api.dart';
-import '../core/errors.dart';
-import '../theme.dart';
-import '../widgets/buttons.dart';
-import '../widgets/dialogs.dart';
-import '../widgets/info_tip.dart';
-import '../widgets/states.dart';
-
-/// What the form says about an item, for a marketplace to find a category and answers from.
-typedef ItemFacts = ({String title, String? brand, String? size, String? condition, String? category});
-
-/// What someone settled on, and what the marketplace still asks for.
-typedef ListingAnswers = ({PostingDetailsInput details, List<String> missing});
-
-/// The last part of "Clothing > Women > Coats".
-String categoryLeaf(String path) => path.split(' > ').last;
+import '../../core/api.dart';
+import '../../core/errors.dart';
+import '../../theme.dart';
+import '../../widgets/buttons.dart';
+import '../../widgets/dialogs.dart';
+import '../../widgets/info_tip.dart';
+import '../../widgets/states.dart';
+import '../details.dart';
 
 /// Category, condition and item specifics for one listing on eBay. Null when cancelled.
-Future<ListingAnswers?> showEbayDetails(BuildContext context, ItemFacts facts, PostingDetailsInput? details) =>
-    showDialog<ListingAnswers>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => _EbayDetailsDialog(facts, details),
-    );
+Future<ListingAnswers?> showEbayDetails(
+  BuildContext context,
+  String _,
+  ItemFacts facts,
+  PostingDetailsInput? details,
+) => showDialog<ListingAnswers>(
+  context: context,
+  barrierDismissible: false,
+  builder: (_) => _EbayDetailsDialog(facts, details),
+);
 
 class _EbayDetailsDialog extends ConsumerStatefulWidget {
   const _EbayDetailsDialog(this.facts, this.details);

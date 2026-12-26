@@ -4,24 +4,12 @@ import type { Services } from '../app.js';
 import { json } from '../db/index.js';
 import type { Account } from '../db/schema.js';
 import { HttpError, requireUser } from '../http/auth.js';
-import { AccountDto, ExecutorDto, HoursDto, IdParams, type ImportProgress, JobDto, Ok, toAccountDto, toJobDto } from '../http/dto.js';
+import { AccountDto, HoursDto, IdParams, type ImportProgress, JobDto, Ok, toAccountDto, toJobDto } from '../http/dto.js';
 import { resolveAlerts } from '../inventory/alerts.js';
 import { NotFoundError } from '../inventory/service.js';
 import { EbayPostingSettings } from '../marketplaces/ebay/listing.js';
 import { canChooseTakeDown, takeDownOn } from '../inventory/take-down.js';
 import { ASKED_FOR, afterQuiet, detailsDoneAt, finishDate, nextBatchAt, pacingOf } from '../jobs/pacing.js';
-
-const MarketplaceDto = z.object({
-  id: z.string(),
-  displayName: z.string(),
-  executor: ExecutorDto,
-  auth: z.enum(['oauth', 'browser_session']),
-  jobTypes: z.array(z.string()),
-  salesPollMinutes: z.number(),
-  importPollMinutes: z.number(),
-  /** Characters a title can have there. */
-  titleMax: z.number().int().optional(),
-}).meta({ id: 'Marketplace' });
 
 const ImportRunDto = z.object({
   id: z.uuid(),
@@ -125,31 +113,8 @@ export const accountRoutes =
       const takeDown = canTakeDown
         ? { enabled: takeDownOn(a), perDay: pacingOf(registry.get(a.marketplace), a)?.delistsPerDay ?? 0 }
         : null;
-      return toAccountDto(a, progress, queue, takeDown, details?.perDay ?? null);
+      return toAccountDto(a, registry.get(a.marketplace), progress, queue, takeDown, details?.perDay ?? null);
     };
-
-    app.get(
-      '/marketplaces',
-      {
-        schema: {
-          operationId: 'listMarketplaces',
-          tags: ['accounts'],
-          description: 'Marketplaces this server can work with. eBay appears only when its API keys are configured.',
-          response: { 200: z.array(MarketplaceDto) },
-        },
-      },
-      async () =>
-        registry.list().map((d) => ({
-          id: d.id,
-          displayName: d.displayName,
-          executor: d.executor,
-          auth: d.auth,
-          jobTypes: [...d.jobTypes],
-          salesPollMinutes: d.salesPollMinutes,
-          importPollMinutes: d.importPollMinutes,
-          ...(d.text ? { titleMax: d.text.titleMax } : {}),
-        })),
-    );
 
     app.get(
       '/accounts',
@@ -178,7 +143,7 @@ export const accountRoutes =
           .values({ marketplace: d.id, label: req.body.label, status: 'needs_auth' })
           .returningAll()
           .executeTakeFirstOrThrow();
-        return toAccountDto(a);
+        return toAccountDto(a, d);
       },
     );
 

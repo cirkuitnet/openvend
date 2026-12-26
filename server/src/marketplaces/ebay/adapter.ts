@@ -26,6 +26,7 @@ import type { EbayCredentials } from './oauth.js';
 
 export const ebayDescriptor = {
   id: 'ebay',
+  name: 'eBay',
   displayName: 'eBay',
   executor: 'server',
   jobTypes: ['import_listings', 'check_sales', 'delist', 'post_listing'],
@@ -33,6 +34,15 @@ export const ebayDescriptor = {
   salesPollMinutes: 10,
   importPollMinutes: 360,
   auth: 'oauth',
+  listsByDefault: true,
+  asks:
+    'Category, condition and item specifics like color. If you skip this, OpenVend fills them in from the item ' +
+    "and eBay's own suggestions.",
+  setup: {
+    until:
+      'you choose a shipping, a payment and a return policy, and where your items ship from. eBay calls these business policies.',
+    hint: 'Choose your policies and ZIP code in the settings first',
+  },
   text: {
     titleMax: 80,
     advice:

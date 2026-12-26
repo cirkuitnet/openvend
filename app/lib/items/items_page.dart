@@ -8,6 +8,7 @@ import '../core/api.dart';
 import '../core/data.dart';
 import '../core/errors.dart';
 import '../core/format.dart';
+import '../core/marketplaces.dart';
 import '../theme.dart';
 import '../widgets/photo_view.dart';
 import '../widgets/states.dart';
@@ -362,13 +363,14 @@ class ItemCard extends StatelessWidget {
 }
 
 /// Where an item is listed, on one line: a dot per listing with the marketplace's name.
-class _Listings extends StatelessWidget {
+class _Listings extends ConsumerWidget {
   const _Listings(this.listings);
   final List<ListingBadge> listings;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final style = context.text.bodySmall;
+    final markets = ref.watch(marketsProvider);
     if (listings.isEmpty) return Text('Not listed', style: style);
     return Text.rich(
       TextSpan(
@@ -388,9 +390,9 @@ class _Listings extends StatelessWidget {
               ),
             ),
             TextSpan(
-              text: marketplaceName(l.marketplace),
+              text: markets.name(l.marketplace),
               semanticsLabel:
-                  '${marketplaceName(l.marketplace)}, ${listingStatusLabel(l.status, l.delistRequestedAt).toLowerCase()}',
+                  '${markets.name(l.marketplace)}, ${listingStatusLabel(l.status, l.delistRequestedAt).toLowerCase()}',
             ),
           ],
         ],

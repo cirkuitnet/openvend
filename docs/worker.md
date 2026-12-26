@@ -182,4 +182,4 @@ OPENVEND_URL=http://localhost:8080 WORKER_TOKEN=ovw_... PROFILE_DIR=./profiles n
 
 The tests sign in to a stand-in for Facebook (`worker/src/stand-in.ts`). A new marketplace
 implements `BrowserAdapter` (`worker/src/marketplaces/adapter.ts`) and gets a descriptor in
-`server/src/marketplaces/registry.ts`.
+`server/src/marketplaces/registry.ts`. See "Adding a marketplace" in [architecture.md](architecture.md).

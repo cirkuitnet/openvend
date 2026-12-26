@@ -11,7 +11,7 @@ import { page } from '../http/page.js';
 import { NotFoundError } from '../inventory/service.js';
 import { resolveAlerts } from '../inventory/alerts.js';
 import { sha256Hex } from '../lib/crypto.js';
-import { EbayAdapter } from '../marketplaces/ebay/adapter.js';
+import { EbayAdapter, ebayDescriptor } from '../marketplaces/ebay/adapter.js';
 import { EbayClient } from '../marketplaces/ebay/client.js';
 import { prepareListing } from '../marketplaces/ebay/listing.js';
 import { authorizeUrl, exchangeCode, parsePastedAuthResponse } from '../marketplaces/ebay/oauth.js';
@@ -226,7 +226,7 @@ export const ebayRoutes =
           state = latest?.state ?? null;
         }
         if (!state) throw new HttpError(400, 'No pending eBay sign-in. Start again from OpenVend.');
-        return toAccountDto(await finish(state, parsed.code));
+        return toAccountDto(await finish(state, parsed.code), ebayDescriptor);
       },
     );
 

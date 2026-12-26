@@ -226,7 +226,7 @@ export const itemRoutes =
           photos: ps.map(toPhotoDto),
           listings: ls.map(toListingDto),
           sales: ss.map(toSaleDto),
-          marketplaces: cs.map((c) => toItemMarketplaceDto(item, c)),
+          marketplaces: cs.map((c) => toItemMarketplaceDto(c)),
         };
       },
     );
@@ -398,7 +398,7 @@ export const itemRoutes =
         await posting.listNow(item.id, account);
         const choice = await posting.choice(item.id, account);
         if (!choice) throw new NotFoundError('item');
-        return toItemMarketplaceDto(item, choice);
+        return toItemMarketplaceDto(choice);
       },
     );
 

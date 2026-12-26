@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/api.dart';
 import '../core/data.dart';
 import '../core/format.dart';
+import '../core/marketplaces.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/money_field.dart';
 
@@ -37,7 +38,8 @@ String _missingLabel(ItemMissing m) => switch (m) {
   _ => m.toJson(),
 };
 
-String _marketplaceLabel(String id) => id == _nowhere ? 'Not listed anywhere' : 'On ${marketplaceName(id)}';
+String _marketplaceLabel(String id, Markets markets) =>
+    id == _nowhere ? 'Not listed anywhere' : 'On ${markets.name(id)}';
 
 String _ageLabel(int? min, int? max) => switch ((min, max)) {
   (final min?, null) => '$min days or more',
@@ -120,7 +122,7 @@ class ActiveFilters extends ConsumerWidget {
             ),
           ),
         if (f.marketplace case final marketplace?)
-          chip(_marketplaceLabel(marketplace), (
+          chip(_marketplaceLabel(marketplace, ref.watch(marketsProvider)), (
             minPriceCents: f.minPriceCents,
             maxPriceCents: f.maxPriceCents,
             marketplace: null,
@@ -205,7 +207,7 @@ class _FiltersDialogState extends ConsumerState<_FiltersDialog> {
           decoration: const InputDecoration(labelText: 'Listed on'),
           items: [
             const DropdownMenuItem(child: Text('Anywhere or nowhere')),
-            for (final m in marketplaces) DropdownMenuItem(value: m, child: Text(marketplaceName(m))),
+            for (final m in marketplaces) DropdownMenuItem(value: m, child: Text(ref.watch(marketsProvider).name(m))),
             const DropdownMenuItem(value: _nowhere, child: Text('Not listed anywhere')),
           ],
           onChanged: (v) => _marketplace = v,

@@ -1,5 +1,3 @@
-import 'dart:math' show max;
-
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart' show DateUtils;
 
@@ -69,23 +67,8 @@ String uniqueName(String base, Iterable<String> taken) {
   }
 }
 
-String marketplaceName(String? id) => switch (id) {
-  'ebay' => 'eBay',
-  'facebook' => 'Facebook',
-  null => 'Elsewhere',
-  _ => '${id[0].toUpperCase()}${id.substring(1)}',
-};
-
-/// What an account is called on screen: its marketplace, or its own name when there are more there.
-String accountName(Iterable<Account> all, {required String id, required String marketplace, required String label}) =>
-    all.any((a) => a.marketplace == marketplace && a.id != id) ? label : marketplaceName(marketplace);
-
 /// A price plus a markup, rounded like the server does.
 int? markedUp(int? cents, num percent) => cents == null ? null : (cents * (100 + percent) / 100).round();
-
-/// What a price comes to on a marketplace. Facebook has no cents. Rounded like the server does.
-int? priceThere(String marketplace, int? cents) =>
-    cents == null || cents == 0 || marketplace != 'facebook' ? cents : max(100, (cents / 100).round() * 100);
 
 /// "10", "12.5"
 String percent(num n) => n == n.roundToDouble() ? '${n.round()}' : '$n';

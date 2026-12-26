@@ -2,12 +2,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api.dart';
 import '../core/data.dart';
 import '../core/errors.dart';
 import '../core/format.dart';
+import '../core/marketplaces.dart';
+import '../marketplaces/special.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/info_tip.dart';
 import '../widgets/page.dart';
@@ -72,14 +73,7 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
       : _posting.autoList
       ? _Listing.automatic
       : _Listing.picked;
-  late final _ebay = widget.account.settings['ebay'] as Map?;
-
-  /// Someone started on the policies. Until then the page saves without them, as listing starts switched on.
-  late bool _settingUp = _ebay != null;
-  late String? _shipping = _ebay?['shippingPolicyId'] as String?;
-  late String? _payment = _ebay?['paymentPolicyId'] as String?;
-  late String? _returns = _ebay?['returnPolicyId'] as String?;
-  late final _postalCode = TextEditingController(text: _ebay?['postalCode'] as String?);
+  late final _extra = specialMarketplaces[widget.account.marketplace]?.settings?.call(widget.account);
 
   int get _salesBefore => _setting('salesPollMinutes') ?? widget.marketplace?.salesPollMinutes.toInt() ?? 10;
   late int _sales = _salesBefore;
@@ -101,7 +95,8 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
 
   int? _setting(String key) => (widget.account.settings[key] as num?)?.toInt();
 
-  String get _name => marketplaceName(widget.account.marketplace);
+  Markets get _markets => ref.read(marketsProvider);
+  String get _name => _markets.name(widget.account.marketplace);
 
   bool get _canList => _posting.canList;
   bool get _listItems => _listing != _Listing.off;
@@ -112,9 +107,10 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
 
   @override
   void dispose() {
-    for (final c in [_label, _markup, _perDay, _postalCode]) {
+    for (final c in [_label, _markup, _perDay]) {
       c.dispose();
     }
+    _extra?.dispose();
     super.dispose();
   }
 
@@ -161,6 +157,9 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
     );
   }
 
+  static UpdateAccountRequestSettings _with(Map<String, Object?>? extra, UpdateAccountRequestSettings settings) =>
+      extra == null ? settings : UpdateAccountRequestSettings.fromJson({...settings.toJson(), ...extra});
+
   Future<void> _save() async {
     if (_busy) return;
     if (!_form.currentState!.validate()) {
@@ -185,35 +184,28 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
             id: widget.account.id,
             body: UpdateAccountRequest(
               label: _label.text.trim(),
-              settings: UpdateAccountRequestSettings(
-                listItems: _canList ? _listItems : null,
-                // While listing is off, what it did before stays.
-                autoList: _canList && _listItems ? _auto : null,
-                listFromOthers: _canList ? _auto && _fromOthers : null,
-                ebay: switch ((_shipping, _payment, _returns, _postalCode.text.trim())) {
-                  (final shipping?, final payment?, final returns?, final postalCode) when postalCode.isNotEmpty =>
-                    UpdateAccountRequestSettingsEbay(
-                      shippingPolicyId: shipping,
-                      paymentPolicyId: payment,
-                      returnPolicyId: returns,
-                      postalCode: postalCode,
-                    ),
-                  _ => null,
-                },
-                markupPercent: _parsePercent(_markup.text) ?? 0,
-                postsPerDay: _parsePerDay(_perDay.text),
-                postHours: UpdateAccountRequestSettingsPostHours(from: _from, to: _to),
-                // Only when changed, so an account nobody set up keeps following the defaults.
-                salesPollMinutes: _sales == _salesBefore ? null : _sales,
-                importPollMinutes: _import,
-                listingsPerDay: _api ? null : _importPerDay,
-                detailsPerDay: _detailsPerDay,
-                takeDown: _takeDown == null || (_markSold > 0) == _takeDown.enabled ? null : _markSold > 0,
-                delistsPerDay: _markSold > 0 ? _markSold : null,
-                // Only when switched: someone may have set other hours through the API.
-                quietHours: _api || _quiet == _wasQuiet
-                    ? null
-                    : (value: _quiet ? const UpdateAccountRequestSettingsQuietHours(from: 23, to: 7) : null),
+              settings: _with(
+                _extra?.toSave(),
+                UpdateAccountRequestSettings(
+                  listItems: _canList ? _listItems : null,
+                  // While listing is off, what it did before stays.
+                  autoList: _canList && _listItems ? _auto : null,
+                  listFromOthers: _canList ? _auto && _fromOthers : null,
+                  markupPercent: _parsePercent(_markup.text) ?? 0,
+                  postsPerDay: _parsePerDay(_perDay.text),
+                  postHours: UpdateAccountRequestSettingsPostHours(from: _from, to: _to),
+                  // Only when changed, so an account nobody set up keeps following the defaults.
+                  salesPollMinutes: _sales == _salesBefore ? null : _sales,
+                  importPollMinutes: _import,
+                  listingsPerDay: _api ? null : _importPerDay,
+                  detailsPerDay: _detailsPerDay,
+                  takeDown: _takeDown == null || (_markSold > 0) == _takeDown.enabled ? null : _markSold > 0,
+                  delistsPerDay: _markSold > 0 ? _markSold : null,
+                  // Only when switched: someone may have set other hours through the API.
+                  quietHours: _api || _quiet == _wasQuiet
+                      ? null
+                      : (value: _quiet ? const UpdateAccountRequestSettingsQuietHours(from: 23, to: 7) : null),
+                ),
               ),
             ),
           );
@@ -280,90 +272,6 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
     onChanged: (v) => _edit(() => set(v)),
   );
 
-  /// eBay wants every listing to name the seller's own policies.
-  Widget _policies() {
-    final policies = ref.watch(ebayPoliciesProvider(widget.account.id));
-    return switch (policies) {
-      AsyncValue(:final error?) when !policies.isLoading => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 12,
-        children: [
-          ErrorNote(errorText(error)),
-          OutlinedButton(
-            onPressed: () => ref.invalidate(ebayPoliciesProvider(widget.account.id)),
-            child: const Text('Try again'),
-          ),
-        ],
-      ),
-      AsyncValue(value: final p?) when !policies.isLoading => () {
-        final empty = [
-          if (p.shipping.isEmpty) 'shipping',
-          if (p.payment.isEmpty) 'payment',
-          if (p.returns.isEmpty) 'returns',
-        ];
-        if (empty.isNotEmpty) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 12,
-            children: [
-              Text('eBay needs these policies first: ${empty.join(', ')}.'),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: () => launchUrl(Uri.parse(p.manageUrl)),
-                    icon: const Icon(Icons.open_in_new, size: 18),
-                    label: const Text('Add on eBay'),
-                  ),
-                  TextButton(
-                    onPressed: () => ref.invalidate(ebayPoliciesProvider(widget.account.id)),
-                    child: const Text('Check again'),
-                  ),
-                ],
-              ),
-            ],
-          );
-        }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 16,
-          children: [
-            _policy('Shipping policy', p.shipping, _shipping, (v) => _shipping = v),
-            _policy('Payment policy', p.payment, _payment, (v) => _payment = v),
-            _policy('Return policy', p.returns, _returns, (v) => _returns = v),
-            Field(
-              _postalCode,
-              'ZIP code',
-              required: _settingUp,
-              help: 'Where your items ship from. Buyers only see the town.',
-              validator: (v) => v.length < 2 || v.length > 12 ? 'Enter a ZIP code' : null,
-            ),
-          ],
-        );
-      }(),
-      _ => const LoadingState(),
-    };
-  }
-
-  Widget _policy(String label, List<EbayPolicy> policies, String? value, void Function(String?) set) {
-    final known = policies.any((p) => p.id == value) ? value : null;
-    // With only one, there is nothing to choose.
-    final chosen = known ?? (policies.length == 1 ? policies.single.id : null);
-    if (chosen != value) set(chosen);
-    return DropdownButtonFormField<String>(
-      initialValue: chosen,
-      isExpanded: true,
-      decoration: InputDecoration(labelText: label),
-      items: [for (final p in policies) DropdownMenuItem(value: p.id, child: Text(p.name))],
-      validator: (v) => v == null && (_settingUp || _postalCode.text.trim().isNotEmpty) ? 'Choose one' : null,
-      onChanged: (v) => _edit(() {
-        _settingUp = true;
-        set(v);
-      }),
-    );
-  }
-
   /// Items that are for sale elsewhere, with a way to add them later.
   Widget _others() {
     final items = '${plural(_posting.fromOthers, 'item')} from other marketplaces';
@@ -386,7 +294,7 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
     final n = _parsePercent(_markup.text);
     return n == null || n == 0
         ? 'Raises your price on $_name'
-        : 'A ${money(2000, defaultCurrency)} item costs ${money(priceThere(widget.account.marketplace, markedUp(2000, n)), defaultCurrency)} here';
+        : 'A ${money(2000, defaultCurrency)} item costs ${money(_markets.price(widget.account.marketplace, markedUp(2000, n)), defaultCurrency)} here';
   }
 
   String get _pace {
@@ -452,7 +360,7 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                       _Listing.off => 'Off',
                     },
                     (v) {
-                      if (v != _Listing.off && !_listItems) _settingUp = true;
+                      if (v != _Listing.off && !_listItems) _extra?.expect();
                       // Chosen again, it asks again.
                       if (v != _Listing.automatic) _fromOthers = false;
                       _listing = v;
@@ -463,7 +371,7 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                   ),
                   if (_auto && _posting.fromOthers > 0) _others(),
                   if (_listItems) ...[
-                    if (widget.account.marketplace == 'ebay') _policies(),
+                    ?_extra?.build(() => _edit(() {})),
                     ListenableBuilder(
                       listenable: _perDay,
                       builder: (_, _) => Field(

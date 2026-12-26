@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core/data.dart';
+import 'core/marketplaces.dart';
 import 'core/session.dart';
 import 'theme.dart';
 import 'widgets/page.dart';
@@ -51,6 +52,8 @@ class AppShell extends ConsumerWidget {
     });
 
     final stats = ref.watch(statsProvider).value;
+    // So their names are there once the first page is.
+    ref.listen(marketsProvider, (_, _) {});
     int badge(String path) => switch (path) {
       '/review' => (stats?.listingsNeedingReview ?? 0) + (stats?.possibleDuplicates ?? 0),
       '/alerts' => stats?.openAlerts ?? 0,

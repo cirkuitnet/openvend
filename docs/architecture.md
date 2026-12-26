@@ -238,12 +238,16 @@ different, which is kept in `item_distinct`. A photo added to a new item is comp
 
 ```ts
 interface MarketplaceDescriptor {
-  id: string; displayName: string;
+  id: string; name: string; displayName: string;
   executor: 'server' | 'worker';
   jobTypes: MarketplaceJobType[];
   salesPollMinutes: number; importPollMinutes: number;
   auth: 'oauth' | 'browser_session';
   text?: TextRules;   // longest title, and what reads well there
+  price?: PriceRules; // whole dollars only, lowest price
+  listsByDefault?: boolean;
+  asks?: string;      // what it wants to know about an item, for a tooltip
+  setup?: { until: string; hint: string };   // when an account needs settings before it can list
   pacing?: Pacing;
 }
 
@@ -264,6 +268,21 @@ the server doesn't care who did the work, and a marketplace can move from worker
   plus `context(account)`.
 - Worker marketplaces only register a descriptor in the server
   (`server/src/marketplaces/registry.ts`); their code lives with the worker.
+
+### Adding a marketplace
+
+A marketplace is known by name in one place only: its descriptor. The server takes its defaults and
+price rules from there, and `GET /api/marketplaces` hands them to the app, which draws its menus,
+forms and hints from them (`app/lib/core/marketplaces.dart`). So a new one needs:
+
+1. an adapter for its verbs, in the server or the worker,
+2. a descriptor,
+3. if it asks about items, a `ListingForm`: the fields, and the answers the item already gives. The
+   app draws them, and says what is still missing.
+
+`server/test/marketplaces.test.ts` and `app/test/marketplaces_test.dart` do this with a marketplace
+that doesn't exist. What doesn't fit, like OAuth or eBay's search for a category, gets its own widget
+in `app/lib/marketplaces/<id>/`, named in `app/lib/marketplaces/special.dart`.
 
 ## Import matching
 

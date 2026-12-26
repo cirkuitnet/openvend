@@ -1,0 +1,37 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/api.dart';
+import 'details.dart';
+import 'ebay/connect.dart';
+import 'ebay/details.dart';
+import 'ebay/policies.dart';
+
+/// Settings only one marketplace has. They sit between the others on its settings page and are
+/// saved with them.
+abstract interface class ExtraSettings {
+  /// Someone just switched listing on, so these are needed now.
+  void expect();
+  Widget build(VoidCallback onEdited);
+
+  /// What to add to the account's settings. Null: nothing.
+  Map<String, Object?>? toSave();
+  void dispose();
+}
+
+/// What a marketplace does in its own way. Leave out what the app can do by itself.
+class SpecialMarketplace {
+  const SpecialMarketplace({this.connect, this.askDetails, this.settings});
+
+  /// Connect an account, or sign in to [account] again. For marketplaces with OAuth.
+  final Future<void> Function(BuildContext context, WidgetRef ref, {Account? account})? connect;
+
+  /// Instead of a form with the fields the server names.
+  final AskDetails? askDetails;
+  final ExtraSettings Function(Account account)? settings;
+}
+
+/// The only place in the app that knows marketplaces by name.
+const specialMarketplaces = {
+  'ebay': SpecialMarketplace(connect: showEbayConnect, askDetails: showEbayDetails, settings: EbayPolicySettings.new),
+};

@@ -31,8 +31,9 @@ import { JobService } from './jobs/service.js';
 import { SignInHub } from './live/hub.js';
 import { Sealer } from './lib/crypto.js';
 import { LoginProviders } from './login/provider.js';
-import { EbayAdapter } from './marketplaces/ebay/adapter.js';
-import { MarketplaceRegistry, facebookDescriptor, prepareFacebookPost } from './marketplaces/registry.js';
+import { EbayAdapter, ebayDescriptor } from './marketplaces/ebay/adapter.js';
+import { facebookForm } from './marketplaces/facebook/listing.js';
+import { MarketplaceRegistry, facebookDescriptor } from './marketplaces/registry.js';
 import { accountRoutes } from './routes/accounts.js';
 import { aiRoutes } from './routes/ai.js';
 import { authRoutes } from './routes/auth.js';
@@ -42,7 +43,7 @@ import { itemRoutes } from './routes/items.js';
 import { duplicateRoutes } from './routes/duplicates.js';
 import { tagRoutes } from './routes/tags.js';
 import { jobRoutes } from './routes/jobs.js';
-import { facebookRoutes } from './routes/facebook.js';
+import { marketplaceRoutes } from './routes/marketplaces.js';
 import { oidcRoutes } from './routes/oidc.js';
 import { liveRoutes } from './routes/live.js';
 import { listingRoutes } from './routes/listings.js';
@@ -71,6 +72,11 @@ export interface Services {
   fetch: typeof fetch;
 }
 
+const EBAY_SETUP = {
+  text: "Needs your own eBay API keys in the server's .env file first.",
+  url: 'https://github.com/cirkuitnet/openvend/blob/main/docs/ebay.md',
+};
+
 export function createServices(
   config: Config,
   db: Database,
@@ -83,7 +89,8 @@ export function createServices(
   const photos = new PhotoStore(db, config.UPLOAD_DIR, fetchImpl);
   const ebay = config.ebay ? new EbayAdapter({ config: config.ebay, db, sealer, photos, fetch: fetchImpl }) : null;
   if (ebay) registry.registerServerAdapter(ebay);
-  registry.registerWorkerMarketplace(facebookDescriptor, prepareFacebookPost);
+  else registry.registerUnavailable(ebayDescriptor, EBAY_SETUP);
+  registry.registerWorkerMarketplace(facebookDescriptor, facebookForm);
   const inventory = new InventoryService(db, queue, registry);
   const importer = new Importer(inventory);
   const details = new DetailsService(db, queue, registry, inventory);
@@ -211,7 +218,7 @@ export async function buildApp(services: Services): Promise<{
   await app.register(aiRoutes(services), { prefix: '/api' });
   await app.register(skuRoutes(services), { prefix: '/api' });
   await app.register(ebayRoutes(services), { prefix: '/api' });
-  await app.register(facebookRoutes(services), { prefix: '/api' });
+  await app.register(marketplaceRoutes(services), { prefix: '/api' });
   if (config.dev) await app.register(devRoutes(services), { prefix: '/api' });
   if (config.WEB_DIR) await serveWebApp(app, config.WEB_DIR);
 

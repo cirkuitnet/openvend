@@ -28,7 +28,9 @@ beforeAll(async () => {
   s.registry.registerServerAdapter({
     descriptor: {
       id: 'ebay',
+      name: 'eBay',
       displayName: 'eBay',
+      listsByDefault: true,
       executor: 'server',
       jobTypes: ['import_listings', 'delist', 'post_listing'],
       salesPollMinutes: 0,

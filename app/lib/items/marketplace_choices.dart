@@ -5,6 +5,9 @@ import '../core/api.dart';
 import '../core/data.dart';
 import '../core/errors.dart';
 import '../core/format.dart';
+import '../core/marketplaces.dart';
+import '../marketplaces/details.dart';
+import '../marketplaces/special.dart';
 import '../theme.dart';
 import '../widgets/buttons.dart';
 import '../widgets/dialogs.dart';
@@ -12,8 +15,6 @@ import '../widgets/info_tip.dart';
 import '../widgets/money_field.dart';
 import '../widgets/states.dart';
 import '../widgets/stickers.dart';
-import 'ebay_details.dart';
-import 'facebook_details.dart';
 
 /// Where an item is for sale and at what price, while someone edits it.
 class MarketplaceChoices {
@@ -204,8 +205,9 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
     String? known(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
     final title = c.ownTitle ?? known(widget.title);
     if (title == null) return showMessage(context, 'Enter a title for the item first.');
-    final ask = c.account.marketplace == 'ebay' ? showEbayDetails : showFacebookDetails;
-    final answers = await ask(context, (
+    final id = c.account.marketplace;
+    final ask = specialMarketplaces[id]?.askDetails ?? showListingDetails;
+    final answers = await ask(context, id, (
       title: title,
       brand: known(widget.brand),
       size: known(widget.size),
@@ -222,9 +224,7 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
     _choices._load(accounts);
     final canSeparate = _open.isNotEmpty;
     final canSuggest = ref.watch(aiFeaturesProvider).value?.adapt ?? false;
-    final titleMax = {
-      for (final m in ref.watch(marketplacesProvider).value ?? const <Marketplace>[]) m.id: ?m.titleMax,
-    };
+    final markets = ref.watch(marketsProvider);
     return Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -255,7 +255,7 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
             ]),
             builder: (context, _) => Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [for (final c in _choices._all) _row(accounts, c, titleMax[c.account.marketplace])],
+              children: [for (final c in _choices._all) _row(accounts, c, markets)],
             ),
           ),
           if (canSeparate)
@@ -294,18 +294,17 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
     );
   }
 
-  /// What there is to fill in for a marketplace besides the item itself. Null: nothing.
-  static String? _asks(Account a) => switch (a.marketplace) {
-    'ebay' =>
-      'Category, condition and item specifics like color. If you skip this, OpenVend fills them in from the item '
-          "and eBay's own suggestions.",
-    'facebook' when a.posting.canList =>
-      'Category and condition. If you skip this, OpenVend fills them in from the item.',
-    _ => null,
-  };
-
-  Widget _row(List<Account> accounts, _Choice c, int? titleMax) {
-    final name = accountName(accounts, id: c.account.id, marketplace: c.account.marketplace, label: c.account.label);
+  Widget _row(List<Account> accounts, _Choice c, Markets markets) {
+    final marketplace = markets.name(c.account.marketplace);
+    final market = markets[c.account.marketplace];
+    final titleMax = market?.titleMax;
+    final asks = market?.asks;
+    final name = markets.account(
+      accounts,
+      id: c.account.id,
+      marketplace: c.account.marketplace,
+      label: c.account.label,
+    );
     if (c.listed) {
       final live = _choices.item!.listings.where((l) => l.accountId == c.account.id && isLive(l.status)).firstOrNull;
       return ListTile(
@@ -323,7 +322,7 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
     final markup = c.account.posting.markupPercent;
     final own = parseCents(c.price.text);
     final standard = markedUp(parseCents(widget.price.text), markup);
-    final cents = priceThere(c.account.marketplace, own ?? standard);
+    final cents = markets.price(c.account.marketplace, own ?? standard);
     final rounded = cents != (own ?? standard);
     final how = markup == 0 ? null : '${percent(markup.abs())}% ${markup > 0 ? 'above' : 'below'} your price';
     final note = switch (c.saved?.state) {
@@ -331,7 +330,7 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
       ItemMarketplaceState.inReview => 'A listing there may be this item. Check it under Review first.',
       ItemMarketplaceState.failed => "Couldn't be listed: ${c.saved?.error}",
       ItemMarketplaceState.copying => 'Its description and photos are still being copied',
-      _ when rounded => 'Rounded, because ${marketplaceName(c.account.marketplace)} has no cents',
+      _ when rounded => 'Rounded, because $marketplace has no cents',
       _ => own != null ? 'Its own price' : how,
     };
     final length = widget.title.text.trim().length;
@@ -372,12 +371,12 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
             ),
           ),
         ),
-        if (c.enabled && _asks(c.account) != null)
+        if (c.enabled && asks != null && c.account.posting.canList)
           ListTile(
-            title: TipTitle('${marketplaceName(c.account.marketplace)} details', _asks(c.account)),
+            title: TipTitle('$marketplace details', asks),
             subtitle: switch ((c.answers?.missing, c.details?.categoryName)) {
               (final missing?, _) when missing.isNotEmpty => Text(
-                '${marketplaceName(c.account.marketplace)} still needs ${missing.join(', ')}',
+                '$marketplace still needs ${missing.join(', ')}',
                 style: TextStyle(color: context.colors.error),
               ),
               (_, final category?) => Text(categoryLeaf(category)),

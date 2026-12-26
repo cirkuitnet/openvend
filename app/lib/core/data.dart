@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/misc.dart' show ProviderOrFamily;
 
 import 'api.dart';
 import 'format.dart';
+import 'marketplaces.dart';
 
 /// The most the server sends at once.
 const _maxPage = 500;
@@ -79,29 +80,30 @@ final alertsProvider = FutureProvider.autoDispose.family<List<Alert>, bool>(
 );
 
 final marketplacesProvider = FutureProvider<List<Marketplace>>(
-  (ref) => ref.watch(apiProvider).accounts.listMarketplaces(),
+  (ref) => ref.watch(apiProvider).marketplaces.listMarketplaces(),
 );
 
 final accountsProvider = FutureProvider<List<Account>>((ref) => ref.watch(apiProvider).accounts.listAccounts());
 
 /// Why an account lists nothing for now. Null when it does.
-String? holdReason(PostingHold hold) => switch (hold) {
+String? holdReason(PostingHold hold, Marketplace? market) => switch (hold) {
   PostingHold.off => 'Listing is off in the settings',
-  PostingHold.setup => 'Choose your policies and ZIP code in the settings first',
+  PostingHold.setup => market?.setupHint ?? 'Finish its settings first',
   PostingHold.check => 'Listing is on hold. Check your alerts first',
   PostingHold.firstImport => 'Starts after the first import',
   _ => null,
 };
 
 /// Why an item in line isn't up yet. Null when only its turn hasn't come.
-String? waitReason(ItemMarketplace m) {
+String? waitReason(ItemMarketplace m, Markets markets) {
+  String? held(PostingHold hold) => holdReason(hold, markets[m.marketplace]);
   final until = m.waitsUntil == null ? 'later' : 'after ${timeOrDay(m.waitsUntil!)}';
   return switch (m.waitsFor) {
-    WaitReason.off => holdReason(PostingHold.off),
-    WaitReason.setup => holdReason(PostingHold.setup),
-    WaitReason.firstImport => holdReason(PostingHold.firstImport),
-    WaitReason.check => holdReason(PostingHold.check),
-    WaitReason.disconnected => 'Reconnect ${marketplaceName(m.marketplace)} first',
+    WaitReason.off => held(PostingHold.off),
+    WaitReason.setup => held(PostingHold.setup),
+    WaitReason.firstImport => held(PostingHold.firstImport),
+    WaitReason.check => held(PostingHold.check),
+    WaitReason.disconnected => 'Reconnect ${markets.name(m.marketplace)} first',
     WaitReason.worker => "The browser worker isn't running",
     WaitReason.photos => 'Its photos are still downloading',
     WaitReason.hours => 'Goes up $until',
@@ -109,10 +111,6 @@ String? waitReason(ItemMarketplace m) {
     _ => null,
   };
 }
-
-final ebayPoliciesProvider = FutureProvider.autoDispose.family<EbayPolicies, String>(
-  (ref, accountId) => ref.watch(apiProvider).ebay.listEbayPolicies(id: accountId),
-);
 
 final importsProvider = FutureProvider.autoDispose.family<List<ImportRun>, String>(
   (ref, accountId) => ref.watch(apiProvider).accounts.listImports(id: accountId),

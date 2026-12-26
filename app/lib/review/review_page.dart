@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/api.dart';
 import '../core/data.dart';
 import '../core/format.dart';
+import '../core/marketplaces.dart';
 import '../theme.dart';
 import '../widgets/buttons.dart';
 import '../widgets/dialogs.dart';
@@ -182,7 +183,7 @@ class _PossibleDuplicates extends ConsumerWidget {
   }
 }
 
-class _DuplicateCard extends StatelessWidget {
+class _DuplicateCard extends ConsumerWidget {
   const _DuplicateCard({required this.pair});
   final DuplicatePair pair;
 
@@ -221,7 +222,7 @@ class _DuplicateCard extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final [a, b] = pair.items;
     return Card(
       child: Column(
@@ -261,7 +262,7 @@ class _DuplicateCard extends StatelessWidget {
                         if (item.status == ItemStatus.draft) 'Draft',
                         item.listedOn.isEmpty
                             ? 'Not listed anywhere'
-                            : 'On ${item.listedOn.map(marketplaceName).join(' and ')}',
+                            : 'On ${item.listedOn.map(ref.watch(marketsProvider).name).join(' and ')}',
                         'added ${shortDate(item.createdAt)}',
                       ].join(', '),
                       style: context.text.bodySmall,
@@ -319,7 +320,7 @@ class _Beside extends StatelessWidget {
   );
 }
 
-class _ReviewCard extends StatelessWidget {
+class _ReviewCard extends ConsumerWidget {
   const _ReviewCard({required this.entry});
   final ReviewEntry entry;
 
@@ -365,7 +366,7 @@ class _ReviewCard extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final candidates = entry.candidates;
     return Card(
       child: Column(
@@ -388,7 +389,7 @@ class _ReviewCard extends StatelessWidget {
                       style: priceStyle.copyWith(fontSize: 16, color: context.colors.onSurface),
                     ),
                     StatusDot.listing(context, entry.status, entry.delistRequestedAt),
-                    Text('on ${marketplaceName(entry.marketplace)}', style: context.text.bodyMedium),
+                    Text('on ${ref.watch(marketsProvider).name(entry.marketplace)}', style: context.text.bodyMedium),
                   ],
                 ),
                 if (entry.sku != null) Text('SKU ${entry.sku}', style: context.text.bodySmall),
@@ -396,7 +397,7 @@ class _ReviewCard extends StatelessWidget {
               trailing: entry.url == null
                   ? null
                   : IconButton(
-                      tooltip: 'Open on ${marketplaceName(entry.marketplace)}',
+                      tooltip: 'Open on ${ref.watch(marketsProvider).name(entry.marketplace)}',
                       icon: const Icon(Icons.open_in_new, size: 20),
                       onPressed: () => launchUrl(Uri.parse(entry.url!)),
                     ),
@@ -537,7 +538,9 @@ class _IgnoredList extends ConsumerWidget {
               for (final l in listings)
                 ListTile(
                   title: Text(l.title),
-                  subtitle: Text('${marketplaceName(l.marketplace)}, ${money(l.priceCents, l.currency)}'),
+                  subtitle: Text(
+                    '${ref.watch(marketsProvider).name(l.marketplace)}, ${money(l.priceCents, l.currency)}',
+                  ),
                   trailing: AsyncButton(
                     label: 'Review again',
                     kind: ButtonKind.text,

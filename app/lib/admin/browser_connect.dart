@@ -53,7 +53,7 @@ class _NameDialogState extends ConsumerState<_NameDialog> {
   late final _label = TextEditingController(
     text: suggestAccountName(
       ref.read(currentUserProvider)?.name,
-      marketplaceName(widget.marketplace.id),
+      widget.marketplace.name,
       (ref.read(accountsProvider).value ?? const []).map((a) => a.label),
     ),
   );
@@ -76,7 +76,7 @@ class _NameDialogState extends ConsumerState<_NameDialog> {
         ),
     children: [
       Field(_label, 'Name', required: true, autofocus: true, help: 'Shown only in OpenVend. Change it if you like.'),
-      Text('Next, you sign in to ${marketplaceName(widget.marketplace.id)} right here.'),
+      Text('Next, you sign in to ${widget.marketplace.name} right here.'),
     ],
   );
 }

@@ -6,7 +6,9 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/api.dart';
 import '../core/data.dart';
 import '../core/format.dart';
+import '../core/marketplaces.dart';
 import '../core/session.dart';
+import '../marketplaces/special.dart';
 import '../theme.dart';
 import '../widgets/buttons.dart';
 import '../widgets/dialogs.dart';
@@ -16,7 +18,6 @@ import '../widgets/poll.dart';
 import '../widgets/states.dart';
 import '../widgets/stickers.dart';
 import 'browser_connect.dart';
-import 'ebay_connect.dart';
 import 'import_progress.dart';
 
 class MarketplacesPage extends ConsumerWidget {
@@ -55,12 +56,8 @@ class MarketplacesPage extends ConsumerWidget {
           AsyncView(
             value: marketplaces,
             onRetry: () => ref.invalidate(marketplacesProvider),
-            builder: (list) => RowsCard(
-              children: [
-                for (final m in list) _AddRow(m),
-                if (!list.any((m) => m.id == 'ebay')) const _EbayNotConfigured(),
-              ],
-            ),
+            builder: (list) =>
+                RowsCard(children: [for (final m in list) m.serverSetup == null ? _AddRow(m) : _NeedsSetup(m)]),
           ),
         ],
       ),
@@ -84,25 +81,31 @@ class _AddRow extends ConsumerWidget {
             : 'You sign in here, in a browser that runs next to your server. OpenVend never keeps the password.',
       ),
       trailing: OutlinedButton(
-        onPressed: () => oauth ? showEbayConnect(context, ref) : showBrowserConnect(context, ref, marketplace),
+        onPressed: () => oauth
+            ? specialMarketplaces[marketplace.id]?.connect?.call(context, ref)
+            : showBrowserConnect(context, ref, marketplace),
         child: const Text('Connect'),
       ),
     );
   }
 }
 
-class _EbayNotConfigured extends StatelessWidget {
-  const _EbayNotConfigured();
+/// A marketplace that needs something on the server first.
+class _NeedsSetup extends StatelessWidget {
+  const _NeedsSetup(this.marketplace);
+  final Marketplace marketplace;
 
   @override
   Widget build(BuildContext context) => ListTile(
     minTileHeight: 72,
-    title: const Text('eBay'),
-    subtitle: const Text("Needs your own eBay API keys in the server's .env file first."),
-    trailing: OutlinedButton(
-      onPressed: () => launchUrl(Uri.parse('https://github.com/cirkuitnet/openvend/blob/main/docs/ebay.md')),
-      child: const Text('Setup guide'),
-    ),
+    title: Text(marketplace.displayName),
+    subtitle: Text(marketplace.serverSetup!),
+    trailing: marketplace.serverSetupUrl == null
+        ? null
+        : OutlinedButton(
+            onPressed: () => launchUrl(Uri.parse(marketplace.serverSetupUrl!)),
+            child: const Text('Setup guide'),
+          ),
   );
 }
 
@@ -111,7 +114,7 @@ class _AccountCard extends ConsumerWidget {
   final Account account;
   final Marketplace? marketplace;
 
-  bool get _oauth => marketplace?.auth == MarketplaceAuth.oauth || account.marketplace == 'ebay';
+  bool get _oauth => marketplace?.auth == MarketplaceAuth.oauth;
 
   Future<void> _update(WidgetRef ref, UpdateAccountRequest body) async {
     await ref.read(apiProvider).accounts.updateAccount(id: account.id, body: body);
@@ -136,7 +139,7 @@ class _AccountCard extends ConsumerWidget {
       title: 'Disconnect ${account.label}?',
       message:
           'OpenVend forgets this account and its listings, and stops watching it for sales. '
-          'Nothing changes on ${marketplaceName(account.marketplace)}. Your items and sales history stay.',
+          'Nothing changes on ${ref.read(marketsProvider).name(account.marketplace)}. Your items and sales history stay.',
       action: 'Disconnect',
       destructive: true,
     );
@@ -150,7 +153,7 @@ class _AccountCard extends ConsumerWidget {
 
   String _waiting(Posting p) {
     final items = '${plural(p.waiting, 'item')} waiting to be listed here';
-    final why = holdReason(p.hold);
+    final why = holdReason(p.hold, marketplace);
     return [
       if (p.waiting == 0 && p.hold == PostingHold.setup) 'Nothing can be listed here yet. $why',
       if (p.waiting > 0) why == null ? '$items, up to ${p.postsPerDay} a day' : '$items. $why',
@@ -168,7 +171,7 @@ class _AccountCard extends ConsumerWidget {
     final api = ref.read(apiProvider).accounts;
     final connected = account.status == AccountStatus.connected;
     final needsAuth = account.status == AccountStatus.needsAuth;
-    final name = marketplaceName(account.marketplace);
+    final name = ref.watch(marketsProvider).name(account.marketplace);
     final neverSignedIn = account.externalUserId == null;
     // A security check pauses the account with a reason. It is cleared in the same browser.
     final interrupted = account.status == AccountStatus.paused && account.statusReason != null;
@@ -252,7 +255,7 @@ class _AccountCard extends ConsumerWidget {
                 if (needsAuth || (interrupted && !_oauth))
                   FilledButton(
                     onPressed: () => _oauth
-                        ? showEbayConnect(context, ref, account: account)
+                        ? specialMarketplaces[account.marketplace]?.connect?.call(context, ref, account: account)
                         : showBrowserSignIn(context, ref, account),
                     child: Text(
                       interrupted

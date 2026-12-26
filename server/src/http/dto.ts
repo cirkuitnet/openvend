@@ -1,6 +1,6 @@
-import { PostingDetails } from '@openvend/contract';
+import { type MarketplaceDescriptor, PostingDetails } from '@openvend/contract';
 import { z } from 'zod';
-import { CHOICE_STATES, type Choice, POSTING_HOLDS, type PostingHold, type PostingSettings, type Turn, WAIT_REASONS, onForNewItems, postingSettings, priceOn } from '../inventory/posting.js';
+import { CHOICE_STATES, type ItemChoice, POSTING_HOLDS, type PostingHold, type PostingSettings, WAIT_REASONS, onForNewItems, postingSettings } from '../inventory/posting.js';
 import type { Account, Alert, Item, Job, Listing, Photo, SaleEvent, Worker } from '../db/schema.js';
 
 // `.meta({ id })` names a schema in the OpenAPI spec; the app's Dart classes take these names.
@@ -185,7 +185,7 @@ export const ItemMarketplaceDto = z.object({
   /** What was filled in of what the marketplace asks. Empty: nothing. */
   details: PostingDetailsDto,
 }).meta({ id: 'ItemMarketplace' });
-export const toItemMarketplaceDto = (item: Item, c: Choice & Turn & { account: Account }): z.infer<typeof ItemMarketplaceDto> => ({
+export const toItemMarketplaceDto = (c: ItemChoice): z.infer<typeof ItemMarketplaceDto> => ({
   accountId: c.account.id,
   marketplace: c.account.marketplace,
   label: c.account.label,
@@ -194,7 +194,7 @@ export const toItemMarketplaceDto = (item: Item, c: Choice & Turn & { account: A
   ownPriceCents: c.ownPriceCents,
   ownTitle: c.ownTitle,
   ownDescription: c.ownDescription,
-  priceCents: priceOn(item, c, c.account),
+  priceCents: c.priceCents,
   error: c.postError,
   canListNow: c.canListNow,
   posting: c.posting,
@@ -334,14 +334,15 @@ export const AccountDto = z.object({
   detailsPerDay: z.number().int().nullable(),
   createdAt: date,
 }).meta({ id: 'Account' });
-const toPostingDto = (a: Account, queue: PostingQueue): z.infer<typeof PostingDto> => {
-  const { postHours, ...settings }: PostingSettings = postingSettings(a);
+const toPostingDto = (a: Account, marketplace: MarketplaceDescriptor | undefined, queue: PostingQueue): z.infer<typeof PostingDto> => {
+  const { postHours, ...settings }: PostingSettings = postingSettings(a, marketplace);
+  const onForNew = onForNewItems(settings);
   return {
     ...settings,
     postHoursFrom: postHours.from,
     postHoursTo: postHours.to,
-    onForNewItems: onForNewItems(a),
-    newItems: onForNewItems(a) ? 'always' : 'never',
+    onForNewItems: onForNew,
+    newItems: onForNew ? 'always' : 'never',
     canList: queue.canList,
     hold: queue.hold,
     waiting: queue.waiting,
@@ -354,6 +355,7 @@ const toPostingDto = (a: Account, queue: PostingQueue): z.infer<typeof PostingDt
 };
 export const toAccountDto = (
   a: Account,
+  marketplace: MarketplaceDescriptor | undefined,
   importProgress: ImportProgress | null = null,
   queue: PostingQueue = { canList: false, hold: 'none', copying: 0, incomplete: 0, fromOthers: 0, waiting: 0, nextAt: null, doneAt: null },
   takeDown: z.infer<typeof TakeDownDto> | null = null,
@@ -371,7 +373,7 @@ export const toAccountDto = (
   lastImportAt: iso(a.last_import_at),
   listingEstimate: a.listing_estimate,
   importProgress,
-  posting: toPostingDto(a, queue),
+  posting: toPostingDto(a, marketplace, queue),
   takeDown,
   detailsPerDay,
   createdAt: a.created_at.toISOString(),

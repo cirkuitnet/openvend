@@ -48,9 +48,37 @@ export interface TextRules {
   advice: string;
 }
 
-/** Static description of a marketplace. The server registers one per supported marketplace. */
+/** What a price has to look like on a marketplace. */
+export interface PriceRules {
+  /** No cents: 12.50 becomes 13. */
+  wholeUnits?: boolean;
+  /** The lowest price it takes. */
+  minCents?: number;
+}
+
+/** One thing a marketplace asks about an item, beyond what every item has. */
+export interface ListingField {
+  /**
+   * `category` and `condition` are kept as such in PostingDetails; anything else becomes one of its
+   * `aspects`, under this id.
+   */
+  id: string;
+  label: string;
+  /** What there is to choose from. Empty: any text. */
+  options: { id: string; name: string }[];
+  /** For what can't be left out: how to ask for it, as in "Facebook needs a condition". */
+  needs?: string;
+}
+
+/**
+ * Static description of a marketplace. The server registers one per supported marketplace, and the
+ * app draws its menus, forms and hints from it, so nothing else has to know a marketplace by name.
+ */
 export interface MarketplaceDescriptor {
   id: string;
+  /** What the app calls it, short enough for a button. */
+  name: string;
+  /** In full, where there is room. */
   displayName: string;
   executor: AdapterExecutor;
   /** Job types the adapter implements. */
@@ -62,6 +90,22 @@ export interface MarketplaceDescriptor {
   /** Login model, shown in the UI: OAuth (connect button) or a browser session (worker/extension). */
   auth: 'oauth' | 'browser_session';
   text?: TextRules;
+  /** Absent: any price goes. */
+  price?: PriceRules;
+  /**
+   * New items go up here unless someone switches it off. An account still has to be set up first,
+   * and items from before it was connected stay off it until a person picks them.
+   */
+  listsByDefault?: boolean;
+  /** What it asks about an item, in a sentence or two for a tooltip. Absent: nothing. */
+  asks?: string;
+  /** For a marketplace where an account needs settings before anything can be listed. */
+  setup?: {
+    /** Finishes "eBay lists nothing for ... until". */
+    until: string;
+    /** The same as a short instruction. */
+    hint: string;
+  };
   /** Posting the same item again gives back the listing that is already there, never a second one. */
   safeToRepost?: boolean;
   /** Set for browser marketplaces. */

@@ -1511,53 +1511,6 @@
           "ok"
         ]
       },
-      "Marketplace": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "displayName": {
-            "type": "string"
-          },
-          "executor": {
-            "$ref": "#/components/schemas/Executor"
-          },
-          "auth": {
-            "type": "string",
-            "enum": [
-              "oauth",
-              "browser_session"
-            ]
-          },
-          "jobTypes": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "salesPollMinutes": {
-            "type": "number"
-          },
-          "importPollMinutes": {
-            "type": "number"
-          },
-          "titleMax": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
-          }
-        },
-        "required": [
-          "id",
-          "displayName",
-          "executor",
-          "auth",
-          "jobTypes",
-          "salesPollMinutes",
-          "importPollMinutes"
-        ]
-      },
       "ImportRun": {
         "type": "object",
         "properties": {
@@ -2176,6 +2129,118 @@
           "id",
           "name",
           "itemCount"
+        ]
+      },
+      "Marketplace": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "executor": {
+            "$ref": "#/components/schemas/Executor"
+          },
+          "auth": {
+            "type": "string",
+            "enum": [
+              "oauth",
+              "browser_session"
+            ]
+          },
+          "jobTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "salesPollMinutes": {
+            "type": "number"
+          },
+          "importPollMinutes": {
+            "type": "number"
+          },
+          "titleMax": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "wholePrices": {
+            "type": "boolean"
+          },
+          "minPriceCents": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "asks": {
+            "type": "string"
+          },
+          "setupHint": {
+            "type": "string"
+          },
+          "serverSetup": {
+            "type": "string"
+          },
+          "serverSetupUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "displayName",
+          "executor",
+          "auth",
+          "jobTypes",
+          "salesPollMinutes",
+          "importPollMinutes",
+          "wholePrices"
+        ]
+      },
+      "ListingOption": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "ListingField": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListingOption"
+            }
+          },
+          "needs": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "options"
         ]
       },
       "LoginProviderSettings": {
@@ -2911,9 +2976,15 @@
           "manageUrl"
         ]
       },
-      "FacebookForm": {
+      "ListingForm": {
         "type": "object",
         "properties": {
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListingField"
+            }
+          },
           "details": {
             "$ref": "#/components/schemas/PostingDetails"
           },
@@ -2922,25 +2993,12 @@
             "items": {
               "type": "string"
             }
-          },
-          "categories": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "conditions": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
           }
         },
         "required": [
+          "fields",
           "details",
-          "missing",
-          "categories",
-          "conditions"
+          "missing"
         ]
       },
       "SamplesAdded": {
@@ -4701,30 +4759,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Listing"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/marketplaces": {
-      "get": {
-        "operationId": "listMarketplaces",
-        "tags": [
-          "accounts"
-        ],
-        "description": "Marketplaces this server can work with. eBay appears only when its API keys are configured.",
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Marketplace"
-                  }
                 }
               }
             }
@@ -6778,13 +6812,37 @@
         }
       }
     },
-    "/api/marketplaces/facebook/prepare": {
-      "post": {
-        "operationId": "prepareFacebookListing",
+    "/api/marketplaces": {
+      "get": {
+        "operationId": "listMarketplaces",
         "tags": [
-          "facebook"
+          "marketplaces"
         ],
-        "description": "What Facebook asks about an item, with the answers OpenVend would give. Saves nothing and lists nothing.",
+        "description": "Every marketplace, with what the app has to know about it. One with a `serverSetup` can only be used once that is done.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Marketplace"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/marketplaces/{id}/prepare": {
+      "post": {
+        "operationId": "prepareListing",
+        "tags": [
+          "marketplaces"
+        ],
+        "description": "What a marketplace asks about an item, with the answers OpenVend would give. Saves nothing and lists nothing. eBay has its own form.",
         "requestBody": {
           "required": true,
           "content": {
@@ -6795,6 +6853,16 @@
                   "title": {
                     "type": "string",
                     "maxLength": 500
+                  },
+                  "brand": {
+                    "nullable": true,
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "size": {
+                    "nullable": true,
+                    "type": "string",
+                    "maxLength": 100
                   },
                   "condition": {
                     "nullable": true,
@@ -6821,13 +6889,23 @@
             }
           }
         },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
         "responses": {
           "200": {
             "description": "Default Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FacebookForm"
+                  "$ref": "#/components/schemas/ListingForm"
                 }
               }
             }

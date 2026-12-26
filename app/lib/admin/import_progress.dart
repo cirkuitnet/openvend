@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/api.dart';
 import '../core/data.dart';
 import '../core/format.dart';
+import '../core/marketplaces.dart';
 import '../theme.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/info_tip.dart';
@@ -156,7 +157,7 @@ class _EstimateDialogState extends ConsumerState<_EstimateDialog> {
     children: [
       Field(
         _total,
-        'Listings on ${marketplaceName(widget.account.marketplace)}',
+        'Listings on ${ref.watch(marketsProvider).name(widget.account.marketplace)}',
         help: 'A rough number is fine. Count sold ones that still show in the list.',
         keyboard: TextInputType.number,
         required: true,

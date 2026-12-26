@@ -9,36 +9,12 @@ import 'models/account.dart' as models show Account;
 import 'models/create_account_request.dart' as models show CreateAccountRequest;
 import 'models/import_run.dart' as models show ImportRun;
 import 'models/job.dart' as models show Job;
-import 'models/marketplace.dart' as models show Marketplace;
 import 'models/update_account_request.dart' as models show UpdateAccountRequest;
 
 class AccountsClient {
   AccountsClient(this._transport);
 
   final Dio _transport;
-
-  /// Marketplaces this server can work with. eBay appears only when its API keys are configured.
-  Future<List<models.Marketplace>> listMarketplaces({
-    Map<String, Object?> extra = const {},
-    CancelToken? cancelToken,
-    Options? options,
-  }) async {
-    final _options = (options ?? Options()).copyWith(
-      method: "GET",
-      responseType: ResponseType.json,
-      extra: {...?options?.extra, ...extra},
-      headers: {...?options?.headers, 'Accept': "application/json"},
-      validateStatus: (status) => status != null && (status == 200),
-    );
-    final response = await _transport.request<dynamic>(
-      "/api/marketplaces",
-      options: _options,
-      cancelToken: cancelToken,
-    );
-    return (response.data as List<Object?>)
-        .map((item) => models.Marketplace.fromJson(item as Map<String, Object?>))
-        .toList();
-  }
 
   Future<List<models.Account>> listAccounts({
     Map<String, Object?> extra = const {},

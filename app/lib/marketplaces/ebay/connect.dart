@@ -5,12 +5,12 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../core/api.dart';
-import '../core/data.dart';
-import '../core/errors.dart';
-import '../theme.dart';
-import '../widgets/dialogs.dart';
-import '../widgets/states.dart';
+import '../../core/api.dart';
+import '../../core/data.dart';
+import '../../core/errors.dart';
+import '../../theme.dart';
+import '../../widgets/dialogs.dart';
+import '../../widgets/states.dart';
 
 /// Get the sign-in link first, so the button can open it directly: browsers block windows
 /// that open after a network call.

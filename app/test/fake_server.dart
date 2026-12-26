@@ -115,6 +115,39 @@ Map<String, Object?> accountJson([Map<String, Object?> changes = const {}]) => {
   ...changes,
 };
 
+/// What the server says about a marketplace: [id] is ebay, facebook or anything made up.
+Map<String, Object?> marketJson(String id, [Map<String, Object?> changes = const {}]) => {
+  'id': id,
+  'salesPollMinutes': 60,
+  'importPollMinutes': 1440,
+  ...switch (id) {
+    'ebay' => {
+      'name': 'eBay',
+      'displayName': 'eBay',
+      'executor': 'server',
+      'auth': 'oauth',
+      'jobTypes': ['import_listings', 'check_sales', 'delist', 'post_listing'],
+      'titleMax': 80,
+      'wholePrices': false,
+      'asks': 'Category, condition and item specifics.',
+      'setupHint': 'Choose your policies and ZIP code in the settings first',
+    },
+    'facebook' => {
+      'name': 'Facebook',
+      'displayName': 'Facebook Marketplace',
+      'executor': 'worker',
+      'auth': 'browser_session',
+      'jobTypes': ['import_listings', 'check_sales', 'delist', 'post_listing'],
+      'titleMax': 99,
+      'wholePrices': true,
+      'minPriceCents': 100,
+      'asks': 'Category and condition.',
+    },
+    _ => {'executor': 'worker', 'auth': 'browser_session', 'jobTypes': <Object?>[], 'wholePrices': false},
+  },
+  ...changes,
+};
+
 /// Stands in for the server at the HTTP layer, so the generated client is tested too.
 class FakeServer implements HttpClientAdapter {
   final Map<String, Reply Function(RequestOptions r)> routes = {
@@ -142,7 +175,7 @@ class FakeServer implements HttpClientAdapter {
     ),
     'GET /api/tags': (_) => (200, <Object?>[]),
     'GET /api/accounts': (_) => (200, [accountJson()]),
-    'GET /api/marketplaces': (_) => (200, <Object?>[]),
+    'GET /api/marketplaces': (_) => (200, [marketJson('ebay'), marketJson('facebook')]),
     'GET /api/users': (_) => (200, [sam, robin]),
     'GET /api/ai': (_) => (200, {'draft': false, 'autoDraft': false, 'search': false, 'adapt': false}),
     'GET /api/duplicates': (_) => (200, {'total': 0, 'pairs': <Object?>[]}),

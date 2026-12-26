@@ -1,4 +1,4 @@
-import type { MarketplaceDescriptor, PostListingPayload, PostListingResult, PostingDetails } from '@openvend/contract';
+import type { MarketplaceDescriptor, PostListingPayload, PostListingResult, PostingDetails, PriceRules } from '@openvend/contract';
 import { type RawBuilder, sql } from 'kysely';
 import { type Database, json } from '../db/index.js';
 import type { Account, Item, Job } from '../db/schema.js';
@@ -36,12 +36,6 @@ export interface PostingSettings {
   postHours: { from: number; to: number };
 }
 
-/**
- * Marketplaces that list new items unless someone switches it off. An account still has to be set up
- * first, and items from before it was connected stay off it until a person picks them.
- */
-const LISTS_BY_DEFAULT: ReadonlySet<string> = new Set(['ebay']);
-
 export const DEFAULT_POSTING: Omit<PostingSettings, 'listItems' | 'autoList'> = {
   markupPercent: 0,
   listFromOthers: false,
@@ -49,11 +43,16 @@ export const DEFAULT_POSTING: Omit<PostingSettings, 'listItems' | 'autoList'> = 
   postHours: { from: 9, to: 21 },
 };
 
-export function postingSettings(account: Pick<Account, 'marketplace' | 'settings'>): PostingSettings {
+/** What someone chose for an account, or how its marketplace starts out. */
+export function postingSettings(
+  account: Pick<Account, 'settings'>,
+  marketplace: Pick<MarketplaceDescriptor, 'listsByDefault'> | undefined,
+): PostingSettings {
+  const lists = marketplace?.listsByDefault ?? false;
   const s = account.settings as Partial<PostingSettings>;
-  const autoList = s.autoList ?? LISTS_BY_DEFAULT.has(account.marketplace);
+  const autoList = s.autoList ?? lists;
   return {
-    listItems: s.listItems ?? LISTS_BY_DEFAULT.has(account.marketplace),
+    listItems: s.listItems ?? lists,
     markupPercent: s.markupPercent ?? DEFAULT_POSTING.markupPercent,
     autoList,
     listFromOthers: autoList && (s.listFromOthers ?? DEFAULT_POSTING.listFromOthers),
@@ -63,14 +62,16 @@ export function postingSettings(account: Pick<Account, 'marketplace' | 'settings
 }
 
 /** Whether an item someone adds starts out switched on for this account. */
-export function onForNewItems(account: Pick<Account, 'marketplace' | 'settings'>): boolean {
-  const { listItems, autoList } = postingSettings(account);
-  return listItems && autoList;
-}
+export const onForNewItems = (s: Pick<PostingSettings, 'listItems' | 'autoList'>): boolean => s.listItems && s.autoList;
 
-/** The item's price on an account. The app shows the same sum while someone types. */
+/** The item's price plus the markup. The app shows the same sum while someone types. */
 export function markedUp(cents: number | null, markupPercent: number): number | null {
   return cents === null ? null : Math.round((cents * (100 + markupPercent)) / 100);
+}
+
+/** The nearest price a marketplace takes. The app does the same sum. */
+export function fitPrice(cents: number, { wholeUnits, minCents = 0 }: PriceRules = {}): number {
+  return Math.max(minCents, wholeUnits ? Math.round(cents / 100) * 100 : cents);
 }
 
 /**
@@ -170,6 +171,7 @@ export interface Turn {
 export interface Choice {
   itemId: string;
   enabled: boolean;
+  itemPriceCents: number | null;
   /** Set for this account by a person. */
   ownPriceCents: number | null;
   ownTitle: string | null;
@@ -179,6 +181,13 @@ export interface Choice {
   /** Someone pressed "List now", and it isn't queued yet. */
   askedAt: Date | null;
   state: ChoiceState;
+}
+
+/** Everything about one item on one account. */
+export interface ItemChoice extends Choice, Turn {
+  account: Account;
+  /** What it costs there. */
+  priceCents: number | null;
 }
 
 export interface ChoiceInput {
@@ -201,20 +210,30 @@ export class PostingService {
     private readonly details: DetailsService,
   ) {}
 
+  settings(account: Pick<Account, 'marketplace' | 'settings'>): PostingSettings {
+    return postingSettings(account, this.registry.get(account.marketplace));
+  }
+
+  /** What the item costs on an account: its own price there, or the item's price plus the markup, as the marketplace takes it. */
+  priceOn(choice: Pick<Choice, 'itemPriceCents' | 'ownPriceCents'>, account: Pick<Account, 'marketplace' | 'settings'>): number | null {
+    const cents = choice.ownPriceCents ?? markedUp(choice.itemPriceCents, this.settings(account).markupPercent);
+    return cents && fitPrice(cents, this.registry.get(account.marketplace)?.price);
+  }
+
   /** Every item with its state on one account. `copying`: see DetailsService. */
   private states(
     account: Pick<Account, 'id' | 'marketplace' | 'settings'>,
     copying: string[],
     itemId?: string,
   ): RawBuilder<Choice & { chosen: boolean; offered: boolean; created_at: Date }> {
-    const auto = postingSettings(account).listFromOthers;
+    const auto = this.settings(account).listFromOthers;
     const titleMax = this.registry.get(account.marketplace)?.text?.titleMax ?? null;
     return sql`
       SELECT i.id AS "itemId", i.created_at, m.item_id IS NOT NULL AS chosen, e.enabled,
         -- Would go up here if someone agreed to list what is live elsewhere.
         NOT e.enabled AND m.item_id IS NULL AND elsewhere.item_id IS NOT NULL AND here.item_id IS NULL
           AND i.status = 'active' AND i.quantity > 0 AS offered,
-        m.price_cents AS "ownPriceCents", m.title AS "ownTitle", m.description AS "ownDescription", m.details, m.post_error AS "postError", m.asked_at AS "askedAt",
+        i.price_cents AS "itemPriceCents", m.price_cents AS "ownPriceCents", m.title AS "ownTitle", m.description AS "ownDescription", m.details, m.post_error AS "postError", m.asked_at AS "askedAt",
         CASE
           WHEN here.live THEN 'listed'
           WHEN NOT e.enabled THEN 'off'
@@ -261,7 +280,7 @@ export class PostingService {
   }
 
   /** One item on every account, oldest account first. */
-  async choices(itemId: string, now = new Date()): Promise<(Choice & Turn & { account: Account })[]> {
+  async choices(itemId: string, now = new Date()): Promise<ItemChoice[]> {
     const accounts = await this.db.selectFrom('marketplace_account').selectAll().orderBy('created_at').execute();
     const out = [];
     for (const account of accounts) {
@@ -271,10 +290,10 @@ export class PostingService {
     return out;
   }
 
-  async choice(itemId: string, account: Account, now = new Date()): Promise<(Choice & Turn & { account: Account }) | null> {
+  async choice(itemId: string, account: Account, now = new Date()): Promise<ItemChoice | null> {
     const { rows } = await this.states(account, await this.details.copying(), itemId).execute(this.db);
     const choice = rows[0];
-    return choice ? { ...choice, ...(await this.turn(account, choice, now)), account } : null;
+    return choice ? { ...choice, ...(await this.turn(account, choice, now)), priceCents: this.priceOn(choice, account), account } : null;
   }
 
   /** Why an item in line isn't up yet, and whether someone can send it to the front. */
@@ -321,7 +340,7 @@ export class PostingService {
 
   /** When something asked for with "List now" may go up. An official API needs no pace; a browser keeps to the hours. */
   private askedPostAt(account: Account, now: Date): Date {
-    return this.registry.get(account.marketplace)?.executor === 'server' ? now : nextPostAt(postingSettings(account), null, now);
+    return this.registry.get(account.marketplace)?.executor === 'server' ? now : nextPostAt(this.settings(account), null, now);
   }
 
   private async workerGone(account: Account, now: Date): Promise<boolean> {
@@ -418,7 +437,7 @@ export class PostingService {
       fromOthers: rows.reduce((n, r) => n + Number(r.offered), 0),
     };
     if (!waiting || hold !== 'none' || !(await this.ready(account))) return { ...counts, nextAt: null, doneAt: null };
-    const s = postingSettings(account);
+    const s = this.settings(account);
     const { last, today } = await this.posts(account.id, now);
     const nextAt = nextPostAt(s, last, now, today);
     return { ...counts, nextAt, doneAt: new Date(nextAt.getTime() + Math.floor((waiting - 1) / s.postsPerDay) * DAY_MS) };
@@ -427,7 +446,7 @@ export class PostingService {
   /** Why nothing goes up on this account, whatever is in line. */
   async hold(account: Account): Promise<PostingHold> {
     if (!(await this.canList(account))) return 'none';
-    if (!postingSettings(account).listItems) return 'off';
+    if (!this.settings(account).listItems) return 'off';
     if (this.registry.serverAdapter(account.marketplace)?.readyToPost?.(account) === false) return 'setup';
     if (!account.import_finished_at) return 'first_import';
     return (await this.needsALook(account)) ? 'check' : 'none';
@@ -439,11 +458,11 @@ export class PostingService {
    */
   async remindOfSetup(db: Database, account: Account): Promise<void> {
     if ((await this.hold(account)) !== 'setup') return resolveAlerts(db, { kinds: ['posting_setup'], accountId: account.id });
-    const name = this.registry.get(account.marketplace)?.displayName ?? account.marketplace;
+    const { displayName, setup } = this.registry.get(account.marketplace)!;
     await raiseAlert(db, {
       kind: 'posting_setup',
       accountId: account.id,
-      message: `${name} lists nothing for ${account.label} until you choose a shipping, a payment and a return policy, and where your items ship from. ${name} calls these business policies.`,
+      message: `${displayName} lists nothing for ${account.label} until ${setup?.until ?? 'its settings are complete.'}`,
     });
   }
 
@@ -497,7 +516,7 @@ export class PostingService {
   async postNext(account: Account, descriptor: MarketplaceDescriptor, now = new Date()): Promise<boolean> {
     if (!(await this.ready(account))) return false;
     const { last, today } = await this.posts(account.id, now);
-    const due = nextPostAt(postingSettings(account), last, now, today) <= now;
+    const due = nextPostAt(this.settings(account), last, now, today) <= now;
     const askedDue = this.askedPostAt(account, now) <= now;
     if (!due && !askedDue) return false;
     const dedupeKey = `post:${account.id}`;
@@ -558,7 +577,7 @@ export class PostingService {
       itemId,
       title,
       description: choice.ownDescription ?? item.description,
-      price: { amountCents: priceOn(item, choice, account)!, currency: item.currency.trim() },
+      price: { amountCents: this.priceOn(choice, account)!, currency: item.currency.trim() },
       quantity: item.quantity,
       photoIds: photos.map((p) => p.id),
       ...(choice.details ? { details: choice.details } : {}),
@@ -617,20 +636,6 @@ export class PostingService {
       .onConflict((oc) => oc.columns(['item_id', 'account_id']).doUpdateSet(row))
       .execute();
   }
-}
-
-/** Facebook drops the point from "12.50" and asks for $1,250. */
-const NO_CENTS: ReadonlySet<string> = new Set(['facebook']);
-
-/** What the item costs on an account: its own price there, or the item's price plus the markup, in whole dollars where it has to be. */
-export function priceOn(
-  item: Pick<Item, 'price_cents'>,
-  choice: Pick<Choice, 'ownPriceCents'>,
-  account: Pick<Account, 'marketplace' | 'settings'>,
-): number | null {
-  const cents = choice.ownPriceCents ?? markedUp(item.price_cents, postingSettings(account).markupPercent);
-  if (!cents || !NO_CENTS.has(account.marketplace)) return cents;
-  return Math.max(100, Math.round(cents / 100) * 100);
 }
 
 const sameTitle = (a: string, b: string) => squash(a) === squash(b);

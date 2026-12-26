@@ -1,12 +1,5 @@
-import type {
-  MarketplaceActions,
-  MarketplaceDescriptor,
-  MarketplaceJobType,
-  PostListingPayload,
-  PostingDetails,
-} from '@openvend/contract';
+import type { ListingField, MarketplaceActions, MarketplaceDescriptor, MarketplaceJobType, PostingDetails } from '@openvend/contract';
 import type { Account } from '../db/schema.js';
-import { prepareFacebookListing } from './facebook/listing.js';
 
 /** An adapter that runs inside the server, usually against an official API. */
 export interface ServerAdapter<Ctx = unknown> extends MarketplaceActions<Ctx> {
@@ -15,10 +8,40 @@ export interface ServerAdapter<Ctx = unknown> extends MarketplaceActions<Ctx> {
   context(account: Account): Promise<Ctx>;
   /** Has someone made the choices this marketplace needs before anything can be listed? Absent: it needs none. */
   readyToPost?(account: Pick<Account, 'settings'>): boolean;
+  /** What it asks about an item. For a marketplace whose questions don't fit in plain fields, see eBay's own routes. */
+  readonly form?: ListingForm;
 }
 
-/** Completes what the marketplace asks about an item, before a worker sets out to list it. `missing`: what a person has to say. */
-export type PreparePost = (post: PostListingPayload) => { details: PostingDetails; missing: string[] };
+/** What is known about an item that can help to answer a marketplace's questions. */
+export interface ItemFacts {
+  title: string;
+  brand?: string | null | undefined;
+  size?: string | null | undefined;
+  condition?: string | null | undefined;
+  category?: string | null | undefined;
+}
+
+/** What a marketplace asks about an item, with what a person answered completed from what the item says. */
+export type ListingForm = (item: ItemFacts, chosen: PostingDetails) => { fields: ListingField[]; details: PostingDetails };
+
+export interface PreparedForm {
+  fields: ListingField[];
+  details: PostingDetails;
+  /** What a person still has to say, as in "a condition". */
+  missing: string[];
+}
+
+function isAnswered(field: ListingField, details: PostingDetails): boolean {
+  if (field.id === 'category') return !!details.categoryId;
+  if (field.id === 'condition') return !!details.conditionId;
+  return !!details.aspects?.[field.id]?.length;
+}
+
+/** Why a marketplace can't be used on this server yet, and where to read how to change that. */
+export interface ServerSetup {
+  text: string;
+  url: string;
+}
 
 /**
  * Marketplaces the server knows about. A worker-executed marketplace only needs a
@@ -27,17 +50,25 @@ export type PreparePost = (post: PostListingPayload) => { details: PostingDetail
 export class MarketplaceRegistry {
   private readonly descriptors = new Map<string, MarketplaceDescriptor>();
   private readonly adapters = new Map<string, ServerAdapter>();
-  private readonly prepares = new Map<string, PreparePost>();
+  private readonly forms = new Map<string, ListingForm>();
+  private readonly unavailable: { descriptor: MarketplaceDescriptor; setup: ServerSetup }[] = [];
 
   registerServerAdapter<Ctx>(adapter: ServerAdapter<Ctx>): this {
     this.descriptors.set(adapter.descriptor.id, adapter.descriptor);
     this.adapters.set(adapter.descriptor.id, adapter as ServerAdapter);
+    if (adapter.form) this.forms.set(adapter.descriptor.id, adapter.form);
     return this;
   }
 
-  registerWorkerMarketplace(descriptor: MarketplaceDescriptor & { executor: 'worker' }, preparePost?: PreparePost): this {
+  registerWorkerMarketplace(descriptor: MarketplaceDescriptor & { executor: 'worker' }, form?: ListingForm): this {
     this.descriptors.set(descriptor.id, descriptor);
-    if (preparePost) this.prepares.set(descriptor.id, preparePost);
+    if (form) this.forms.set(descriptor.id, form);
+    return this;
+  }
+
+  /** People see that it exists and what it needs. Nothing else works with it. */
+  registerUnavailable(descriptor: MarketplaceDescriptor, setup: ServerSetup): this {
+    this.unavailable.push({ descriptor, setup });
     return this;
   }
 
@@ -49,12 +80,19 @@ export class MarketplaceRegistry {
     return [...this.descriptors.values()];
   }
 
+  listUnavailable(): readonly { descriptor: MarketplaceDescriptor; setup: ServerSetup }[] {
+    return this.unavailable;
+  }
+
   serverAdapter(id: string): ServerAdapter | undefined {
     return this.adapters.get(id);
   }
 
-  preparePost(id: string): PreparePost | undefined {
-    return this.prepares.get(id);
+  /** Null: it asks nothing, or in its own way. */
+  prepare(id: string, item: ItemFacts, chosen: PostingDetails): PreparedForm | null {
+    const form = this.forms.get(id)?.(item, chosen);
+    if (!form) return null;
+    return { ...form, missing: form.fields.flatMap((f) => (f.needs && !isAnswered(f, form.details) ? [f.needs] : [])) };
   }
 
   supports(id: string, jobType: MarketplaceJobType): boolean {
@@ -69,6 +107,7 @@ export class MarketplaceRegistry {
  */
 export const facebookDescriptor = {
   id: 'facebook',
+  name: 'Facebook',
   displayName: 'Facebook Marketplace',
   executor: 'worker',
   jobTypes: ['import_listings', 'check_sales', 'delist', 'post_listing', 'read_details'],
@@ -76,6 +115,9 @@ export const facebookDescriptor = {
   salesPollMinutes: 60,
   importPollMinutes: 1440,
   auth: 'browser_session',
+  // Its form drops the point from "12.50" and asks for $1,250.
+  price: { wholeUnits: true, minCents: 100 },
+  asks: 'Category and condition. If you skip this, OpenVend fills them in from the item.',
   text: {
     // Seen in use. Facebook doesn't document a limit.
     titleMax: 99,
@@ -95,5 +137,3 @@ export const facebookDescriptor = {
     quietHours: { from: 23, to: 7 },
   },
 } as const satisfies MarketplaceDescriptor;
-
-export const prepareFacebookPost: PreparePost = (post) => prepareFacebookListing(post, post.details ?? {});

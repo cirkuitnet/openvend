@@ -103,7 +103,7 @@ export class JobService {
     } else if (job.type === 'post_listing') {
       const post = job.item_id ? await this.posting.payload(account, job.item_id) : null;
       if (!post) throw new AdapterError('not_found', NOT_WANTED);
-      const prepared = this.registry.preparePost(account.marketplace)?.(post);
+      const prepared = this.registry.prepare(account.marketplace, post, post.details ?? {});
       if (prepared?.missing.length) {
         const name = this.registry.get(account.marketplace)!.displayName;
         throw new AdapterError('unsupported', `${name} needs ${prepared.missing.join(' and ')}. Add it to the item`);
