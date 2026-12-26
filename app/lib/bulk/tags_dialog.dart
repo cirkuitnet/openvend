@@ -84,7 +84,6 @@ class _BulkTagsDialogState extends ConsumerState<_BulkTagsDialog> {
     submitLabel: 'Save',
     onSubmit: _save,
     children: [
-      TagsField(_tags),
       ListenableBuilder(
         listenable: _tags,
         builder: (context, _) {
@@ -92,26 +91,29 @@ class _BulkTagsDialogState extends ConsumerState<_BulkTagsDialog> {
             for (final t in _onSome)
               if (!_tags.has(t.name) && !_removed.contains(t.name)) t,
           ];
-          if (some.isEmpty) return const SizedBox.shrink();
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 8,
             children: [
-              Text('Only on some', style: context.text.labelLarge),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final t in some)
-                    InputChip(
-                      label: Text('${t.name} · ${count(t.items)}'),
-                      tooltip: 'Add to all',
-                      onPressed: () => _tags.add(t.name),
-                      deleteButtonTooltipMessage: 'Remove ${t.name}',
-                      onDeleted: () => setState(() => _removed.add(t.name)),
-                    ),
-                ],
-              ),
+              TagsField(_tags),
+              if (some.isNotEmpty) ...[
+                const SizedBox.shrink(),
+                Text('Only on some', style: context.text.labelLarge),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final t in some)
+                      InputChip(
+                        label: Text('${t.name} · ${count(t.items)}'),
+                        tooltip: 'Add to all',
+                        onPressed: () => _tags.add(t.name),
+                        deleteButtonTooltipMessage: 'Remove ${t.name}',
+                        onDeleted: () => setState(() => _removed.add(t.name)),
+                      ),
+                  ],
+                ),
+              ],
             ],
           );
         },
