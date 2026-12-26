@@ -67,13 +67,12 @@ export class ListingCollector extends PageData {
     const title = typeof o.marketplace_listing_title === 'string' ? o.marketplace_listing_title : prev?.title;
     // The same listing shows up in pieces; a piece without a title is no use on its own.
     if (!title) return;
-    const status = statusOf(state);
     const price = priceOf(o) ?? prev?.price;
     const photo = imageOf(o.primary_listing_photo);
     const next: ExternalListingInput = {
       externalId: o.id,
       url: `${this.linkOrigin}/marketplace/item/${o.id}/`,
-      status: status !== 'unknown' ? status : (prev?.status ?? 'unknown'),
+      status: statusOf(state),
       title: title.slice(0, 500),
       ...(price ? { price } : {}),
       photoUrls: photo ? [photo] : (prev?.photoUrls ?? []),

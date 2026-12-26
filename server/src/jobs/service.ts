@@ -87,11 +87,12 @@ export class JobService {
       const since = account.sales_checked_until
         ? new Date(account.sales_checked_until.getTime() - SALES_OVERLAP_MS)
         : new Date(Date.now() - INITIAL_SALES_LOOKBACK_MS);
+      // One that is being reviewed or was unclear for another reason can sell as well.
       const active = await this.db
         .selectFrom('listing')
         .select('external_id')
         .where('account_id', '=', job.account_id)
-        .where('status', '=', 'active')
+        .where('status', 'in', ['active', 'unknown'])
         .execute();
       payload = {
         ...payload,

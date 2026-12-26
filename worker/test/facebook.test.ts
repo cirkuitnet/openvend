@@ -31,6 +31,14 @@ describe('Facebook page data', () => {
     expect(c.take()).toMatchObject([{ status: 'active' }]);
   });
 
+  it('does not take one for active that turns out not to be live', () => {
+    for (const pieces of [['"is_sold":false', '"is_live":false'], ['"is_live":false', '"is_sold":false']]) {
+      const c = new ListingCollector();
+      for (const piece of pieces) c.addJson(`{"id":"1","marketplace_listing_title":"Lamp",${piece}}`);
+      expect(c.listings).toMatchObject([{ status: 'unknown' }]);
+    }
+  });
+
   it('reads prices only when sure of them', () => {
     expect(parseDollars('Free')?.amountCents).toBe(0);
     expect(parseDollars('$1,234.50')?.amountCents).toBe(123_450);
