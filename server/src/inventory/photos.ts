@@ -21,7 +21,7 @@ export async function photoForListing(file: Buffer, side = LISTING_SIDE): Promis
       .jpeg({ quality: 90 })
       .toBuffer();
   } catch (cause) {
-    throw new AdapterError('error', "One of the photos can't be read. Save it as a JPEG and add it again", { cause });
+    throw new AdapterError('unsupported', "One of the photos can't be read. Save it as a JPEG and add it again", { cause });
   }
 }
 
@@ -44,6 +44,21 @@ const EXT_BY_TYPE: Record<string, string> = {
 
 export function isSupportedImageType(type: string): boolean {
   return type in EXT_BY_TYPE;
+}
+
+/** Where to get the first photo of each item, by item. */
+export async function coversOf(db: Database, itemIds: readonly string[]): Promise<Map<string, string>> {
+  if (!itemIds.length) return new Map();
+  const rows = await db
+    .selectFrom('photo')
+    .select(['id', 'item_id'])
+    .where('item_id', 'in', [...itemIds])
+    .where('storage_key', 'is not', null)
+    .distinctOn('item_id')
+    .orderBy('item_id')
+    .orderBy('position')
+    .execute();
+  return new Map(rows.map((p) => [p.item_id, `/api/photos/${p.id}/file`]));
 }
 
 /**

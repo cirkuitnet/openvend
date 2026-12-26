@@ -4,13 +4,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../bulk/selection.dart';
+import '../bulk/selection_bar.dart';
 import '../core/api.dart';
 import '../core/data.dart';
 import '../core/errors.dart';
 import '../core/format.dart';
 import '../core/marketplaces.dart';
+import '../core/paged.dart';
 import '../theme.dart';
+import '../to_fix/to_fix_list.dart';
 import '../widgets/photo_view.dart';
+import '../widgets/round_tick.dart';
 import '../widgets/states.dart';
 import '../widgets/stickers.dart';
 import 'item_filters.dart';
@@ -55,7 +60,10 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
     if (!mounted || !_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
     if (_scroll.position.extentAfter > 900) return;
     final query = ref.read(itemsQueryProvider);
-    unawaited(attempt(context, ref.read(itemsProvider(query).notifier).loadMore));
+    final PagedNotifier<Object> list = query.toFix
+        ? ref.read(toFixProvider(query).notifier)
+        : ref.read(itemsProvider(query).notifier);
+    unawaited(attempt(context, list.loadMore));
   }
 
   void _onSearch(String text) {
@@ -78,17 +86,23 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
   Widget build(BuildContext context) {
     final query = ref.watch(itemsQueryProvider);
     final canAsk = ref.watch(aiFeaturesProvider).value?.search ?? false;
-    final items = ref.watch(itemsProvider(query));
+    final selecting = ref.watch(selectionProvider.select((s) => s != null));
+    final items = query.toFix ? null : ref.watch(itemsProvider(query));
     final counts = ref.watch(statsProvider).value?.itemsByStatus;
     final pad = context.isWide ? 32.0 : 16.0;
 
-    int? count(ItemStatus? s) {
+    int? having(ItemStatus? s) {
       if (counts == null) return null;
       return s == null ? counts.values.fold<int>(0, (a, b) => a + b) : counts[s.toJson()] ?? 0;
     }
 
     // A window taller than the first page has nothing to scroll: fill it.
-    ref.listen(itemsProvider(query), (_, _) => WidgetsBinding.instance.addPostFrameCallback((_) => _maybeLoadMore()));
+    void fill() => WidgetsBinding.instance.addPostFrameCallback((_) => _maybeLoadMore());
+    if (query.toFix) {
+      ref.listen(toFixProvider(query), (_, _) => fill());
+    } else {
+      ref.listen(itemsProvider(query), (_, _) => fill());
+    }
 
     // The search was changed from elsewhere: a tag on an item, or the AI.
     ref.listen(itemsQueryProvider, (old, query) {
@@ -126,102 +140,137 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
       ),
     );
 
-    return Scaffold(
-      floatingActionButton: context.isWide
-          ? null
-          : FloatingActionButton.extended(
-              onPressed: () => context.go('/items/new'),
-              icon: const Icon(Icons.add),
-              label: const Text('Add item'),
-            ),
-      body: SafeArea(
-        child: CustomScrollView(
-          controller: _scroll,
-          slivers: [
-            SliverPadding(
-              padding: EdgeInsets.fromLTRB(pad, 16, pad, 12),
-              sliver: SliverToBoxAdapter(
-                child: Row(
-                  children: [
-                    Expanded(child: search),
-                    if (context.isWide) ...[
-                      const SizedBox(width: 16),
-                      FilledButton.icon(
-                        onPressed: () => context.go('/items/new'),
-                        icon: const Icon(Icons.add, size: 18),
-                        label: const Text('Add item'),
+    final toFix = ref.watch(statsProvider).value?.itemsToFix ?? 0;
+    final states = [
+      for (final (status, label) in _filters) ...[
+        ChoiceChip(
+          label: Text(switch (having(status)) {
+            null => label,
+            final n => '$label ${count(n)}',
+          }),
+          selected: !query.toFix && query.status == status,
+          onSelected: (_) => ref.read(itemsQueryProvider.notifier).setStatus(status),
+        ),
+        if (status == ItemStatus.active && (toFix > 0 || query.toFix))
+          ChoiceChip(
+            label: Text('To fix ${count(toFix)}'),
+            selected: query.toFix,
+            onSelected: (_) => ref.read(itemsQueryProvider.notifier).showToFix(),
+          ),
+      ],
+    ];
+    const narrowing = [SortChip(), FiltersChip(), _TagFilter()];
+
+    return PopScope(
+      // Android's back button: out of selecting first.
+      canPop: !selecting,
+      onPopInvokedWithResult: (popped, _) => popped ? null : ref.read(selectionProvider.notifier).clear(),
+      child: Scaffold(
+        floatingActionButton: context.isWide || selecting
+            ? null
+            : FloatingActionButton.extended(
+                onPressed: () => context.go('/items/new'),
+                icon: const Icon(Icons.add),
+                label: const Text('Add item'),
+              ),
+        body: SafeArea(
+          child: Column(
+            children: [
+              if (selecting)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(pad - 12, 16, context.isWide ? pad : 8, 12),
+                  child: const SelectionBar(),
+                ),
+              Expanded(
+                child: CustomScrollView(
+                  controller: _scroll,
+                  slivers: [
+                    if (!selecting)
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(pad, 16, pad, 12),
+                        sliver: SliverToBoxAdapter(
+                          child: Row(
+                            children: [
+                              Expanded(child: search),
+                              if (context.isWide) ...[
+                                const SizedBox(width: 16),
+                                FilledButton.icon(
+                                  onPressed: () => context.go('/items/new'),
+                                  icon: const Icon(Icons.add, size: 18),
+                                  label: const Text('Add item'),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
                       ),
-                    ],
+                    if (!selecting || context.isWide)
+                      SliverToBoxAdapter(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          padding: EdgeInsets.symmetric(horizontal: pad),
+                          child: Row(
+                            spacing: 8,
+                            children: context.isWide ? [...narrowing, ...states] : [...states, ...narrowing],
+                          ),
+                        ),
+                      ),
+                    if (query.filters != noFilters)
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(pad, 10, pad, 0),
+                        sliver: const SliverToBoxAdapter(child: ActiveFilters()),
+                      ),
+                    SliverPadding(padding: EdgeInsets.only(top: selecting && !context.isWide ? 4 : 16)),
+                    if (items?.value case ItemPage(similar: true))
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(pad, 0, pad, 12),
+                        sliver: SliverToBoxAdapter(
+                          child: Text(
+                            'Nothing matches "${query.text}" exactly. These are close:',
+                            style: context.text.bodyMedium,
+                          ),
+                        ),
+                      ),
+                    if (query.toFix)
+                      ToFixList(query: query, padding: pad)
+                    else
+                      ...switch (items) {
+                        AsyncValue(:final value?) when value.items.isEmpty => [
+                          SliverToBoxAdapter(
+                            child: _Empty(query: query, hasAny: (having(null) ?? 0) > 0),
+                          ),
+                        ],
+                        AsyncValue(:final value?) => [
+                          SliverPadding(
+                            padding: EdgeInsets.symmetric(horizontal: pad),
+                            sliver: SliverGrid.builder(
+                              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                                maxCrossAxisExtent: 230,
+                                mainAxisSpacing: 16,
+                                crossAxisSpacing: 12,
+                                childAspectRatio: 0.7,
+                              ),
+                              itemCount: value.items.length,
+                              itemBuilder: (_, i) => ItemCard(item: value.items[i]),
+                            ),
+                          ),
+                        ],
+                        AsyncValue(:final error?) => [
+                          SliverToBoxAdapter(
+                            child: ErrorState(
+                              message: errorText(error),
+                              onRetry: () => ref.invalidate(itemsProvider(query)),
+                            ),
+                          ),
+                        ],
+                        _ => [const SliverToBoxAdapter(child: LoadingState())],
+                      },
+                    const SliverPadding(padding: EdgeInsets.only(bottom: 96)),
                   ],
                 ),
               ),
-            ),
-            SliverToBoxAdapter(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: EdgeInsets.symmetric(horizontal: pad),
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    const SortChip(),
-                    const FiltersChip(),
-                    const _TagFilter(),
-                    for (final (status, label) in _filters)
-                      ChoiceChip(
-                        label: Text(count(status) == null ? label : '$label ${count(status)}'),
-                        selected: query.status == status,
-                        onSelected: (_) => ref.read(itemsQueryProvider.notifier).setStatus(status),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            if (query.filters != noFilters)
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(pad, 10, pad, 0),
-                sliver: const SliverToBoxAdapter(child: ActiveFilters()),
-              ),
-            const SliverPadding(padding: EdgeInsets.only(top: 16)),
-            if (items.value case ItemPage(similar: true))
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(pad, 0, pad, 12),
-                sliver: SliverToBoxAdapter(
-                  child: Text(
-                    'Nothing matches "${query.text}" exactly. These are close:',
-                    style: context.text.bodyMedium,
-                  ),
-                ),
-              ),
-            ...switch (items) {
-              AsyncValue(:final value?) when value.items.isEmpty => [
-                SliverToBoxAdapter(
-                  child: _Empty(query: query, hasAny: (count(null) ?? 0) > 0),
-                ),
-              ],
-              AsyncValue(:final value?) => [
-                SliverPadding(
-                  padding: EdgeInsets.symmetric(horizontal: pad),
-                  sliver: SliverGrid.builder(
-                    gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                      maxCrossAxisExtent: 230,
-                      mainAxisSpacing: 16,
-                      crossAxisSpacing: 12,
-                      childAspectRatio: 0.7,
-                    ),
-                    itemCount: value.items.length,
-                    itemBuilder: (_, i) => ItemCard(item: value.items[i]),
-                  ),
-                ),
-              ],
-              AsyncValue(:final error?) => [
-                SliverToBoxAdapter(
-                  child: ErrorState(message: errorText(error), onRetry: () => ref.invalidate(itemsProvider(query))),
-                ),
-              ],
-              _ => [const SliverToBoxAdapter(child: LoadingState())],
-            },
-            const SliverPadding(padding: EdgeInsets.only(bottom: 96)),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -313,53 +362,88 @@ class _Empty extends StatelessWidget {
   }
 }
 
-class ItemCard extends StatelessWidget {
+/// Opens the item. While someone is selecting, it ticks it.
+class ItemCard extends ConsumerStatefulWidget {
   const ItemCard({super.key, required this.item});
   final ItemSummary item;
 
   @override
-  Widget build(BuildContext context) => Card(
-    child: InkWell(
-      onTap: () => context.go('/items/${item.id}'),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          AspectRatio(
-            aspectRatio: 1,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                PhotoView(item.coverPhotoUrl, thumbnail: 240),
-                Positioned(
-                  left: 8,
-                  bottom: 8,
-                  child: PriceTag(status: item.status, cents: item.priceCents, currency: item.currency),
+  ConsumerState<ItemCard> createState() => _ItemCardState();
+}
+
+class _ItemCardState extends ConsumerState<ItemCard> {
+  bool _pointedAt = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
+    // Null while nobody is selecting.
+    final ticked = ref.watch(selectionProvider.select((s) => s?.has(item.id)));
+    void tick() => ref.read(selectionProvider.notifier).toggle(item.id);
+    return Semantics(
+      checked: ticked,
+      child: Card(
+        shape: ticked ?? false
+            ? RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(color: context.colors.primary, width: 3),
+              )
+            : null,
+        child: InkWell(
+          onTap: ticked == null ? () => context.go('/items/${item.id}') : tick,
+          onLongPress: ticked == null ? tick : null,
+          onHover: (over) => setState(() => _pointedAt = over),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AspectRatio(
+                aspectRatio: 1,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    PhotoView(item.coverPhotoUrl, thumbnail: 240),
+                    Positioned(
+                      left: 8,
+                      bottom: 8,
+                      child: PriceTag(status: item.status, cents: item.priceCents, currency: item.currency),
+                    ),
+                    if (ticked != null || _pointedAt)
+                      Positioned(
+                        left: 0,
+                        top: 0,
+                        child: RoundTick(
+                          value: ticked ?? false,
+                          onChanged: (_) => tick(),
+                          label: 'Select ${item.title}',
+                        ),
+                      ),
+                  ],
                 ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.quantity > 1 ? '${item.title} (${item.quantity})' : item.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.text.bodyMedium?.copyWith(height: 1.25, fontWeight: FontWeight.w500),
-                  ),
-                  const Spacer(),
-                  _Listings(item.listings),
-                ],
               ),
-            ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.quantity > 1 ? '${item.title} (${item.quantity})' : item.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.text.bodyMedium?.copyWith(height: 1.25, fontWeight: FontWeight.w500),
+                      ),
+                      const Spacer(),
+                      _Listings(item.listings),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// Where an item is listed, on one line: a dot per listing with the marketplace's name.

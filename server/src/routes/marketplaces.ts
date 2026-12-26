@@ -24,6 +24,8 @@ const MarketplaceDto = z.object({
   minPriceCents: z.number().int().optional(),
   /** What it asks about an item, for a tooltip. Missing: nothing. */
   asks: z.string().optional(),
+  /** Where a seller sees everything they have up there. */
+  listingsUrl: z.string().optional(),
   /** What an account needs before anything can be listed, while its posting hold is `setup`. */
   setupHint: z.string().optional(),
   /** Set when it can't be used until someone changes the server: what is needed. */
@@ -44,10 +46,11 @@ const toMarketplaceDto = (d: MarketplaceDescriptor): z.infer<typeof MarketplaceD
   wholePrices: d.price?.wholeUnits ?? false,
   minPriceCents: d.price?.minCents,
   asks: d.asks,
+  listingsUrl: d.listingsUrl,
   setupHint: d.setup?.hint,
 });
 
-const ListingFieldDto = z
+export const ListingFieldDto = z
   .object({
     /** `category` and `condition` are answered in the details of that name, anything else in `aspects`. */
     id: z.string(),

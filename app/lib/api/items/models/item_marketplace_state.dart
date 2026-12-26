@@ -7,6 +7,7 @@ enum ItemMarketplaceStateValue {
   needsPrice("needs_price"),
   needsPhoto("needs_photo"),
   needsTitle("needs_title"),
+  needsDetails("needs_details"),
   needsDescription("needs_description"),
   copying("copying"),
   inReview("in_review"),
@@ -26,6 +27,7 @@ sealed class ItemMarketplaceState {
   static const needsPrice = ItemMarketplaceStateKnown(ItemMarketplaceStateValue.needsPrice);
   static const needsPhoto = ItemMarketplaceStateKnown(ItemMarketplaceStateValue.needsPhoto);
   static const needsTitle = ItemMarketplaceStateKnown(ItemMarketplaceStateValue.needsTitle);
+  static const needsDetails = ItemMarketplaceStateKnown(ItemMarketplaceStateValue.needsDetails);
   static const needsDescription = ItemMarketplaceStateKnown(ItemMarketplaceStateValue.needsDescription);
   static const copying = ItemMarketplaceStateKnown(ItemMarketplaceStateValue.copying);
   static const inReview = ItemMarketplaceStateKnown(ItemMarketplaceStateValue.inReview);

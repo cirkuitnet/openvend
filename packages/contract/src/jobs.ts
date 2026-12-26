@@ -177,6 +177,7 @@ export const JobErrorCode = z.enum([
   'checkpoint',
   'rate_limited',
   'not_found',
+  /** This item or job can't be done as it is. Trying again changes nothing until a person changes something. */
   'unsupported',
   /** Network or 5xx; safe to retry. */
   'transient',

@@ -7,6 +7,7 @@ class Stats {
     required this.possibleDuplicates,
     required this.pendingDelists,
     required this.openAlerts,
+    required this.itemsToFix,
     this.additionalProperties = const {},
   });
 
@@ -16,6 +17,7 @@ class Stats {
     possibleDuplicates: json["possibleDuplicates"] as int,
     pendingDelists: json["pendingDelists"] as int,
     openAlerts: json["openAlerts"] as int,
+    itemsToFix: json["itemsToFix"] as int,
     additionalProperties: {
       for (final entry in json.entries)
         if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -32,12 +34,15 @@ class Stats {
 
   final int openAlerts;
 
+  final int itemsToFix;
+
   static const _knownKeys = <String>{
     "itemsByStatus",
     "listingsNeedingReview",
     "possibleDuplicates",
     "pendingDelists",
     "openAlerts",
+    "itemsToFix",
   };
 
   final Map<String, Object?> additionalProperties;
@@ -50,5 +55,6 @@ class Stats {
     "possibleDuplicates": this.possibleDuplicates,
     "pendingDelists": this.pendingDelists,
     "openAlerts": this.openAlerts,
+    "itemsToFix": this.itemsToFix,
   };
 }

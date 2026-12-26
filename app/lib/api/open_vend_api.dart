@@ -9,6 +9,7 @@ import 'exports.dart'
         AiClient,
         AlertsClient,
         AuthClient,
+        BulkClient,
         DevClient,
         EbayClient,
         ItemsClient,
@@ -18,6 +19,7 @@ import 'exports.dart'
         MatchesClient,
         PhotosClient,
         TagsClient,
+        ToFixClient,
         WorkersClient;
 
 export 'exports.dart';
@@ -39,6 +41,7 @@ final class OpenVendApi {
   late final clients.AiClient ai = clients.AiClient(_client);
   late final clients.AlertsClient alerts = clients.AlertsClient(_client);
   late final clients.AuthClient auth = clients.AuthClient(_client);
+  late final clients.BulkClient bulk = clients.BulkClient(_client);
   late final clients.DevClient dev = clients.DevClient(_client);
   late final clients.EbayClient ebay = clients.EbayClient(_client);
   late final clients.ItemsClient items = clients.ItemsClient(_client);
@@ -48,5 +51,6 @@ final class OpenVendApi {
   late final clients.MatchesClient matches = clients.MatchesClient(_client);
   late final clients.PhotosClient photos = clients.PhotosClient(_client);
   late final clients.TagsClient tags = clients.TagsClient(_client);
+  late final clients.ToFixClient toFix = clients.ToFixClient(_client);
   late final clients.WorkersClient workers = clients.WorkersClient(_client);
 }

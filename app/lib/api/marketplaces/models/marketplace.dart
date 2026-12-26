@@ -17,6 +17,7 @@ class Marketplace {
     required this.wholePrices,
     this.minPriceCents,
     this.asks,
+    this.listingsUrl,
     this.setupHint,
     this.serverSetup,
     this.serverSetupUrl,
@@ -36,6 +37,7 @@ class Marketplace {
     wholePrices: json["wholePrices"] as bool,
     minPriceCents: json.containsKey("minPriceCents") ? json["minPriceCents"] as int : null,
     asks: json.containsKey("asks") ? json["asks"] as String : null,
+    listingsUrl: json.containsKey("listingsUrl") ? json["listingsUrl"] as String : null,
     setupHint: json.containsKey("setupHint") ? json["setupHint"] as String : null,
     serverSetup: json.containsKey("serverSetup") ? json["serverSetup"] as String : null,
     serverSetupUrl: json.containsKey("serverSetupUrl") ? json["serverSetupUrl"] as String : null,
@@ -69,6 +71,8 @@ class Marketplace {
 
   final String? asks;
 
+  final String? listingsUrl;
+
   final String? setupHint;
 
   final String? serverSetup;
@@ -88,6 +92,7 @@ class Marketplace {
     "wholePrices",
     "minPriceCents",
     "asks",
+    "listingsUrl",
     "setupHint",
     "serverSetup",
     "serverSetupUrl",
@@ -110,6 +115,7 @@ class Marketplace {
     "wholePrices": this.wholePrices,
     if (this.minPriceCents != null) "minPriceCents": this.minPriceCents,
     if (this.asks != null) "asks": this.asks,
+    if (this.listingsUrl != null) "listingsUrl": this.listingsUrl,
     if (this.setupHint != null) "setupHint": this.setupHint,
     if (this.serverSetup != null) "serverSetup": this.serverSetup,
     if (this.serverSetupUrl != null) "serverSetupUrl": this.serverSetupUrl,

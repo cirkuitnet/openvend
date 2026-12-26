@@ -4,7 +4,7 @@ import type { Item, ItemUpdate, MatchCandidate } from '../db/schema.js';
 import type { ItemCard } from '../http/dto.js';
 import { sameText, titleTokens } from './matcher.js';
 import { PictureIndex, samePicture } from './photo-check.js';
-import type { PhotoStore } from './photos.js';
+import { type PhotoStore, coversOf } from './photos.js';
 import { ConflictError, NotFoundError, keepApart } from './service.js';
 
 export type DuplicateReason = 'photo' | 'title';
@@ -230,18 +230,9 @@ export class Duplicates {
     if (!ids.length) return [];
     const [items, covers, listings] = await Promise.all([
       this.db.selectFrom('item').selectAll().where('id', 'in', ids).execute(),
-      this.db
-        .selectFrom('photo')
-        .select(['id', 'item_id'])
-        .where('item_id', 'in', ids)
-        .where('storage_key', 'is not', null)
-        .distinctOn('item_id')
-        .orderBy('item_id')
-        .orderBy('position')
-        .execute(),
+      coversOf(this.db, ids),
       this.db.selectFrom('listing').select(['item_id', 'marketplace']).distinct().where('item_id', 'in', ids).where('status', '=', 'active').execute(),
     ]);
-    const cover = new Map(covers.map((c) => [c.item_id, `/api/photos/${c.id}/file`]));
     const byId = new Map(items.map((i) => [i.id, i]));
     return ids.flatMap((id) => {
       const i = byId.get(id);
@@ -256,7 +247,7 @@ export class Duplicates {
           currency: i.currency.trim(),
           status: i.status,
           createdAt: i.created_at.toISOString(),
-          coverPhotoUrl: cover.get(id) ?? null,
+          coverPhotoUrl: covers.get(id) ?? null,
           listedOn: listings.filter((l) => l.item_id === id).map((l) => l.marketplace),
         },
       ];

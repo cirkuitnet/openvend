@@ -2,6 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'bulk/selection.dart';
+import 'bulk/selection_bar.dart';
 import 'core/data.dart';
 import 'core/marketplaces.dart';
 import 'core/session.dart';
@@ -44,6 +46,7 @@ class AppShell extends ConsumerWidget {
       if (a != null && b != null && a != b) {
         ref
           ..invalidate(itemsProvider)
+          ..invalidate(toFixProvider)
           ..invalidate(itemProvider)
           ..invalidate(matchesProvider)
           ..invalidate(alertsProvider);
@@ -53,6 +56,7 @@ class AppShell extends ConsumerWidget {
     final stats = ref.watch(statsProvider).value;
     // So their names are there once the first page is.
     ref.listen(marketsProvider, (_, _) {});
+    final selecting = location == '/items' && ref.watch(selectionProvider.select((s) => s != null));
     int badge(String path) => switch (path) {
       '/review' => (stats?.listingsNeedingReview ?? 0) + (stats?.possibleDuplicates ?? 0),
       '/alerts' => stats?.openAlerts ?? 0,
@@ -69,7 +73,7 @@ class AppShell extends ConsumerWidget {
           final underMore = !context.isWide && location != '/more' && !_selling.any((d) => location.startsWith(d.path));
           context.go(underMore ? '/more' : '/items');
         },
-        child: context.isWide ? _wide(badge) : _narrow(context, badge),
+        child: context.isWide ? _wide(badge) : _narrow(context, badge, selecting: selecting),
       ),
     );
   }
@@ -84,23 +88,25 @@ class AppShell extends ConsumerWidget {
     ),
   );
 
-  Widget _narrow(BuildContext context, int Function(String path) badge) {
+  Widget _narrow(BuildContext context, int Function(String path) badge, {required bool selecting}) {
     final index = _selling.indexWhere((d) => location.startsWith(d.path));
     return Scaffold(
       body: child,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: index < 0 ? _selling.length : index,
-        onDestinationSelected: (i) => context.go(i < _selling.length ? _selling[i].path : '/more'),
-        destinations: [
-          for (final d in _selling)
-            NavigationDestination(
-              icon: _Badged(count: badge(d.path), child: Icon(d.icon)),
-              selectedIcon: _Badged(count: badge(d.path), child: Icon(d.selectedIcon)),
-              label: d.label,
+      bottomNavigationBar: selecting
+          ? const SelectionActions()
+          : NavigationBar(
+              selectedIndex: index < 0 ? _selling.length : index,
+              onDestinationSelected: (i) => context.go(i < _selling.length ? _selling[i].path : '/more'),
+              destinations: [
+                for (final d in _selling)
+                  NavigationDestination(
+                    icon: _Badged(count: badge(d.path), child: Icon(d.icon)),
+                    selectedIcon: _Badged(count: badge(d.path), child: Icon(d.selectedIcon)),
+                    label: d.label,
+                  ),
+                const NavigationDestination(icon: Icon(Icons.more_horiz), label: 'More'),
+              ],
             ),
-          const NavigationDestination(icon: Icon(Icons.more_horiz), label: 'More'),
-        ],
-      ),
     );
   }
 }

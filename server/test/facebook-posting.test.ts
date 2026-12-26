@@ -57,6 +57,7 @@ const call = async (method: 'GET' | 'POST' | 'PATCH', path: string, payload?: ob
 const settings = (values: object) => call('PATCH', `/accounts/${facebook}`, { settings: values });
 const posting = async () => (await call('GET', '/accounts'))[0].posting;
 const state = async (id: string) => (await call('GET', `/items/${id}`)).marketplaces[0].state;
+const toFix = async () => (await call('GET', '/items/to-fix')).items;
 const alerts = () => t.db.selectFrom('alert').select(['kind', 'message']).where('resolved_at', 'is', null).orderBy('kind').execute();
 const jobRow = (id: string) => t.db.selectFrom('job').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
 
@@ -184,7 +185,9 @@ describe('never a second listing', () => {
     await fail(id, { code: 'transient', message: 'Timed out' });
     expect(await jobRow(id)).toMatchObject({ status: 'failed', error: { acted: true } });
     expect(await state(item)).toBe('failed');
-    expect(await alerts()).toEqual([{ kind: 'post_failed', message: expect.stringMatching(/Timed out\. Check that it isn't up there/) }]);
+    // It is under "To fix", so it doesn't raise an alert as well.
+    expect(await alerts()).toEqual([]);
+    expect(await toFix()).toMatchObject([{ id: item, fixes: [{ kind: 'may_be_up', message: 'Timed out' }] }]);
     expect(await nextPost(48)).toBeNull();
   });
 
@@ -195,7 +198,8 @@ describe('never a second listing', () => {
     await fail(id, { code, acted: true });
     expect(await jobRow(id)).toMatchObject({ status: 'failed' });
     expect(await state(item)).toBe('failed');
-    expect((await alerts()).map((a) => a.kind)).toEqual(code === 'rate_limited' ? ['post_failed'] : [code, 'post_failed']);
+    expect((await alerts()).map((a) => a.kind)).toEqual(code === 'rate_limited' ? [] : [code]);
+    expect(await toFix()).toMatchObject([{ id: item, fixes: [{ kind: 'may_be_up' }] }]);
     await call('PATCH', `/accounts/${facebook}`, { status: 'connected' });
     expect(await nextPost(48)).toBeNull();
   });
@@ -247,7 +251,7 @@ describe('never a second listing', () => {
     const second = await nextPost(30);
     await call('PATCH', `/items/${other}`, { marketplaces: [{ accountId: facebook, enabled: false }] });
     expect(await publish(second.id)).toBe(409);
-    expect((await alerts()).filter((a) => a.kind === 'post_failed')).toEqual([]);
+    expect(await toFix()).toEqual([]);
   });
 
   it('is settled once the listing turns up and someone links it', async () => {
@@ -263,28 +267,65 @@ describe('never a second listing', () => {
     expect(await posting()).toMatchObject({ hold: 'check' });
     await call('POST', `/listings/${listing}/link`, { itemId: item });
     expect((await call('GET', `/items/${item}`)).marketplaces[0]).toMatchObject({ state: 'listed', error: null });
-    expect((await alerts()).filter((a) => a.kind === 'post_failed')).toEqual([]);
+    expect(await toFix()).toEqual([]);
     expect(await posting()).toMatchObject({ hold: 'none' });
   });
 
-  it('editing the item is no answer to whether it is up; "Try again" is', async () => {
+  it('waits until someone looked whether it is up, whatever else they change', async () => {
     const item = await add();
     const { id } = await nextPost();
     await publish(id);
     await fail(id, { acted: true });
     await call('PATCH', `/items/${item}`, { title: 'Another title', marketplaces: [{ accountId: facebook, enabled: true, priceCents: 1000 }] });
+    expect(await call('POST', '/items/to-fix/retry')).toEqual({ items: 0 });
     expect(await state(item)).toBe('failed');
     expect(await posting()).toMatchObject({ hold: 'check' });
-    // Closing the alert lets the others go on, not this one.
-    const other = await add({ title: 'Hat' });
+    await add({ title: 'Hat' });
     expect(await nextPost(48)).toBeNull();
-    await t.db.updateTable('alert').set({ resolved_at: new Date() }).execute();
-    const next = await nextPost(48);
-    expect(next.payload.itemId).toBe(other);
-    await publish(next.id);
-    await tell(next.id, 'complete', { result: { externalId: '3' } });
-    expect(await nextPost(96)).toBeNull();
 
+    const settled = await call('POST', `/items/${item}/settle`, { accountId: facebook, isUp: false });
+    expect(settled).toMatchObject({ state: 'waiting', error: null, mayBeUp: false });
+    expect(await posting()).toMatchObject({ hold: 'none' });
+    expect(await nextPost(48)).not.toBeNull();
+  });
+
+  it('still asks after the item was switched off, or lost its photo', async () => {
+    const item = await add();
+    const { id } = await nextPost();
+    await publish(id);
+    await fail(id, { acted: true });
+    const listAll = () => call('POST', '/items/bulk/list', { selection: { query: {} }, accountIds: [facebook] });
+    await t.db.deleteFrom('photo').execute();
+    expect(await listAll()).toEqual({ listings: 0, skipped: 1 });
+    await call('PATCH', `/items/${item}`, { marketplaces: [{ accountId: facebook, enabled: false }] });
+    expect(await toFix()).toMatchObject([{ id: item, fixes: [{ kind: 'may_be_up' }] }]);
+    expect((await call('GET', `/items/${item}`)).marketplaces[0]).toMatchObject({ state: 'off', mayBeUp: true });
+    expect(await listAll()).toEqual({ listings: 0, skipped: 1 });
+    expect(await posting()).toMatchObject({ hold: 'check' });
+    await call('POST', `/items/${item}/settle`, { accountId: facebook, isUp: false });
+    expect(await toFix()).toEqual([]);
+    expect(await posting()).toMatchObject({ hold: 'none' });
+  });
+
+  it('leaves it alone when it is up, and lets the others go on', async () => {
+    const item = await add();
+    const { id } = await nextPost();
+    await publish(id);
+    await fail(id, { acted: true });
+    const other = await add({ title: 'Hat' });
+    await call('POST', `/items/${item}/settle`, { accountId: facebook, isUp: true });
+    // An import finds the listing. Until then nothing lists it again.
+    expect(await t.db.selectFrom('job').select('id').where('type', '=', 'import_listings').execute()).toHaveLength(1);
+    expect(await state(item)).toBe('off');
+    expect((await nextPost(48)).payload.itemId).toBe(other);
+    expect(await toFix()).toEqual([]);
+  });
+
+  it('starts over with "Try again" on the job', async () => {
+    await add();
+    const { id } = await nextPost();
+    await publish(id);
+    await fail(id, { acted: true });
     await call('POST', `/jobs/${id}/retry`);
     expect((await claim()).id).toBe(id);
     expect(await publish(id)).toBe(200);
@@ -292,19 +333,26 @@ describe('never a second listing', () => {
 });
 
 it('stops after several failures in a row, but not for what an item lacks', async () => {
-  for (let i = 0; i < 4; i++) await add({ title: `No condition ${i}`, condition: null });
-  // The claim turns each of them down before a visit.
-  for (let i = 0; i < 4; i++) expect(await nextPost(i * 30)).toBeNull();
-  const open = await alerts();
-  expect(open).toHaveLength(4);
-  expect(open[0]!.message).toMatch(/needs a condition\. Add it to the item\.$/);
-  expect(await posting()).toMatchObject({ hold: 'none' });
+  const lacking = [];
+  for (let i = 0; i < 4; i++) lacking.push(await add({ title: `No condition ${i}`, condition: null }));
+  // They wait for the answer, and don't use up a turn.
+  expect(await state(lacking[0]!)).toBe('needs_details');
+  expect(await nextPost()).toBeNull();
+  expect(await t.db.selectFrom('job').select('id').where('type', '=', 'post_listing').execute()).toEqual([]);
+  expect(await toFix()).toHaveLength(4);
+  expect(await posting()).toMatchObject({ hold: 'none', waiting: 0, incomplete: 4 });
 
-  for (let i = 0; i < 4; i++) await add({ title: `Fine ${i}` });
-  for (let i = 0; i < 3; i++) await fail((await nextPost(200 + i * 30)).id, { message: 'Looks different' });
-  expect((await alerts()).at(-1)!.message).toMatch(/Looks different\.$/);
+  const fine = [];
+  for (let i = 0; i < 4; i++) fine.push(await add({ title: `Fine ${i}` }));
+  for (let i = 0; i < 3; i++) await fail((await nextPost(i * 30)).id, { message: 'Looks different' });
   expect(await posting()).toMatchObject({ hold: 'check', nextAt: null });
   expect(await nextPost(400)).toBeNull();
+  expect(await call('GET', '/items/to-fix')).toMatchObject({ total: 7, failed: 3 });
+
+  // One button for all of them.
+  expect(await call('POST', '/items/to-fix/retry')).toEqual({ items: 3 });
+  expect(await posting()).toMatchObject({ hold: 'none', waiting: 4 });
+  expect(await nextPost(400)).not.toBeNull();
 });
 
 describe('what Facebook asks', () => {

@@ -8,6 +8,7 @@ import '../core/data.dart';
 import '../core/format.dart';
 import '../core/marketplaces.dart';
 import '../theme.dart';
+import '../to_fix/check_dialog.dart';
 import '../widgets/buttons.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/page.dart';
@@ -474,12 +475,14 @@ class _PlannedRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final markets = ref.watch(marketsProvider);
     final name = markets.name(choice.marketplace);
-    final failed = choice.state == ItemMarketplaceState.failed;
+    final failed = choice.mayBeUp || choice.state == ItemMarketplaceState.failed;
     final (label, detail) = switch (choice.state) {
+      _ when choice.mayBeUp => ('May already be up', choice.error),
       ItemMarketplaceState.needsPrice => ('Needs a price', null),
       ItemMarketplaceState.needsPhoto => ('Needs a photo', null),
       ItemMarketplaceState.needsTitle => ('Needs a shorter title', null),
       ItemMarketplaceState.needsDescription => ('Needs a description', null),
+      ItemMarketplaceState.needsDetails => ('Needs ${choice.missing.join(' and ')}', null),
       ItemMarketplaceState.copying => ('Waiting', 'Its description and photos are still being copied.'),
       ItemMarketplaceState.notForSale => ('Not for sale yet', null),
       ItemMarketplaceState.inReview => ('Waiting for you', 'A listing there may be this item. Check it under Review.'),
@@ -517,7 +520,18 @@ class _PlannedRow extends ConsumerWidget {
           ],
         ),
       ),
-      trailing: failed
+      trailing: choice.mayBeUp
+          ? TextButton(
+              onPressed: () => checkListing(
+                context,
+                itemId: item.id,
+                title: choice.ownTitle ?? item.title,
+                accountId: choice.accountId,
+                marketplace: choice.marketplace,
+              ),
+              child: const Text('Check'),
+            )
+          : failed
           ? TextButton(
               onPressed: () => attempt(context, () async {
                 await ref

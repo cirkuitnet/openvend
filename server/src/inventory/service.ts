@@ -5,11 +5,12 @@ import type {
   ExternalListing,
   ExternalSale,
   ListingStatus,
+  MarketplaceDescriptor,
 } from '@openvend/contract';
 import { sql } from 'kysely';
 import { type Database, json } from '../db/index.js';
 import type { Account, Item, ItemUpdate, Job, Listing, SaleSource } from '../db/schema.js';
-import { type JobQueue, mayHaveActed } from '../jobs/queue.js';
+import { type EnqueueSpec, type JobQueue, mayHaveActed } from '../jobs/queue.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { listingReviewed, postTurnedUp, raiseAlert, resolveAlerts } from './alerts.js';
 import { takesDown } from './take-down.js';
@@ -59,6 +60,32 @@ export interface CancelOutcome {
 
 /** Where a listing came from. */
 type ListingSource = Pick<Listing, 'marketplace' | 'account_id'>;
+
+/** May still be up. */
+export const LIVE = ['active', 'draft', 'unknown'] as const;
+
+function delistJob(l: Listing, descriptor: MarketplaceDescriptor, reason: DelistReason): EnqueueSpec {
+  const payload: DelistPayload = {
+    accountId: l.account_id,
+    listingId: l.id,
+    externalId: l.external_id,
+    reason,
+    ...(l.url ? { url: l.url } : {}),
+    ...(l.data.extra ? { extra: l.data.extra as Record<string, unknown> } : {}),
+  };
+  return {
+    type: 'delist',
+    executor: descriptor.executor,
+    marketplace: l.marketplace,
+    accountId: l.account_id,
+    itemId: l.item_id,
+    listingId: l.id,
+    payload,
+    // Through an API right away. In a browser it waits out the quiet hours, but goes first after.
+    ...(descriptor.pacing ? { priority: 1, maxAttempts: 3 } : { priority: 10 }),
+    dedupeKey: `delist:${l.id}`,
+  };
+}
 
 /**
  * Inventory rules: what a sale does to an item and its other listings.
@@ -421,7 +448,7 @@ export class InventoryService {
       .selectAll()
       .where('item_id', '=', item.id)
       .where('link_state', '=', 'linked')
-      .where('status', 'in', ['active', 'draft', 'unknown']);
+      .where('status', 'in', [...LIVE]);
     if (opts.exceptListingId) q = q.where('id', '!=', opts.exceptListingId);
     if (opts.listingIds) q = q.where('id', 'in', opts.listingIds.length ? opts.listingIds : ['00000000-0000-0000-0000-000000000000']);
     const listings = await q.execute();
@@ -436,35 +463,39 @@ export class InventoryService {
       const account = await trx.selectFrom('marketplace_account').selectAll().where('id', '=', l.account_id).executeTakeFirstOrThrow();
       const descriptor = await takesDown(trx, this.registry, account, opts.reason);
       if (descriptor) {
-        const payload: DelistPayload = {
-          accountId: l.account_id,
-          listingId: l.id,
-          externalId: l.external_id,
-          reason: opts.reason,
-          ...(l.url ? { url: l.url } : {}),
-          ...(l.data.extra ? { extra: l.data.extra as Record<string, unknown> } : {}),
-        };
-        await this.queue.enqueue(
-          {
-            type: 'delist',
-            executor: descriptor.executor,
-            marketplace: l.marketplace,
-            accountId: l.account_id,
-            itemId: item.id,
-            listingId: l.id,
-            payload,
-            // Through an API right away. In a browser it waits out the quiet hours, but goes first after.
-            ...(descriptor.pacing ? { priority: 1, maxAttempts: 3 } : { priority: 10 }),
-            dedupeKey: `delist:${l.id}`,
-          },
-          trx,
-        );
+        await this.queue.enqueue(delistJob(l, descriptor, opts.reason), trx);
         jobs++;
       } else {
         await this.askToTakeDown(trx, l, item);
       }
     }
     return jobs;
+  }
+
+  /**
+   * Ask for the live listings of many items to come down, where OpenVend can do that by itself. The
+   * others are left alone: hundreds of alerts to do it by hand help nobody. Returns how many.
+   */
+  async takeDownAll(trx: Database, itemIds: readonly string[]): Promise<number> {
+    const accounts = await trx.selectFrom('marketplace_account').selectAll().execute();
+    let count = 0;
+    for (const account of accounts) {
+      const descriptor = await takesDown(trx, this.registry, account, 'manual');
+      if (!descriptor) continue;
+      const listings = await trx
+        .updateTable('listing')
+        .set({ delist_requested_at: new Date(), updated_at: new Date() })
+        .where('account_id', '=', account.id)
+        .where('item_id', '=', sql<string>`ANY(${itemIds}::uuid[])`)
+        .where('link_state', '=', 'linked')
+        .where('status', 'in', [...LIVE])
+        .where('delist_requested_at', 'is', null)
+        .returningAll()
+        .execute();
+      await this.queue.enqueueAll(listings.map((l) => delistJob(l, descriptor, 'manual')), trx);
+      count += listings.length;
+    }
+    return count;
   }
 
   private askToTakeDown(trx: Database, l: Pick<Listing, 'id' | 'account_id' | 'marketplace' | 'url'>, item: Pick<Item, 'id' | 'title'>) {

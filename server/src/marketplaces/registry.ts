@@ -27,6 +27,8 @@ export type ListingForm = (item: ItemFacts, chosen: PostingDetails) => { fields:
 export interface PreparedForm {
   fields: ListingField[];
   details: PostingDetails;
+  /** Fields that can't stay empty, and are. */
+  unanswered: ListingField[];
   /** What a person still has to say, as in "a condition". */
   missing: string[];
 }
@@ -88,11 +90,16 @@ export class MarketplaceRegistry {
     return this.adapters.get(id);
   }
 
+  hasForm(id: string): boolean {
+    return this.forms.has(id);
+  }
+
   /** Null: it asks nothing, or in its own way. */
   prepare(id: string, item: ItemFacts, chosen: PostingDetails): PreparedForm | null {
     const form = this.forms.get(id)?.(item, chosen);
     if (!form) return null;
-    return { ...form, missing: form.fields.flatMap((f) => (f.needs && !isAnswered(f, form.details) ? [f.needs] : [])) };
+    const unanswered = form.fields.filter((f) => f.needs && !isAnswered(f, form.details));
+    return { ...form, unanswered, missing: unanswered.map((f) => f.needs!) };
   }
 
   supports(id: string, jobType: MarketplaceJobType): boolean {
@@ -117,6 +124,7 @@ export const facebookDescriptor = {
   auth: 'browser_session',
   // Its form drops the point from "12.50" and asks for $1,250.
   price: { wholeUnits: true, minCents: 100 },
+  listingsUrl: 'https://www.facebook.com/marketplace/you/selling',
   asks: 'Category and condition. If you skip this, OpenVend fills them in from the item.',
   text: {
     // Seen in use. Facebook doesn't document a limit.

@@ -244,6 +244,8 @@ void main() {
       'ownDescription': null,
       'priceCents': own ?? 2000,
       'error': error,
+      'missing': <Object?>[],
+      'mayBeUp': false,
       'canListNow': canListNow,
       'posting': posting,
       'waitsFor': waitsFor,

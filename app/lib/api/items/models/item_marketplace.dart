@@ -15,7 +15,9 @@ class ItemMarketplace {
     required this.ownTitle,
     required this.ownDescription,
     required this.priceCents,
+    required this.missing,
     required this.error,
+    required this.mayBeUp,
     required this.canListNow,
     required this.posting,
     required this.waitsFor,
@@ -53,7 +55,9 @@ class ItemMarketplace {
       ownTitle: json["ownTitle"] as String?,
       ownDescription: json["ownDescription"] as String?,
       priceCents: json["priceCents"] as int?,
+      missing: (json["missing"] as List<Object?>).map((item) => item as String).toList(),
       error: json["error"] as String?,
+      mayBeUp: json["mayBeUp"] as bool,
       canListNow: json["canListNow"] as bool,
       posting: json["posting"] as bool,
       waitsFor: WaitReason.fromJson(json["waitsFor"]),
@@ -84,7 +88,11 @@ class ItemMarketplace {
 
   final int? priceCents;
 
+  final List<String> missing;
+
   final String? error;
+
+  final bool mayBeUp;
 
   final bool canListNow;
 
@@ -106,7 +114,9 @@ class ItemMarketplace {
     "ownTitle",
     "ownDescription",
     "priceCents",
+    "missing",
     "error",
+    "mayBeUp",
     "canListNow",
     "posting",
     "waitsFor",
@@ -128,7 +138,9 @@ class ItemMarketplace {
     "ownTitle": this.ownTitle,
     "ownDescription": this.ownDescription,
     "priceCents": this.priceCents,
+    "missing": this.missing.map((item) => item).toList(),
     "error": this.error,
+    "mayBeUp": this.mayBeUp,
     "canListNow": this.canListNow,
     "posting": this.posting,
     "waitsFor": this.waitsFor.toJson(),

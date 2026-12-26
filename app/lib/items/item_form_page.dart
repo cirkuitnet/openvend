@@ -1,10 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
@@ -15,6 +13,7 @@ import '../theme.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/money_field.dart';
 import '../widgets/page.dart';
+import '../widgets/photo_picker.dart';
 import '../widgets/photo_view.dart';
 import '../widgets/states.dart';
 import '../widgets/tags_field.dart';
@@ -65,23 +64,6 @@ final class _NewPhoto extends _FormPhoto {
   PhotoCheck? check;
   @override
   List<PhotoIssue> get issues => check?.issues ?? const [];
-}
-
-const _typeByExtension = {
-  'jpg': 'image/jpeg',
-  'jpeg': 'image/jpeg',
-  'png': 'image/png',
-  'webp': 'image/webp',
-  'gif': 'image/gif',
-  'avif': 'image/avif',
-  'heic': 'image/heic',
-  'heif': 'image/heif',
-};
-
-String? _imageType(XFile file) {
-  final reported = file.mimeType;
-  if (reported != null && _typeByExtension.containsValue(reported)) return reported;
-  return _typeByExtension[file.name.split('.').last.toLowerCase()];
 }
 
 /// Add or edit an item. Nothing is sent until Save, photos included.
@@ -142,60 +124,12 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
   }
 
   /// Browsers on phones offer the camera themselves; in the app, ask.
-  Future<void> _addPhotos() async {
-    final source = kIsWeb ? ImageSource.gallery : await _askSource();
-    if (source != null && mounted) await _pick(source);
-  }
-
-  Future<ImageSource?> _askSource() => showModalBottomSheet<ImageSource>(
-    context: context,
-    useRootNavigator: true,
-    builder: (context) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            leading: const Icon(Icons.photo_camera_outlined),
-            title: const Text('Take a photo'),
-            onTap: () => Navigator.pop(context, ImageSource.camera),
-          ),
-          ListTile(
-            leading: const Icon(Icons.photo_library_outlined),
-            title: const Text('Choose from your photos'),
-            onTap: () => Navigator.pop(context, ImageSource.gallery),
-          ),
-        ],
-      ),
-    ),
-  );
-
-  Future<void> _pick(ImageSource source) async {
-    await attempt(context, () async {
-      // Plenty for every marketplace, and a fraction of what phone cameras produce.
-      const side = 2400.0;
-      const quality = 88;
-      final picker = ImagePicker();
-      final files = source == ImageSource.camera
-          ? [?await picker.pickImage(source: source, maxWidth: side, maxHeight: side, imageQuality: quality)]
-          : await picker.pickMultiImage(maxWidth: side, maxHeight: side, imageQuality: quality);
-      final skipped = <String>[];
-      final picked = <_NewPhoto>[];
-      for (final f in files) {
-        final type = _imageType(f);
-        if (type == null) {
-          skipped.add(f.name);
-        } else {
-          picked.add(_NewPhoto(await f.readAsBytes(), f.name, type));
-        }
-      }
-      if (!mounted) return;
-      if (picked.isNotEmpty) {
-        _editPhotos(() => _photos.addAll(picked));
-        unawaited(_check(picked));
-      }
-      if (skipped.isNotEmpty) showMessage(context, 'Not a photo OpenVend can use: ${skipped.join(', ')}');
-    });
-  }
+  Future<void> _addPhotos() => attempt(context, () async {
+    final picked = [for (final p in await pickPhotos(context)) _NewPhoto(p.bytes, p.name, p.type)];
+    if (!mounted || picked.isEmpty) return;
+    _editPhotos(() => _photos.addAll(picked));
+    unawaited(_check(picked));
+  });
 
   /// Only advice, so a photo that can't be checked is fine.
   Future<void> _check(List<_NewPhoto> photos) async {

@@ -327,19 +327,8 @@ export class JobService {
     } else if (job.type === 'post_listing') {
       // Not the item's fault: it keeps its place in line.
       if (!mayBeUp(job) && (error.code === 'rate_limited' || error.message === NOT_WANTED)) return;
+      // It shows up under "To fix" (inventory/to-fix.ts).
       await this.posting.failed(trx, job, error.message);
-      const marketplace = this.registry.get(job.marketplace!);
-      const item = job.item_id ? await trx.selectFrom('item').select('title').where('id', '=', job.item_id).executeTakeFirst() : null;
-      await raiseAlert(trx, {
-        kind: 'post_failed',
-        message:
-          `Couldn't list "${item?.title ?? 'an item'}" on ${marketplace?.displayName ?? job.marketplace}: ${error.message.replace(/\.$/, '')}.` +
-          // Workers say when they publish: before that, nothing can be up.
-          (marketplace?.safeToRepost || (job.executor === 'worker' && !mayBeUp(job)) ? '' : " Check that it isn't up there before you try again."),
-        accountId: job.account_id,
-        itemId: job.item_id,
-        jobId: job.id,
-      });
     } else if (job.type !== 'fetch_photo') {
       await raiseAlert(trx, {
         kind: 'job_failed',

@@ -63,6 +63,20 @@ export function backoffSeconds(attempt: number): number {
   return Math.min(30 * 4 ** Math.max(0, attempt - 1), 6 * 3600);
 }
 
+const toRow = (spec: EnqueueSpec) => ({
+  type: spec.type,
+  executor: spec.executor,
+  payload: json(spec.payload),
+  marketplace: spec.marketplace ?? null,
+  account_id: spec.accountId ?? null,
+  item_id: spec.itemId ?? null,
+  listing_id: spec.listingId ?? null,
+  priority: spec.priority ?? 0,
+  max_attempts: spec.maxAttempts ?? 5,
+  run_after: spec.runAfter ?? new Date(),
+  dedupe_key: spec.dedupeKey ?? null,
+});
+
 /**
  * Postgres-backed job queue. Claims use `FOR UPDATE SKIP LOCKED`, so any number of server
  * runners and HTTP workers can pull from it concurrently. Leases expire, so a worker that
@@ -73,22 +87,9 @@ export class JobQueue {
 
   /** Returns the new job, or the existing active one when the dedupe key is taken. */
   async enqueue(spec: EnqueueSpec, db: Database = this.db): Promise<{ job: Job; created: boolean }> {
-    const values = {
-      type: spec.type,
-      executor: spec.executor,
-      payload: json(spec.payload),
-      marketplace: spec.marketplace ?? null,
-      account_id: spec.accountId ?? null,
-      item_id: spec.itemId ?? null,
-      listing_id: spec.listingId ?? null,
-      priority: spec.priority ?? 0,
-      max_attempts: spec.maxAttempts ?? 5,
-      run_after: spec.runAfter ?? new Date(),
-      dedupe_key: spec.dedupeKey ?? null,
-    };
     const inserted = await db
       .insertInto('job')
-      .values(values)
+      .values(toRow(spec))
       .onConflict((oc) =>
         oc.column('dedupe_key').where('status', 'in', ['queued', 'running']).doNothing(),
       )
@@ -110,6 +111,18 @@ export class JobQueue {
     }
     // The other job finished between our insert and select; try once more.
     return this.enqueue(spec, db);
+  }
+
+  /** Many at once. One whose dedupe key is taken is left out. */
+  async enqueueAll(specs: readonly EnqueueSpec[], db: Database = this.db): Promise<void> {
+    // Postgres takes 65,535 values in one statement.
+    for (let i = 0; i < specs.length; i += 1000) {
+      await db
+        .insertInto('job')
+        .values(specs.slice(i, i + 1000).map(toRow))
+        .onConflict((oc) => oc.column('dedupe_key').where('status', 'in', ['queued', 'running']).doNothing())
+        .execute();
+    }
   }
 
   /**

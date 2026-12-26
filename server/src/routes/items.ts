@@ -27,9 +27,10 @@ import {
   toPhotoDto,
   toSaleDto,
 } from '../http/dto.js';
+import { STILL_AN_ALERT } from '../inventory/alerts.js';
 import { checkPhoto } from '../inventory/photo-check.js';
-import { isSupportedImageType } from '../inventory/photos.js';
-import { ItemFilter, ItemSort, findItems, itemOrder } from '../inventory/search.js';
+import { coversOf, isSupportedImageType } from '../inventory/photos.js';
+import { ItemQuery, ItemSort, itemOrder, matching } from '../inventory/search.js';
 import { NotFoundError } from '../inventory/service.js';
 import { automaticSku } from '../inventory/skus.js';
 import { setItemTags, tagsOf } from '../inventory/tags.js';
@@ -95,6 +96,9 @@ const ItemDetail = ItemDto.extend({
   marketplaces: z.array(ItemMarketplaceDto),
 }).meta({ id: 'ItemDetail' });
 
+/** What a listing shows. Changing one of these gives a failed post another try. */
+const LISTED_FIELDS = ['title', 'description', 'priceCents', 'currency', 'quantity', 'condition', 'brand', 'size', 'category', 'status'] as const;
+
 function toRow(b: z.infer<typeof ItemInput> | Partial<z.infer<typeof ItemInput>>): ItemUpdate {
   const row: ItemUpdate = {};
   if (b.sku !== undefined) row.sku = b.sku;
@@ -127,57 +131,30 @@ export const itemRoutes =
           tags: ['items'],
           description: 'Finds similar spellings when nothing matches exactly.',
           querystring: Paging.extend({
-            ...ItemFilter.shape,
-            status: ItemStatusDto.optional(),
-            tag: TagName.optional(),
+            ...ItemQuery.shape,
             sort: ItemSort.optional().describe('Default: the best match for `q`, or else the newest.'),
           }),
           response: { 200: ItemPage },
         },
       },
       async (req) => {
-        const { status, tag, sort, limit, offset, ...filter } = req.query;
-        const find = async (alike: boolean) => {
-          let base = findItems(db, filter, alike);
-          if (status) base = base.where('item.status', '=', status);
-          if (tag) {
-            const tagged = db.selectFrom('item_tag').innerJoin('tag', 'tag.id', 'item_tag.tag_id').select('item_tag.item_id');
-            base = base.where('item.id', 'in', tagged.where(sql`lower(tag.name)`, '=', sql`lower(${tag})`));
-          }
-          const [rows, count] = await Promise.all([
-            base.selectAll('item').orderBy(itemOrder(sort, filter.q)).limit(limit).offset(offset).execute(),
-            base.select((eb) => eb.fn.countAll<string>().as('n')).executeTakeFirstOrThrow(),
-          ]);
-          return { rows, total: Number(count.n) };
-        };
-        let { rows, total } = await find(false);
-        const similar = !total && Boolean(filter.q);
-        if (similar) ({ rows, total } = await find(true));
+        const { sort, limit, offset, ...filter } = req.query;
+        const { items, total, similar } = await matching(db, filter);
+        const rows = await items.selectAll('item').orderBy(itemOrder(sort, filter.q)).limit(limit).offset(offset).execute();
         const ids = rows.map((r) => r.id);
         const [covers, listings, tags] = ids.length
           ? await Promise.all([
-              db
-                .selectFrom('photo')
-                .selectAll()
-                .where('item_id', 'in', ids)
-                .where('storage_key', 'is not', null)
-                .orderBy('item_id')
-                .orderBy('position')
-                .distinctOn('item_id')
-                .execute(),
+              coversOf(db, ids),
               db.selectFrom('listing').selectAll().where('item_id', 'in', ids).execute(),
               tagsOf(db, ids),
             ])
-          : [[], [], new Map<string, string[]>()];
+          : [new Map<string, string>(), [], new Map<string, string[]>()];
         return {
           total,
-          similar: similar && total > 0,
+          similar,
           items: rows.map((r) => ({
             ...toItemDto(r, tags.get(r.id) ?? []),
-            coverPhotoUrl: (() => {
-              const c = covers.find((p) => p.item_id === r.id);
-              return c ? toPhotoDto(c).url : null;
-            })(),
+            coverPhotoUrl: covers.get(r.id) ?? null,
             listings: listings
               .filter((l) => l.item_id === r.id)
               .map((l) => {
@@ -245,6 +222,7 @@ export const itemRoutes =
           if (!item) throw new NotFoundError('item');
           if (req.body.tags) await setItemTags(trx, item.id, req.body.tags);
           await posting.choose(trx, item.id, req.body.marketplaces ?? [], { newItem: false });
+          if (LISTED_FIELDS.some((f) => req.body[f] !== undefined)) await posting.edited(trx, item.id);
           return toItemDto(item, (await tagsOf(trx, [item.id])).get(item.id) ?? []);
         });
       },
@@ -438,6 +416,7 @@ export const itemRoutes =
           created.push(id);
         }
         if (!created.length) throw new HttpError(400, 'No files in the upload');
+        await posting.edited(db, item.id);
         const rows = await db.selectFrom('photo').selectAll().where('id', 'in', created).orderBy('position').execute();
         return rows.map(toPhotoDto);
       },
@@ -541,12 +520,14 @@ export const itemRoutes =
               possibleDuplicates: z.number().int(),
               pendingDelists: z.number().int(),
               openAlerts: z.number().int(),
+              /** Items under "To fix". */
+              itemsToFix: z.number().int(),
             }).meta({ id: 'Stats' }),
           },
         },
       },
       async () => {
-        const [byStatus, review, pending, alerts, possibleDuplicates] = await Promise.all([
+        const [byStatus, review, pending, alerts, possibleDuplicates, itemsToFix] = await Promise.all([
           db.selectFrom('item').select(['status', sql<string>`count(*)`.as('n')]).groupBy('status').execute(),
           db.selectFrom('listing').select(sql<string>`count(*)`.as('n')).where('link_state', '=', 'review').executeTakeFirstOrThrow(),
           db
@@ -554,8 +535,9 @@ export const itemRoutes =
             .select(sql<string>`count(*)`.as('n'))
             .where('delist_requested_at', 'is not', null)
             .executeTakeFirstOrThrow(),
-          db.selectFrom('alert').select(sql<string>`count(*)`.as('n')).where('resolved_at', 'is', null).executeTakeFirstOrThrow(),
+          db.selectFrom('alert').select(sql<string>`count(*)`.as('n')).where('resolved_at', 'is', null).where(STILL_AN_ALERT).executeTakeFirstOrThrow(),
           duplicates.count(),
+          s.toFix.count(),
         ]);
         return {
           itemsByStatus: Object.fromEntries(byStatus.map((r) => [r.status, Number(r.n)])),
@@ -563,6 +545,7 @@ export const itemRoutes =
           possibleDuplicates,
           pendingDelists: Number(pending.n),
           openAlerts: Number(alerts.n),
+          itemsToFix,
         };
       },
     );

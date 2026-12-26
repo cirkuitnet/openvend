@@ -1,10 +1,10 @@
-import type { MarketplaceDescriptor, PostListingPayload, PostListingResult, PostingDetails, PriceRules } from '@openvend/contract';
+import type { ListingField, MarketplaceDescriptor, PostListingPayload, PostListingResult, PostingDetails, PriceRules } from '@openvend/contract';
 import { type RawBuilder, sql } from 'kysely';
 import { type Database, json } from '../db/index.js';
 import type { Account, Item, Job } from '../db/schema.js';
 import { ASKED_FOR, afterQuiet, pacingOf } from '../jobs/pacing.js';
 import { type JobQueue, MAY_BE_UP } from '../jobs/queue.js';
-import type { MarketplaceRegistry } from '../marketplaces/registry.js';
+import type { ItemFacts, MarketplaceRegistry } from '../marketplaces/registry.js';
 import { raiseAlert, resolveAlerts } from './alerts.js';
 import { type DetailsService, MAX_TRIES } from './details.js';
 import type { InventoryService } from './service.js';
@@ -118,6 +118,8 @@ export const CHOICE_STATES = [
   'needs_photo',
   /** Longer than the marketplace allows. */
   'needs_title',
+  /** The marketplace asks something that only a person can answer, like the condition. See `missing`. */
+  'needs_details',
   /** Imported without one, and nobody has looked at it since. */
   'needs_description',
   /** Its description and photos are still to come from the marketplace it was imported from. */
@@ -183,11 +185,25 @@ export interface Choice {
   state: ChoiceState;
 }
 
+const ABOUT_THE_ITEM = ['needs_price', 'needs_photo', 'needs_title', 'needs_details', 'needs_description'] as const satisfies ChoiceState[];
+
+/** A post that failed, until someone settles it. */
+export interface Failure {
+  /** The marketplace turned the item down, so trying again changes nothing until the item does. */
+  aboutItem: boolean;
+  /** The listing may be there all the same. Only a person can tell, so nothing tries it again. */
+  mayBeUp: boolean;
+}
+
 /** Everything about one item on one account. */
 export interface ItemChoice extends Choice, Turn {
   account: Account;
   /** What it costs there. */
   priceCents: number | null;
+  /** For `needs_details`: what to ask for, as in "a condition". */
+  missing: string[];
+  /** For `failed`. */
+  mayBeUp: boolean;
 }
 
 export interface ChoiceInput {
@@ -221,10 +237,11 @@ export class PostingService {
   }
 
   /** Every item with its state on one account. `copying`: see DetailsService. */
-  private states(
+  states(
     account: Pick<Account, 'id' | 'marketplace' | 'settings'>,
     copying: string[],
-    itemId?: string,
+    /** `only`: just these items. `asIfOn`: how they would stand if they were all meant for this account. */
+    { only, asIfOn = false }: { only?: readonly string[]; asIfOn?: boolean } = {},
   ): RawBuilder<Choice & { chosen: boolean; offered: boolean; created_at: Date }> {
     const auto = this.settings(account).listFromOthers;
     const titleMax = this.registry.get(account.marketplace)?.text?.titleMax ?? null;
@@ -242,11 +259,11 @@ export class PostingService {
           WHEN review.item_id IS NOT NULL THEN 'in_review'
           -- Someone who wrote a description doesn't have to wait for the original.
           WHEN pending.item_id IS NOT NULL AND (m.item_id IS NULL OR COALESCE(m.description, i.description) = '') THEN 'copying'
+          WHEN m.post_error IS NOT NULL THEN 'failed'
           WHEN COALESCE(m.price_cents, i.price_cents) IS NULL THEN 'needs_price'
           WHEN photo.item_id IS NULL THEN 'needs_photo'
           WHEN char_length(COALESCE(m.title, i.title)) > ${titleMax}::integer THEN 'needs_title'
           WHEN m.item_id IS NULL AND i.description = '' THEN 'needs_description'
-          WHEN m.post_error IS NOT NULL THEN 'failed'
           ELSE 'waiting'
         END AS state
       FROM item i
@@ -274,9 +291,9 @@ export class PostingService {
         SELECT item_id FROM job WHERE type = 'fetch_photo' AND status IN ('queued', 'running')
       ) photo ON photo.item_id = i.id
       CROSS JOIN LATERAL (
-        SELECT COALESCE(m.enabled, ${auto}::boolean AND elsewhere.item_id IS NOT NULL) AS enabled
+        SELECT ${asIfOn}::boolean OR COALESCE(m.enabled, ${auto}::boolean AND elsewhere.item_id IS NOT NULL) AS enabled
       ) e
-      ${itemId ? sql`WHERE i.id = ${itemId}` : sql``}`;
+      ${only ? sql`WHERE i.id = ANY(${only}::uuid[])` : sql``}`;
   }
 
   /** One item on every account, oldest account first. */
@@ -291,9 +308,62 @@ export class PostingService {
   }
 
   async choice(itemId: string, account: Account, now = new Date()): Promise<ItemChoice | null> {
-    const { rows } = await this.states(account, await this.details.copying(), itemId).execute(this.db);
-    const choice = rows[0];
-    return choice ? { ...choice, ...(await this.turn(account, choice, now)), priceCents: this.priceOn(choice, account), account } : null;
+    const { rows } = await this.states(account, await this.details.copying(), { only: [itemId] }).execute(this.db);
+    let choice = rows[0];
+    if (!choice) return null;
+    const missing = choice.state === 'waiting' ? ((await this.unanswered(account, [itemId])).get(itemId) ?? []) : [];
+    if (missing.length) choice = { ...choice, state: 'needs_details' };
+    return {
+      ...choice,
+      ...(await this.turn(account, choice, now)),
+      priceCents: this.priceOn(choice, account),
+      missing: missing.map((f) => f.needs!),
+      mayBeUp: choice.state !== 'listed' && ((await this.failures(account)).get(itemId)?.mayBeUp ?? false),
+      account,
+    };
+  }
+
+  /** The questions of the marketplace that items in line leave open. Without `only`: all of them. */
+  async unanswered(account: Account, only?: readonly string[]): Promise<Map<string, ListingField[]>> {
+    const open = new Map<string, ListingField[]>();
+    if (!this.registry.hasForm(account.marketplace)) return open;
+    const { rows } = await sql<ItemFacts & { id: string; details: PostingDetails | null }>`
+      SELECT i.id, COALESCE(s."ownTitle", i.title) AS title, i.brand, i.size, i.condition, i.category, s.details
+      FROM (${this.states(account, await this.details.copying(), only ? { only } : {})}) s JOIN item i ON i.id = s."itemId"
+      WHERE s.state = 'waiting'
+    `.execute(this.db);
+    for (const { id, details, ...item } of rows) {
+      const fields = this.registry.prepare(account.marketplace, item, details ?? {})!.unanswered;
+      if (fields.length) open.set(id, fields);
+    }
+    return open;
+  }
+
+  /**
+   * The posts that failed on an account and that nobody has settled yet, by item. One that may be up
+   * counts whatever happened to the item since: switched off or sold, someone still has to look.
+   */
+  async failures(account: Pick<Account, 'id' | 'marketplace'>, db: Database = this.db): Promise<Map<string, Failure>> {
+    const { rows } = await sql<{ itemId: string; code: string | null; acted: boolean | null; wanted: boolean }>`
+      SELECT m.item_id AS "itemId", j.code, j.acted, m.enabled AND i.status = 'active' AS wanted
+      FROM item_marketplace m
+      JOIN item i ON i.id = m.item_id
+      LEFT JOIN (
+        SELECT DISTINCT ON (item_id) item_id, error->>'code' AS code, ${MAY_BE_UP} AS acted
+        FROM job WHERE type = 'post_listing' AND account_id = ${account.id} AND status = 'failed'
+        ORDER BY item_id, created_at DESC
+      ) j ON j.item_id = m.item_id
+      WHERE m.account_id = ${account.id} AND m.post_error IS NOT NULL
+    `.execute(db);
+    const d = this.registry.get(account.marketplace);
+    return new Map(
+      rows.flatMap(({ itemId, code, acted, wanted }): [string, Failure][] => {
+        const aboutItem = code === 'unsupported';
+        // A worker says when it publishes. An API may have gone through although the answer got lost.
+        const mayBeUp = d?.executor === 'server' ? !d.safeToRepost && !aboutItem : (acted ?? false);
+        return wanted || mayBeUp ? [[itemId, { aboutItem, mayBeUp }]] : [];
+      }),
+    );
   }
 
   /** Why an item in line isn't up yet, and whether someone can send it to the front. */
@@ -372,19 +442,26 @@ export class PostingService {
       .execute();
   }
 
+  /** Switch many items on or off for an account. */
+  async switchAll(db: Database, itemIds: readonly string[], accountId: string, on: boolean): Promise<void> {
+    await sql`
+      INSERT INTO item_marketplace (item_id, account_id, enabled, updated_at)
+      SELECT id, ${accountId}::uuid, ${on}::boolean, now() FROM unnest(${itemIds}::uuid[]) id
+      ON CONFLICT (item_id, account_id) DO UPDATE SET enabled = excluded.enabled, updated_at = now()
+        ${on ? sql`` : sql`, asked_at = NULL`}
+    `.execute(db);
+  }
+
   /** Save what a person chose. */
   async choose(trx: Database, itemId: string, choices: ChoiceInput[], opts: { newItem: boolean }): Promise<void> {
     for (const c of choices) {
-      const unclear = !opts.newItem && (await this.unclear(trx, itemId, c.accountId));
       const row = {
         enabled: c.enabled,
-        price_cents: c.priceCents ?? null,
+        ...(c.priceCents !== undefined ? { price_cents: c.priceCents } : {}),
         ...(c.title !== undefined ? { title: c.title } : {}),
         ...(c.description !== undefined ? { description: c.description } : {}),
         ...(c.details !== undefined ? { details: c.details && json(c.details) } : {}),
         updated_at: new Date(),
-        // Another title or price doesn't settle whether it went up. Only "Try again" does.
-        ...(unclear ? {} : { post_error: null }),
         ...(c.enabled ? {} : { asked_at: null }),
       };
       await trx
@@ -392,32 +469,46 @@ export class PostingService {
         .values({ item_id: itemId, account_id: c.accountId, ...row })
         .onConflict((oc) => oc.columns(['item_id', 'account_id']).doUpdateSet(row))
         .execute();
-      if (!unclear) await resolveAlerts(trx, { kinds: ['post_failed'], itemId, accountId: c.accountId });
+    }
+    if (choices.length && !opts.newItem) await this.edited(trx, itemId);
+  }
+
+  /**
+   * Someone changed the item, so what failed is worth another try. Not where it may be up: another
+   * title or price doesn't settle that, only `settle` does.
+   */
+  async edited(trx: Database, itemId: string): Promise<void> {
+    const accounts = await trx
+      .selectFrom('marketplace_account as a')
+      .innerJoin('item_marketplace as m', 'm.account_id', 'a.id')
+      .select(['a.id', 'a.marketplace'])
+      .where('m.item_id', '=', itemId)
+      .where('m.post_error', 'is not', null)
+      .execute();
+    for (const account of accounts) {
+      const failure = (await this.failures(account, trx)).get(itemId);
+      if (!failure?.mayBeUp) await this.forgetFailures([itemId], account.id, trx);
     }
   }
 
-  /** Did a worker stop while it was publishing this item, so that it may be up? */
-  private async unclear(db: Database, itemId: string, accountId: string): Promise<boolean> {
-    const row = await db
-      .selectFrom('job')
-      .select('id')
-      .where('item_id', '=', itemId)
-      .where('account_id', '=', accountId)
-      .where('status', '=', 'failed')
-      .where(MAY_BE_UP)
-      .executeTakeFirst();
-    return !!row;
-  }
-
-  /** A person wants a failed post tried again. */
-  async forgetFailure(itemId: string, accountId: string): Promise<void> {
-    await this.db
+  /** Put failed posts back in line. */
+  async forgetFailures(itemIds: readonly string[], accountId: string, db: Database = this.db): Promise<void> {
+    if (!itemIds.length) return;
+    await db
       .updateTable('item_marketplace')
       .set({ post_error: null, updated_at: new Date() })
-      .where('item_id', '=', itemId)
+      .where('item_id', '=', sql<string>`ANY(${itemIds}::uuid[])`)
       .where('account_id', '=', accountId)
       .execute();
-    await resolveAlerts(this.db, { kinds: ['post_failed'], itemId, accountId });
+  }
+
+  /**
+   * A person looked whether a failed post is up. If not, it goes back in line. If it is, it is left
+   * alone here, and an import has to bring the listing in.
+   */
+  async settle(itemId: string, account: Account, isUp: boolean): Promise<void> {
+    if (isUp) await this.mark(itemId, account.id, { enabled: false, asked_at: null });
+    await this.forgetFailures([itemId], account.id);
   }
 
   /** How many items wait for this account and why, and when the next and the last of them go up. */
@@ -426,14 +517,15 @@ export class PostingService {
       SELECT state, count(*) AS n, count(*) FILTER (WHERE offered) AS offered FROM (${this.states(account, await this.details.copying())}) s GROUP BY state
     `.execute(this.db);
     const count = (...states: ChoiceState[]) => rows.reduce((n, r) => (states.includes(r.state) ? n + Number(r.n) : n), 0);
-    const waiting = count('waiting');
+    const unanswered = (await this.unanswered(account)).size;
+    const waiting = count('waiting') - unanswered;
     const hold = await this.hold(account);
     const counts = {
       canList: await this.canList(account),
       hold,
       waiting,
       copying: count('copying'),
-      incomplete: count('needs_price', 'needs_photo', 'needs_title', 'needs_description'),
+      incomplete: count(...ABOUT_THE_ITEM) + unanswered,
       fromOthers: rows.reduce((n, r) => n + Number(r.offered), 0),
     };
     if (!waiting || hold !== 'none' || !(await this.ready(account))) return { ...counts, nextAt: null, doneAt: null };
@@ -472,16 +564,11 @@ export class PostingService {
     return this.registry.get(account.marketplace)!.executor === 'server' || workerCan(this.db, account, 'post_listing');
   }
 
-  /** Stop at one that may be up, or at several failures that weren't about the item itself, until someone closes the alerts. */
+  /** Stop at one that may be up, or at several failures that weren't about the item itself, until someone settles them. */
   private async needsALook(account: Account): Promise<boolean> {
     if (this.registry.get(account.marketplace)?.executor !== 'worker') return false;
-    const { rows } = await sql<{ failed: string; unclear: string }>`
-      SELECT count(*) AS failed, count(*) FILTER (WHERE ${MAY_BE_UP}) AS unclear
-      FROM job
-      WHERE type = 'post_listing' AND account_id = ${account.id} AND status = 'failed' AND error->>'code' <> 'unsupported'
-        AND EXISTS (SELECT 1 FROM alert a WHERE a.job_id = job.id AND a.kind = 'post_failed' AND a.resolved_at IS NULL)
-    `.execute(this.db);
-    return Number(rows[0]!.unclear) > 0 || Number(rows[0]!.failed) >= MAX_FAILURES;
+    const failures = [...(await this.failures(account)).values()];
+    return failures.some((f) => f.mayBeUp) || failures.filter((f) => !f.aboutItem).length >= MAX_FAILURES;
   }
 
   private async ready(account: Account): Promise<boolean> {
@@ -524,9 +611,10 @@ export class PostingService {
     const busy = await this.db.selectFrom('job').select('id').where('dedupe_key', '=', dedupeKey).where('status', 'in', ['queued', 'running']).executeTakeFirst();
     if (busy) return false;
     // "List now" goes first, then what someone chose, then the newest. Imported items wait for their photos.
+    const unanswered = [...(await this.unanswered(account)).keys()];
     const { rows } = await sql<Choice>`
       SELECT * FROM (${this.states(account, await this.details.copying())}) s
-      WHERE state = 'waiting' ${due ? sql`` : sql`AND "askedAt" IS NOT NULL`} AND NOT EXISTS (
+      WHERE state = 'waiting' AND "itemId" <> ALL(${unanswered}::uuid[]) ${due ? sql`` : sql`AND "askedAt" IS NOT NULL`} AND NOT EXISTS (
         SELECT 1 FROM job WHERE item_id = "itemId" AND type = 'fetch_photo' AND status IN ('queued', 'running')
       )
       ORDER BY "askedAt" NULLS LAST, chosen DESC, created_at DESC LIMIT 1
@@ -555,7 +643,7 @@ export class PostingService {
     // Switched off while this was in line. Someone may ask for one again while others still need a look.
     const hold = await this.hold(account);
     if (!(await this.canList(account)) || (hold !== 'none' && hold !== 'check')) return null;
-    const { rows } = await this.states(account, await this.details.copying(), itemId).execute(this.db);
+    const { rows } = await this.states(account, await this.details.copying(), { only: [itemId] }).execute(this.db);
     const choice = rows[0];
     if (choice?.state !== 'waiting') return null;
     const item = await this.db.selectFrom('item').selectAll().where('id', '=', itemId).executeTakeFirstOrThrow();

@@ -1,6 +1,7 @@
 import { type SqlBool, sql } from 'kysely';
 import { z } from 'zod';
 import type { Database } from '../db/index.js';
+import { ItemStatusDto, TagName } from '../http/dto.js';
 
 export const ItemMissing = z.enum(['photos', 'price', 'description', 'sku', 'better_photos']).meta({ id: 'ItemMissing' });
 export const ItemSort = z.enum(['newest', 'oldest', 'price_low', 'price_high']).meta({ id: 'ItemSort' });
@@ -21,6 +22,10 @@ export const ItemFilter = z.object({
   missing: ItemMissing.optional(),
 });
 export type ItemFilter = z.infer<typeof ItemFilter>;
+
+/** Everything that narrows the list of items on screen. */
+export const ItemQuery = ItemFilter.extend({ status: ItemStatusDto.optional(), tag: TagName.optional() });
+export type ItemQuery = z.infer<typeof ItemQuery>;
 
 const MAX_WORDS = 12;
 /** How alike two spellings have to be, from 0 to 1: "pendelton" finds "Pendleton". */
@@ -91,6 +96,26 @@ export function findItems(db: Database, f: ItemFilter, alike = false) {
       break;
   }
   return q;
+}
+
+/** What someone sees for a search: the items that match, or when nothing does, those spelled alike. */
+export async function matching(db: Database, query: ItemQuery, among?: readonly string[]) {
+  const { status, tag, ...filter } = query;
+  const find = async (alike: boolean) => {
+    let items = findItems(db, filter, alike);
+    if (status) items = items.where('item.status', '=', status);
+    if (tag) {
+      const tagged = db.selectFrom('item_tag').innerJoin('tag', 'tag.id', 'item_tag.tag_id').select('item_tag.item_id');
+      items = items.where('item.id', 'in', tagged.where(sql`lower(tag.name)`, '=', sql`lower(${tag})`));
+    }
+    if (among) items = items.where(sql<SqlBool>`item.id = ANY(${among}::uuid[])`);
+    const { n } = await items.select((eb) => eb.fn.countAll<string>().as('n')).executeTakeFirstOrThrow();
+    return { items, total: Number(n) };
+  };
+  const exact = await find(false);
+  if (exact.total || !filter.q) return { ...exact, similar: false };
+  const alike = await find(true);
+  return { ...alike, similar: alike.total > 0 };
 }
 
 /** SQL to order by. Without a choice, a search puts the best match first, and a list the newest. */

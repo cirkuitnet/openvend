@@ -180,8 +180,8 @@ settings are saved, and goes away once everything is chosen or listing is switch
 
 Each item can have **eBay details**: category, condition, item specifics and packaged weight.
 What nobody filled in, OpenVend takes from the item's own fields and eBay's category suggestion
-when the item goes up. If eBay requires something neither one says, the item isn't listed and an
-alert names what is missing.
+when the item goes up. If eBay requires something neither one says, the item isn't listed and
+shows up under **To fix** with what is missing.
 
 Clothes and shoes need a size from eBay's own list, because eBay blocks listings with any other. The usual
 spellings are matched ("medium" becomes M); for the rest, someone picks one.

@@ -175,8 +175,12 @@ export const ItemMarketplaceDto = z.object({
   ownDescription: z.string().nullable(),
   /** What it costs there: its own price, or the item's plus the markup. */
   priceCents: z.number().int().nullable(),
+  /** While `state` is needs_details: what to ask for, as in "a condition". */
+  missing: z.array(z.string()),
   /** Why listing it failed. */
   error: z.string().nullable(),
+  /** It failed, but may be up all the same. Someone has to look, and say so with settleListing. */
+  mayBeUp: z.boolean(),
   /** Whether "List now" would do something. */
   canListNow: z.boolean(),
   /** It is going up right now. */
@@ -197,7 +201,9 @@ export const toItemMarketplaceDto = (c: ItemChoice): z.infer<typeof ItemMarketpl
   ownTitle: c.ownTitle,
   ownDescription: c.ownDescription,
   priceCents: c.priceCents,
+  missing: c.missing,
   error: c.postError,
+  mayBeUp: c.mayBeUp,
   canListNow: c.canListNow,
   posting: c.posting,
   waitsFor: c.waitsFor,
@@ -264,6 +270,8 @@ export type ImportProgress = z.infer<typeof ImportProgressDto>;
 
 export const HoursDto = z.object({ from: z.number().int().min(0).max(23), to: z.number().int().min(0).max(23) });
 
+export const PostingHoldDto = z.enum(POSTING_HOLDS).meta({ id: 'PostingHold' });
+
 /** How items get listed on an account. */
 export const PostingDto = z.object({
   /** Whether anything can put items up here. No: the marketplace has no adapter for it, or the account's worker is too old. */
@@ -271,7 +279,7 @@ export const PostingDto = z.object({
   /** Whether OpenVend puts anything up here. */
   listItems: z.boolean(),
   /** Why nothing goes up, whatever is in line. */
-  hold: z.enum(POSTING_HOLDS).meta({ id: 'PostingHold' }),
+  hold: PostingHoldDto,
   markupPercent: z.number(),
   /** List items without being asked for each one. */
   autoList: z.boolean(),

@@ -62,21 +62,21 @@ for Facebook. Try it with a throwaway item first. Posting may draw more attentio
 - It uses the title, description and price for Facebook where an item has its own, up to 10 photos
   (without the location phones add to them), and a category and condition. Those two come from the
   item. Check or change them on the item under **Facebook details**. Without a condition
-  it can use, the item isn't listed, and an alert says so.
+  it can use, the item waits under **To fix**.
 - Facebook has no cents, so prices are rounded to whole dollars, and never below one.
 - Location, delivery and groups stay as Facebook fills them in.
 - One at a time, 10 a day between 9 AM and 9 PM unless you change that, never in the quiet hours.
 - **List now** on an item skips the wait between two posts and doesn't count toward the daily maximum. The
   hours and every check below still apply. The item says when it goes up.
 - Every field is read back. If the form looks different than expected, the worker leaves without
-  publishing, and an alert says why.
+  publishing, and the item goes to **To fix** with the reason.
 
 **Never twice.** Before it starts, the worker looks at your newest listings, and leaves an item alone
 when an unsold one has the same title. Right before it clicks **Publish** it asks the server, which says
 yes once. After that it looks for the new listing in your list. If it can't find it, or anything else
-goes wrong from there on, nobody tries again by itself: an alert asks you to check on Facebook, and
-nothing else goes up on that account until the alert is closed. If the listing is up, the next import
-finds it. If it isn't, choose **Try again** under **Activity**. The account also waits for you after three
+goes wrong from there on, nothing tries again by itself: the item is under **To fix**, with a button to
+check on Facebook, and nothing else goes up on that account until you say whether it is there. If it is,
+an import finds it. If it isn't, it goes back in line. The account also waits for you after three
 failures of any other kind.
 
 ## Marking items sold

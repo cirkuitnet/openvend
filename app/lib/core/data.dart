@@ -6,9 +6,7 @@ import 'package:flutter_riverpod/misc.dart' show ProviderOrFamily;
 import 'api.dart';
 import 'format.dart';
 import 'marketplaces.dart';
-
-/// The most the server sends at once.
-const _maxPage = 500;
+import 'paged.dart';
 
 final statsProvider = FutureProvider<Stats>((ref) => ref.watch(apiProvider).items.getStats());
 
@@ -36,7 +34,7 @@ class MatchesNotifier extends AsyncNotifier<Matches> {
     final client = ref.read(apiProvider).matches;
     var all = before;
     while (true) {
-      final next = await client.listMatches(offset: all.length, limit: min(count - all.length, _maxPage));
+      final next = await client.listMatches(offset: all.length, limit: min(count - all.length, maxPage));
       final seen = all.map((m) => m.id).toSet();
       final added = next.matches.where((m) => !seen.contains(m.id)).toList();
       all = [...all, ...added];
@@ -93,7 +91,7 @@ final accountsProvider = FutureProvider<List<Account>>((ref) => ref.watch(apiPro
 String? holdReason(PostingHold hold, Marketplace? market) => switch (hold) {
   PostingHold.off => 'Listing is off in the settings',
   PostingHold.setup => market?.setupHint ?? 'Finish its settings first',
-  PostingHold.check => 'Listing is on hold. Check your alerts first',
+  PostingHold.check => 'Listing is on hold. Look under "To fix" first',
   PostingHold.firstImport => 'Starts after the first import',
   _ => null,
 };
@@ -166,16 +164,39 @@ const ItemFilters noFilters = (
   missing: null,
 );
 
-typedef ItemsQuery = ({ItemStatus? status, String text, String? tag, ItemFilters filters, ItemSort? sort});
+/// What the items page shows. With [toFix], only what needs a hand before it can go up.
+typedef ItemsQuery = ({ItemStatus? status, bool toFix, String text, String? tag, ItemFilters filters, ItemSort? sort});
+
+extension ItemsQueryX on ItemsQuery {
+  ItemQuery toRequest() => ItemQuery(
+    status: status,
+    q: text.isEmpty ? null : text,
+    tag: tag,
+    minPriceCents: filters.minPriceCents,
+    maxPriceCents: filters.maxPriceCents,
+    marketplace: filters.marketplace,
+    minDays: filters.minDays,
+    maxDays: filters.maxDays,
+    missing: filters.missing,
+  );
+}
 
 class ItemsQueryNotifier extends Notifier<ItemsQuery> {
   @override
-  ItemsQuery build() => (status: ItemStatus.active, text: '', tag: null, filters: noFilters, sort: null);
+  ItemsQuery build() => (status: ItemStatus.active, toFix: false, text: '', tag: null, filters: noFilters, sort: null);
 
-  void _set({ItemStatus? status, String? text, String? tag, ItemFilters? filters, ItemSort? sort}) =>
-      state = (status: status, text: text ?? state.text, tag: tag, filters: filters ?? state.filters, sort: sort);
+  void _set({ItemStatus? status, bool? toFix, String? text, String? tag, ItemFilters? filters, ItemSort? sort}) =>
+      state = (
+        status: status,
+        toFix: toFix ?? state.toFix,
+        text: text ?? state.text,
+        tag: tag,
+        filters: filters ?? state.filters,
+        sort: sort,
+      );
 
-  void setStatus(ItemStatus? status) => _set(status: status, tag: state.tag, sort: state.sort);
+  void setStatus(ItemStatus? status) => _set(status: status, toFix: false, tag: state.tag, sort: state.sort);
+  void showToFix() => _set(toFix: true, tag: state.tag, sort: state.sort);
   void setText(String text) => _set(status: state.status, text: text, tag: state.tag, sort: state.sort);
   void setTag(String? tag) => _set(status: state.status, tag: tag, sort: state.sort);
   void setFilters(ItemFilters filters) =>
@@ -183,11 +204,12 @@ class ItemsQueryNotifier extends Notifier<ItemsQuery> {
   void setSort(ItemSort? sort) => _set(status: state.status, tag: state.tag, sort: sort);
 
   /// Everything with [tag], whatever its status.
-  void showTag(String tag) => _set(text: '', tag: tag, filters: noFilters);
+  void showTag(String tag) => _set(toFix: false, text: '', tag: tag, filters: noFilters);
 
   /// What the AI made of a sentence, in place of whatever was set before.
   void apply(SmartSearchResult r) => state = (
     status: r.status,
+    toFix: false,
     text: r.q ?? '',
     tag: r.tag,
     filters: (
@@ -205,46 +227,38 @@ class ItemsQueryNotifier extends Notifier<ItemsQuery> {
 final itemsQueryProvider = NotifierProvider<ItemsQueryNotifier, ItemsQuery>(ItemsQueryNotifier.new);
 
 /// The items for one search, loaded page by page.
-class ItemsNotifier extends AsyncNotifier<ItemPage> {
+class ItemsNotifier extends PagedNotifier<ItemPage> {
   ItemsNotifier(this.query);
   final ItemsQuery query;
 
-  static const pageSize = 60;
-  int _loaded = pageSize;
-  bool _loadingMore = false;
-
-  Future<ItemPage> _fetch(int offset, int limit) => ref
-      .read(apiProvider)
-      .items
-      .listItems(
-        status: query.status,
-        q: query.text.isEmpty ? null : query.text,
-        tag: query.tag,
-        minPriceCents: query.filters.minPriceCents,
-        maxPriceCents: query.filters.maxPriceCents,
-        marketplace: query.filters.marketplace,
-        minDays: query.filters.minDays,
-        maxDays: query.filters.maxDays,
-        missing: query.filters.missing,
-        sort: query.sort,
-        offset: offset,
-        limit: limit,
-      );
-
-  /// A refresh reloads everything already on screen, so scrolling back doesn't lose its place.
   @override
-  Future<ItemPage> build() async {
-    final wanted = max(_loaded, pageSize);
-    var page = await _fetch(0, min(wanted, _maxPage));
-    while (ref.mounted && page.items.length < min(wanted, page.total)) {
-      final before = page.items.length;
-      page = _join(page, await _fetch(before, min(wanted - before, _maxPage)));
-      if (page.items.length == before) break;
-    }
-    return page;
+  Future<ItemPage> fetch(int offset, int limit) {
+    final q = query.toRequest();
+    return ref
+        .read(apiProvider)
+        .items
+        .listItems(
+          status: q.status,
+          q: q.q,
+          tag: q.tag,
+          minPriceCents: q.minPriceCents,
+          maxPriceCents: q.maxPriceCents,
+          marketplace: q.marketplace,
+          minDays: q.minDays,
+          maxDays: q.maxDays,
+          missing: q.missing,
+          sort: query.sort,
+          offset: offset,
+          limit: limit,
+        );
   }
 
-  static ItemPage _join(ItemPage page, ItemPage next) {
+  @override
+  int length(ItemPage page) => page.items.length;
+  @override
+  int total(ItemPage page) => page.total;
+  @override
+  ItemPage join(ItemPage page, ItemPage next) {
     final seen = page.items.map((i) => i.id).toSet();
     return ItemPage(
       items: [...page.items, ...next.items.where((i) => !seen.contains(i.id))],
@@ -252,25 +266,52 @@ class ItemsNotifier extends AsyncNotifier<ItemPage> {
       similar: next.similar,
     );
   }
-
-  Future<void> loadMore() async {
-    final current = state.value;
-    if (_loadingMore || state.isLoading || current == null || current.items.length >= current.total) return;
-    _loadingMore = true;
-    try {
-      final next = await _fetch(current.items.length, pageSize);
-      // Refreshed in the meantime: that is newer.
-      if (!ref.mounted || !identical(state.value, current)) return;
-      final page = _join(current, next);
-      _loaded = page.items.length;
-      state = AsyncData(page);
-    } finally {
-      _loadingMore = false;
-    }
-  }
 }
 
 final itemsProvider = AsyncNotifierProvider.autoDispose.family<ItemsNotifier, ItemPage, ItemsQuery>(ItemsNotifier.new);
+
+/// The items that can't go up until someone does something, loaded page by page.
+class ToFixNotifier extends PagedNotifier<ToFixPage> {
+  ToFixNotifier(this.query);
+  final ItemsQuery query;
+
+  @override
+  Future<ToFixPage> fetch(int offset, int limit) {
+    final q = query.toRequest();
+    return ref
+        .read(apiProvider)
+        .toFix
+        .listItemsToFix(
+          q: q.q,
+          tag: q.tag,
+          minPriceCents: q.minPriceCents,
+          maxPriceCents: q.maxPriceCents,
+          marketplace: q.marketplace,
+          minDays: q.minDays,
+          maxDays: q.maxDays,
+          missing: q.missing,
+          sort: query.sort,
+          offset: offset,
+          limit: limit,
+        );
+  }
+
+  @override
+  int length(ToFixPage page) => page.items.length;
+  @override
+  int total(ToFixPage page) => page.total;
+  @override
+  ToFixPage join(ToFixPage page, ToFixPage next) {
+    final seen = page.items.map((i) => i.id).toSet();
+    return ToFixPage(
+      items: [...page.items, ...next.items.where((i) => !seen.contains(i.id))],
+      total: next.total,
+      failed: next.failed,
+    );
+  }
+}
+
+final toFixProvider = AsyncNotifierProvider.autoDispose.family<ToFixNotifier, ToFixPage, ItemsQuery>(ToFixNotifier.new);
 
 /// After anything that changes items, listings or alerts. They affect each other (a sale ends
 /// listings, a link clears a review), so refresh them together.
@@ -278,6 +319,7 @@ void refreshInventory(void Function(ProviderOrFamily) invalidate) {
   for (final p in <ProviderOrFamily>[
     statsProvider,
     itemsProvider,
+    toFixProvider,
     itemProvider,
     tagsProvider,
     skuSettingsProvider,

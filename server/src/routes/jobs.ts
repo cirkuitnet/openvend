@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Services } from '../app.js';
 import { HttpError, requireUser } from '../http/auth.js';
 import { AlertDto, IdParams, JobDto, JobStatusDto, Paging, toAlertDto, toJobDto } from '../http/dto.js';
+import { STILL_AN_ALERT } from '../inventory/alerts.js';
 import { NotFoundError } from '../inventory/service.js';
 
 export const jobRoutes =
@@ -53,7 +54,7 @@ export const jobRoutes =
       async (req) => {
         const failed = await db.selectFrom('job').selectAll().where('id', '=', req.params.id).executeTakeFirst();
         if (failed?.type === 'post_listing' && failed.item_id && failed.account_id) {
-          await posting.forgetFailure(failed.item_id, failed.account_id);
+          await posting.forgetFailures([failed.item_id], failed.account_id);
         }
         const j = await queue.retry(req.params.id);
         if (!j) throw new HttpError(409, 'Only failed or cancelled jobs can be retried');
@@ -82,7 +83,7 @@ export const jobRoutes =
         },
       },
       async (req) => {
-        let q = db.selectFrom('alert').selectAll();
+        let q = db.selectFrom('alert').selectAll().where(STILL_AN_ALERT);
         if (!req.query.includeResolved) q = q.where('resolved_at', 'is', null);
         return (await q.orderBy('created_at', 'desc').limit(200).execute()).map(toAlertDto);
       },

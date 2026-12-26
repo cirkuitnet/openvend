@@ -117,6 +117,92 @@
           "price_high"
         ]
       },
+      "ItemQuery": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "description": "Every word has to match, in any form: \"boots\" finds \"boot\". Alternatives: \"dress|gown\".",
+            "type": "string",
+            "maxLength": 200
+          },
+          "minPriceCents": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "maxPriceCents": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "marketplace": {
+            "description": "Only items live there, or sold there. \"none\": not live anywhere.",
+            "type": "string",
+            "maxLength": 50
+          },
+          "minDays": {
+            "description": "For sale at least this many days.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "maxDays": {
+            "description": "For sale at most this many days.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "missing": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ItemMissing"
+              }
+            ]
+          },
+          "status": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ItemStatus"
+              }
+            ]
+          },
+          "tag": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50
+          }
+        }
+      },
+      "ItemSelection": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "maxItems": 20000,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          "query": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ItemQuery"
+              }
+            ]
+          },
+          "except": {
+            "maxItems": 20000,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        }
+      },
       "AiProvider": {
         "type": "string",
         "enum": [
@@ -851,6 +937,7 @@
           "needs_price",
           "needs_photo",
           "needs_title",
+          "needs_details",
           "needs_description",
           "copying",
           "in_review",
@@ -916,9 +1003,18 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "error": {
             "nullable": true,
             "type": "string"
+          },
+          "mayBeUp": {
+            "type": "boolean"
           },
           "canListNow": {
             "type": "boolean"
@@ -949,7 +1045,9 @@
           "ownTitle",
           "ownDescription",
           "priceCents",
+          "missing",
           "error",
+          "mayBeUp",
           "canListNow",
           "posting",
           "waitsFor",
@@ -2270,6 +2368,127 @@
           "itemCount"
         ]
       },
+      "SelectionAccount": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "marketplace": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "canList": {
+            "type": "boolean"
+          },
+          "hold": {
+            "$ref": "#/components/schemas/PostingHold"
+          },
+          "toList": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "alreadyUp": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "endedBefore": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "notForSale": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "mayBeUp": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "toTakeDown": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "staysUp": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "inLine": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "accountId",
+          "marketplace",
+          "label",
+          "canList",
+          "hold",
+          "toList",
+          "alreadyUp",
+          "endedBefore",
+          "notForSale",
+          "mayBeUp",
+          "toTakeDown",
+          "staysUp",
+          "inLine"
+        ]
+      },
+      "SelectionTag": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "items": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "name",
+          "items"
+        ]
+      },
+      "SelectionSummary": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SelectionAccount"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SelectionTag"
+            }
+          }
+        },
+        "required": [
+          "items",
+          "accounts",
+          "tags"
+        ]
+      },
       "Marketplace": {
         "type": "object",
         "properties": {
@@ -2318,6 +2537,9 @@
             "maximum": 9007199254740991
           },
           "asks": {
+            "type": "string"
+          },
+          "listingsUrl": {
             "type": "string"
           },
           "setupHint": {
@@ -2380,6 +2602,141 @@
           "id",
           "label",
           "options"
+        ]
+      },
+      "FixKind": {
+        "type": "string",
+        "enum": [
+          "photo",
+          "price",
+          "title",
+          "description",
+          "field",
+          "item",
+          "failed",
+          "may_be_up"
+        ]
+      },
+      "FixAccount": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "marketplace": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "details": {
+            "$ref": "#/components/schemas/PostingDetails"
+          },
+          "ownTitle": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "marketplace",
+          "label",
+          "details",
+          "ownTitle"
+        ]
+      },
+      "Fix": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/FixKind"
+          },
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FixAccount"
+            }
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListingField"
+            }
+          },
+          "titleMax": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "accounts",
+          "fields"
+        ]
+      },
+      "ItemToFix": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "title": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "coverPhotoUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "fixes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Fix"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "currency",
+          "coverPhotoUrl",
+          "fixes"
+        ]
+      },
+      "ToFixPage": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemToFix"
+            }
+          }
+        },
+        "required": [
+          "total",
+          "failed",
+          "items"
         ]
       },
       "LoginProviderSettings": {
@@ -2774,6 +3131,11 @@
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
+          },
+          "itemsToFix": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -2781,7 +3143,8 @@
           "listingsNeedingReview",
           "possibleDuplicates",
           "pendingDelists",
-          "openAlerts"
+          "openAlerts",
+          "itemsToFix"
         ]
       },
       "DuplicatePair": {
@@ -3225,6 +3588,76 @@
           "fields",
           "details",
           "missing"
+        ]
+      },
+      "BulkListResult": {
+        "type": "object",
+        "properties": {
+          "listings": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "skipped": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "listings",
+          "skipped"
+        ]
+      },
+      "BulkTakeDownResult": {
+        "type": "object",
+        "properties": {
+          "listings": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "calledOff": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "skipped": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "listings",
+          "calledOff",
+          "skipped"
+        ]
+      },
+      "BulkTagResult": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "RetryResult": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "items"
         ]
       },
       "SamplesAdded": {
@@ -7304,6 +7737,424 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ListingForm"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/items/bulk/summary": {
+      "post": {
+        "operationId": "summarizeItems",
+        "tags": [
+          "bulk"
+        ],
+        "description": "What listing or taking down these items would do on each account, and their tags. Changes nothing.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "selection": {
+                    "$ref": "#/components/schemas/ItemSelection"
+                  }
+                },
+                "required": [
+                  "selection"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelectionSummary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/items/bulk/list": {
+      "post": {
+        "operationId": "listItemsOn",
+        "tags": [
+          "bulk"
+        ],
+        "description": "Put items in line on these accounts. They go up at the pace and in the hours of the account, never at once. What is up already, was up before, or may be up stays as it is.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "selection": {
+                    "$ref": "#/components/schemas/ItemSelection"
+                  },
+                  "accountIds": {
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  }
+                },
+                "required": [
+                  "selection",
+                  "accountIds"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkListResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/items/bulk/take-down": {
+      "post": {
+        "operationId": "takeItemsDown",
+        "tags": [
+          "bulk"
+        ],
+        "description": "End the live listings of these items where OpenVend can do that by itself, and take the items out of line where they aren't up yet. `skipped`: listings that stay up.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "selection": {
+                    "$ref": "#/components/schemas/ItemSelection"
+                  }
+                },
+                "required": [
+                  "selection"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkTakeDownResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/items/bulk/tags": {
+      "post": {
+        "operationId": "tagItems",
+        "tags": [
+          "bulk"
+        ],
+        "description": "Add tags to these items and take others off. Their other tags stay.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "selection": {
+                    "$ref": "#/components/schemas/ItemSelection"
+                  },
+                  "add": {
+                    "default": [],
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 50
+                    }
+                  },
+                  "remove": {
+                    "default": [],
+                    "maxItems": 500,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 50
+                    }
+                  }
+                },
+                "required": [
+                  "selection"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkTagResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/items/to-fix": {
+      "get": {
+        "operationId": "listItemsToFix",
+        "tags": [
+          "to-fix"
+        ],
+        "description": "Items that are meant to go up somewhere but lack something, or failed. Once it is filled in with updateItem or a photo upload, an item is back in line.",
+        "parameters": [
+          {
+            "schema": {
+              "default": 100,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "default": 0,
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "offset",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "description": "Every word has to match, in any form: \"boots\" finds \"boot\". Alternatives: \"dress|gown\"."
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "minPriceCents",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "maxPriceCents",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 50
+            },
+            "in": "query",
+            "name": "marketplace",
+            "required": false,
+            "description": "Only items live there, or sold there. \"none\": not live anywhere."
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "minDays",
+            "required": false,
+            "description": "For sale at least this many days."
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "maxDays",
+            "required": false,
+            "description": "For sale at most this many days."
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ItemMissing"
+                }
+              ]
+            },
+            "in": "query",
+            "name": "missing",
+            "required": false
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ItemStatus"
+                }
+              ]
+            },
+            "in": "query",
+            "name": "status",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 50
+            },
+            "in": "query",
+            "name": "tag",
+            "required": false
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ItemSort"
+                }
+              ]
+            },
+            "in": "query",
+            "name": "sort",
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToFixPage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/items/to-fix/retry": {
+      "post": {
+        "operationId": "retryFailedItems",
+        "tags": [
+          "to-fix"
+        ],
+        "description": "Put back in line what failed for no fault of the item. What may be up already isn't tried again.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetryResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/items/{id}/settle": {
+      "post": {
+        "operationId": "settleListing",
+        "tags": [
+          "to-fix"
+        ],
+        "description": "Someone looked whether an item that failed is up on an account. If it isn't, it goes back in line. If it is, it is not listed again, and an import brings the listing in.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "accountId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "isUp": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "accountId",
+                  "isUp"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemMarketplace"
                 }
               }
             }

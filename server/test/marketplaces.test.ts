@@ -124,10 +124,12 @@ it('takes a new marketplace from its description to a listing', async () => {
 
   // What is missing is said in its own words.
   const other = await add({});
-  await call('POST', `/items/${other}/list-now`, { accountId: account.id });
   expect(await claim()).toBeNull();
-  expect((await call('GET', `/items/${other}`)).marketplaces[0]).toMatchObject({
-    state: 'failed',
-    error: 'Swapshop Online needs a color. Add it to the item',
+  expect((await call('GET', `/items/${other}`)).marketplaces[0]).toMatchObject({ state: 'needs_details', missing: ['a color'], error: null });
+  const { items } = await call('GET', '/items/to-fix');
+  expect(items).toMatchObject([{ id: other, fixes: [{ kind: 'field', accounts: [{ marketplace: 'swapshop' }], fields: [{ label: 'Color' }] }] }]);
+  await call('PATCH', `/items/${other}`, {
+    marketplaces: [{ accountId: account.id, enabled: true, details: { aspects: { color: ['Red'] } } }],
   });
+  expect((await call('GET', `/items/${other}`)).marketplaces[0].state).toBe('waiting');
 });

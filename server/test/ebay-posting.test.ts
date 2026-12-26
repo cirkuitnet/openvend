@@ -164,8 +164,9 @@ describe('posting to eBay', () => {
     expect(sent()).toHaveLength(0);
     expect(mock.calls.some((c) => c.url.pathname.includes('create_image'))).toBe(false);
     expect(await on(id)).toMatchObject({ state: 'failed', error: expect.stringContaining('eBay needs a condition and Size Type') });
-    const alert = await t.db.selectFrom('alert').selectAll().executeTakeFirstOrThrow();
-    expect(alert.message).not.toContain("isn't up there");
+    // The item is what has to change, so it isn't offered to try again as it is.
+    const res = await app.inject({ method: 'GET', url: '/api/items/to-fix', headers });
+    expect(res.json()).toMatchObject({ failed: 0, items: [{ id, fixes: [{ kind: 'item' }] }] });
   });
 
   it('lists once when an answer gets lost', async () => {

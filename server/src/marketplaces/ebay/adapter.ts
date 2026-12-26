@@ -35,6 +35,7 @@ export const ebayDescriptor = {
   importPollMinutes: 360,
   auth: 'oauth',
   listsByDefault: true,
+  listingsUrl: 'https://www.ebay.com/sh/lst/active',
   asks:
     'Category, condition and item specifics like color. If you skip this, OpenVend fills them in from the item ' +
     "and eBay's own suggestions.",
@@ -205,17 +206,17 @@ export class EbayAdapter implements ServerAdapter<EbayContext> {
     const settings = ebayPostingSettings(ctx.account);
     if (!settings) throw new AdapterError('error', 'Choose how to ship, get paid and take returns in the eBay settings first');
     if (payload.price.currency !== ctx.currency) {
-      throw new AdapterError('error', `The price is in ${payload.price.currency}, but this eBay site sells in ${ctx.currency}`);
+      throw new AdapterError('unsupported', `The price is in ${payload.price.currency}, but this eBay site sells in ${ctx.currency}`);
     }
     const { details, missing } = await prepareListing(this.catalog, payload, payload.details ?? {});
-    if (missing.length) throw new AdapterError('error', `eBay needs ${inWords(missing)}. Edit the item to add it under eBay details`);
+    if (missing.length) throw new AdapterError('unsupported', `eBay needs ${inWords(missing)}. Edit the item to add it under eBay details`);
 
     const photoUrls: string[] = [];
     for (const id of payload.photoIds.slice(0, MAX_PHOTOS)) {
       const file = await this.deps.photos.read(id);
       if (file) photoUrls.push(await ctx.client.uploadPhoto(await photoForListing(file, PHOTO_SIDE)));
     }
-    if (!photoUrls.length) throw new AdapterError('error', "The item's photos are gone");
+    if (!photoUrls.length) throw new AdapterError('unsupported', "The item's photos are gone");
 
     const xml = itemXml({
       ...payload,
@@ -250,7 +251,7 @@ export class EbayAdapter implements ServerAdapter<EbayContext> {
     if (!id) throw new AdapterError('transient', 'eBay is still working on an earlier try to list this');
     const item = await this.getItem(ctx, id);
     if (!item || mapListingStatus(item) !== 'active') {
-      throw new AdapterError('error', `This item was on eBay before, as listing ${id}, and that has ended. Relist it on eBay; OpenVend finds it with the next import`);
+      throw new AdapterError('unsupported', `This item was on eBay before, as listing ${id}, and that has ended. Relist it on eBay; OpenVend finds it with the next import`);
     }
     return id;
   }

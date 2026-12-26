@@ -339,8 +339,9 @@ describe('posting', () => {
     };
     await round();
     expect(await on(id)).toMatchObject({ state: 'failed', error: 'Pick a category' });
-    const open = () => t.db.selectFrom('alert').select(['kind', 'item_id']).where('resolved_at', 'is', null).execute();
-    expect(await open()).toEqual([{ kind: 'post_failed', item_id: id }]);
+    const toFix = async () => (await call('GET', '/items/to-fix')).items;
+    expect(await toFix()).toMatchObject([{ id, fixes: [{ kind: 'may_be_up', message: 'Pick a category' }] }]);
+    expect(await t.db.selectFrom('alert').select('id').execute()).toEqual([]);
     await round(later(30));
     expect(posted).toHaveLength(1);
 
@@ -349,7 +350,7 @@ describe('posting', () => {
     await call('POST', `/jobs/${job.id}/retry`);
     await round();
     expect((await on(id)).state).toBe('listed');
-    expect(await open()).toEqual([]);
+    expect(await toFix()).toEqual([]);
   });
 
   it('skips an item that sold before its turn, and takes down one that sold during it', async () => {
@@ -375,7 +376,7 @@ describe('posting', () => {
     s.registry.registerWorkerMarketplace({ ...facebookDescriptor, jobTypes: ['import_listings', 'post_listing'] });
     const poster = await seedWorker(s, ['post_listing']);
     await settings(facebook, { listItems: true, postHours: { from: 0, to: 0 }, quietHours: null });
-    const id = await add({ marketplaces: [{ accountId: facebook, enabled: true }] });
+    const id = await add({ condition: 'Good', marketplaces: [{ accountId: facebook, enabled: true }] });
     await scheduler.tick();
     expect(await t.db.selectFrom('job').select('id').where('type', '=', 'post_listing').execute()).toHaveLength(1);
     await call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: facebook, enabled: false }] });

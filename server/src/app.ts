@@ -19,6 +19,8 @@ import { openApiTransformObject } from './http/openapi.js';
 import { LoginLimiter } from './http/login-limiter.js';
 import { serveWebApp } from './http/web.js';
 import { Importer } from './inventory/importer.js';
+import { BulkService } from './inventory/bulk.js';
+import { ToFix } from './inventory/to-fix.js';
 import { Duplicates } from './inventory/duplicates.js';
 import { Matches } from './inventory/matches.js';
 import { MAX_PHOTO_BYTES, PhotoStore } from './inventory/photos.js';
@@ -45,6 +47,8 @@ import { duplicateRoutes } from './routes/duplicates.js';
 import { matchRoutes } from './routes/matches.js';
 import { tagRoutes } from './routes/tags.js';
 import { jobRoutes } from './routes/jobs.js';
+import { bulkRoutes } from './routes/bulk.js';
+import { toFixRoutes } from './routes/to-fix.js';
 import { marketplaceRoutes } from './routes/marketplaces.js';
 import { oidcRoutes } from './routes/oidc.js';
 import { liveRoutes } from './routes/live.js';
@@ -66,6 +70,8 @@ export interface Services {
   photos: PhotoStore;
   duplicates: Duplicates;
   matches: Matches;
+  bulk: BulkService;
+  toFix: ToFix;
   ebay: EbayAdapter | null;
   signIns: SignInHub;
   loginProviders: LoginProviders;
@@ -115,6 +121,8 @@ export function createServices(
     photos,
     duplicates,
     matches: new Matches(db, inventory, duplicates, photos),
+    bulk: new BulkService(db, registry, inventory, posting, details),
+    toFix: new ToFix(db, registry, posting, details),
     ebay,
     signIns,
     loginProviders: new LoginProviders(db, sealer, fetchImpl),
@@ -225,6 +233,8 @@ export async function buildApp(services: Services): Promise<{
   await app.register(skuRoutes(services), { prefix: '/api' });
   await app.register(ebayRoutes(services), { prefix: '/api' });
   await app.register(marketplaceRoutes(services), { prefix: '/api' });
+  await app.register(bulkRoutes(services), { prefix: '/api' });
+  await app.register(toFixRoutes(services), { prefix: '/api' });
   if (config.dev) await app.register(devRoutes(services), { prefix: '/api' });
   if (config.WEB_DIR) await serveWebApp(app, config.WEB_DIR);
 

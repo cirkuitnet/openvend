@@ -131,8 +131,19 @@ going to happen. The scheduler queues one at a time, spread evenly over the post
 the daily amount: what a person chose first, then the newest. To never list something twice, it
 waits for the account's first import, skips items a listing under review may match, doesn't
 relist what was up there before, and tries each post only once, unless the adapter says a repeat
-can't make a second listing (`safeToRepost`). A failed one raises `post_failed` and waits for a
-person.
+can't make a second listing (`safeToRepost`). A failed one waits for a person.
+
+What keeps items from going up is under **To fix** (`server/src/inventory/to-fix.ts`), not under
+alerts: a missing photo, price or description, a title that is too long, an answer the marketplace
+needs (`needs_details`), or a post that failed. One missing photo is one problem, however many
+marketplaces want it. Filling something in is an ordinary change to the item, which puts it back in
+line. A post that failed is one of three things:
+
+- **About the item**: the adapter threw `unsupported`. Only a change to the item gives it another try.
+- **May be up**: it failed after a worker began to publish, or through an API that isn't
+  `safeToRepost`. Nothing tries it again until someone looks and answers (`POST
+  /api/items/:id/settle`). A marketplace's `listingsUrl` is where the app sends them.
+- **Anything else**: one **Try again** covers all of them.
 
 **List now** on an item (`POST /api/items/:id/list-now`) puts it before everything else in line and
 switches the account on for it if it was off. Through an official API it goes up at once, outside the
@@ -146,7 +157,19 @@ Workers can do a little better, since they report `publishing` right before the 
 listing public. The server says yes once per job, and only while the item is still wanted there. Up to
 then, a post that failed or got lost is safe to repeat. From then on it never is, whatever the error,
 the lease or a pause says (`mayBeUp` in `server/src/jobs/queue.ts`): the item keeps its error until a
-person retries the job, and the account's posting is on hold (`check`) while the alert is open.
+person looked, and the account's posting is on hold (`check`) until then. It is on hold too after
+three failures that weren't about the item.
+
+## Many items at once
+
+`server/src/inventory/bulk.ts` lists, takes down and tags a selection in one request: ids, or a search
+minus the ones someone unticked, so that "Select all" covers what isn't loaded yet. The app first asks
+for a summary, which changes nothing and says what each account would get.
+
+- **List** switches the items on for the chosen accounts. They wait in line like any other. Drafts, what
+  is up, what was up before and what may be up are left out.
+- **Take down** ends listings where OpenVend can do that by itself and switches off what is still in
+  line. The others stay up, and it says how many. It doesn't raise an alert for each.
 
 ## Worker protocol
 

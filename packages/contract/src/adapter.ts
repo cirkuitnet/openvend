@@ -97,6 +97,8 @@ export interface MarketplaceDescriptor {
    * and items from before it was connected stay off it until a person picks them.
    */
   listsByDefault?: boolean;
+  /** The page where a seller sees everything they have up, for when only a look can tell. */
+  listingsUrl?: string;
   /** What it asks about an item, in a sentence or two for a tooltip. Absent: nothing. */
   asks?: string;
   /** For a marketplace where an account needs settings before anything can be listed. */

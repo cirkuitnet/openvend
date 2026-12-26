@@ -1,3 +1,4 @@
+import { type SqlBool, sql } from 'kysely';
 import type { Database } from '../db/index.js';
 
 export type AlertKind =
@@ -19,13 +20,14 @@ export type AlertKind =
   | 'sale_cancelled'
   /** A live listing points at an item OpenVend thinks is sold. */
   | 'listing_for_sold_item'
-  /** An item couldn't be listed on a marketplace. */
-  | 'post_failed'
   /** A marketplace takes no new listings for now (a selling limit). Posting goes on by itself. */
   | 'post_limit'
   /** An account lists items, but a person has to choose how to ship, get paid and take returns first. */
   | 'posting_setup'
   | 'job_failed';
+
+/** Posts that fail used to raise alerts. They are under "To fix" now, so what is left of those stays out of sight. */
+export const STILL_AN_ALERT = sql<SqlBool>`NOT (kind = 'post_failed' AND resolved_at IS NULL)`;
 
 export interface AlertSpec {
   kind: AlertKind;
@@ -86,7 +88,6 @@ export async function postTurnedUp(db: Database, itemId: string, accountId: stri
     .where('account_id', '=', accountId)
     .where('post_error', 'is not', null)
     .execute();
-  await resolveAlerts(db, { kinds: ['post_failed'], itemId, accountId });
 }
 
 /** A listing left the review queue: close its alerts, and the account's when it was the last. */

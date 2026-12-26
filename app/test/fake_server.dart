@@ -161,6 +161,7 @@ class FakeServer implements HttpClientAdapter {
         'possibleDuplicates': 0,
         'pendingDelists': 0,
         'openAlerts': 0,
+        'itemsToFix': 0,
       },
     ),
     'GET /api/items': (_) => (
