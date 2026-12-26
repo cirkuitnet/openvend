@@ -485,7 +485,7 @@ class _PlannedRow extends ConsumerWidget {
       ItemMarketplaceState.needsDetails => ('Needs ${choice.missing.join(' and ')}', null),
       ItemMarketplaceState.copying => ('Waiting', 'Its description and photos are still being copied.'),
       ItemMarketplaceState.notForSale => ('Not for sale yet', null),
-      ItemMarketplaceState.inReview => ('Waiting for you', 'A listing there may be this item. Check it under Review.'),
+      ItemMarketplaceState.inReview => ('Waiting for you', 'It may be there already. Check it under Review.'),
       ItemMarketplaceState.failed => ("Couldn't be listed", choice.error),
       ItemMarketplaceState.off => ('Not listed', null),
       _ when choice.posting => ('Listing now', null),

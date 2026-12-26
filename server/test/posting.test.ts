@@ -332,6 +332,86 @@ describe('posting', () => {
     expect(posted).toHaveLength(0);
   });
 
+  describe('with the same photo as something else', () => {
+    const PRINT = '0f1e2d3c4b5a6978';
+    const showing = (itemId: string, fingerprint = PRINT) => t.db.updateTable('photo').set({ fingerprint }).where('item_id', '=', itemId).execute();
+
+    it('waits until someone says whether two items are one', async () => {
+      const mine = await add({ title: 'Grandma quilt' });
+      const other = await add({ title: 'Patchwork blanket, queen', priceCents: 6500 });
+      await showing(mine);
+      await showing(other);
+      s.matches.forget();
+      expect(await on(mine)).toMatchObject({ enabled: true, state: 'in_review', canListNow: false });
+      expect(await on(other)).toMatchObject({ enabled: true, state: 'in_review' });
+      expect((await account(ebay)).posting).toMatchObject({ waiting: 0 });
+      await round();
+      expect(posted).toHaveLength(0);
+      // Every item that waits is one Review asks about.
+      const { matches } = await call('GET', '/matches');
+      expect(matches).toHaveLength(1);
+      await call('POST', '/matches/different', { from: { kind: 'item', id: matches[0].from.id }, itemId: matches[0].items[0].id });
+      expect((await on(mine)).state).toBe('waiting');
+      await round();
+      await round(later(24));
+      expect(posted.map((p) => p.title).sort()).toEqual(['Grandma quilt', 'Patchwork blanket, queen']);
+    });
+
+    it('goes up once when they are one', async () => {
+      const mine = await add({ title: 'Grandma quilt' });
+      const theirs = await imported(1);
+      await showing(mine);
+      await showing(theirs);
+      await round();
+      expect(posted).toHaveLength(0);
+      const { matches } = await call('GET', '/matches');
+      await call('POST', '/matches/link', { matches: [{ from: { kind: 'item', id: matches[0].from.id }, itemId: matches[0].items[0].id }] });
+      await round();
+      await round(later(24));
+      expect(posted).toHaveLength(1);
+    });
+
+    it('waits for a listing under review only on the account it is on', async () => {
+      const id = await add({ title: 'Grandma quilt' });
+      await showing(id);
+      const review = (account_id: string, marketplace: string, external_id: string) =>
+        t.db.insertInto('listing').values({ account_id, marketplace, external_id, title: 'Patchwork blanket', status: 'active', link_state: 'review', cover_fingerprint: PRINT }).execute();
+      await review(facebook, 'facebook', 'F9');
+      expect((await on(id)).state).toBe('waiting');
+      await review(ebay, 'ebay', 'E9');
+      // The item's page may lag a few seconds behind. What goes up may not.
+      expect((await on(id)).state).toBe('waiting');
+      await round();
+      expect(posted).toHaveLength(0);
+      expect((await on(id)).state).toBe('in_review');
+    });
+
+    it('does not wait over a stock photo', async () => {
+      const ids = [];
+      for (let n = 0; n < 5; n++) ids.push(await add({ title: `Phone case, model ${n}` }));
+      for (const id of ids) await showing(id);
+      expect((await on(ids[0]!)).state).toBe('waiting');
+    });
+
+    it('waits for the covers of what is up there, unless someone asked for it', async () => {
+      const id = await add({ title: 'Grandma quilt' });
+      const theirs = await t.db.insertInto('item').values({ title: 'Patchwork blanket' }).returning('id').executeTakeFirstOrThrow();
+      await t.db.insertInto('listing').values({ account_id: ebay, marketplace: 'ebay', external_id: 'E9', title: 'Patchwork blanket', status: 'active', link_state: 'linked', item_id: theirs.id }).execute();
+      const cover = await s.queue.enqueue({ type: 'fetch_photo', executor: 'server', itemId: theirs.id, payload: {} });
+      expect(cover.created).toBe(true);
+      await round();
+      expect(posted).toHaveLength(0);
+      await call('POST', `/items/${id}/list-now`, { accountId: ebay });
+      await round();
+      expect(posted).toHaveLength(1);
+      // With a photo there already, the rest of them hold nothing up.
+      await photo(theirs.id);
+      await add({ title: 'Oak chair' });
+      await round(later(24));
+      expect(posted).toHaveLength(2);
+    });
+  });
+
   it('does not repeat a failed post until someone says so', async () => {
     const id = await add();
     answer = () => {

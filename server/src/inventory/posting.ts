@@ -7,6 +7,7 @@ import { type JobQueue, MAY_BE_UP } from '../jobs/queue.js';
 import type { ItemFacts, MarketplaceRegistry } from '../marketplaces/registry.js';
 import { raiseAlert, resolveAlerts } from './alerts.js';
 import { type DetailsService, MAX_TRIES } from './details.js';
+import type { Matches } from './matches.js';
 import type { InventoryService } from './service.js';
 import { workerCan } from './take-down.js';
 
@@ -124,7 +125,7 @@ export const CHOICE_STATES = [
   'needs_description',
   /** Its description and photos are still to come from the marketplace it was imported from. */
   'copying',
-  /** A listing there may be this item. Someone has to say so first, or it could go up twice. */
+  /** A listing there, or another item, may be this one. Someone has to say so first, or it could go up twice. */
   'in_review',
   'failed',
   /** Live there now. */
@@ -224,6 +225,7 @@ export class PostingService {
     private readonly registry: MarketplaceRegistry,
     private readonly inventory: InventoryService,
     private readonly details: DetailsService,
+    private readonly matches: Matches,
   ) {}
 
   settings(account: Pick<Account, 'marketplace' | 'settings'>): PostingSettings {
@@ -236,15 +238,19 @@ export class PostingService {
     return cents && fitPrice(cents, this.registry.get(account.marketplace)?.price);
   }
 
-  /** Every item with its state on one account. `copying`: see DetailsService. */
-  states(
+  /** A query for every item with its state on one account. */
+  async states(
     account: Pick<Account, 'id' | 'marketplace' | 'settings'>,
-    copying: string[],
-    /** `only`: just these items. `asIfOn`: how they would stand if they were all meant for this account. */
-    { only, asIfOn = false }: { only?: readonly string[]; asIfOn?: boolean } = {},
-  ): RawBuilder<Choice & { chosen: boolean; offered: boolean; created_at: Date }> {
+    /**
+     * `only`: just these items. `asIfOn`: how they would stand if they were all meant for this account.
+     * `fresh`: something goes up because of it, so nothing in it may be a few seconds old.
+     */
+    { only, asIfOn = false, fresh = false }: { only?: readonly string[]; asIfOn?: boolean; fresh?: boolean } = {},
+  ): Promise<RawBuilder<Choice & { chosen: boolean; offered: boolean; created_at: Date }>> {
+    const [copying, undecided] = await Promise.all([this.details.copying(), this.matches.samePhoto({ fresh })]);
     const auto = this.settings(account).listFromOthers;
     const titleMax = this.registry.get(account.marketplace)?.text?.titleMax ?? null;
+    const maybeTwice = [...new Set(undecided.filter((u) => u.accountId === null || u.accountId === account.id).map((u) => u.itemId))];
     return sql`
       SELECT i.id AS "itemId", i.created_at, m.item_id IS NOT NULL AS chosen, e.enabled,
         -- Would go up here if someone agreed to list what is live elsewhere.
@@ -256,7 +262,7 @@ export class PostingService {
           WHEN NOT e.enabled THEN 'off'
           WHEN here.item_id IS NOT NULL THEN 'was_listed'
           WHEN i.status <> 'active' OR i.quantity < 1 THEN 'not_for_sale'
-          WHEN review.item_id IS NOT NULL THEN 'in_review'
+          WHEN review.item_id IS NOT NULL OR i.id = ANY(${maybeTwice}::uuid[]) THEN 'in_review'
           -- Someone who wrote a description doesn't have to wait for the original.
           WHEN pending.item_id IS NOT NULL AND (m.item_id IS NULL OR COALESCE(m.description, i.description) = '') THEN 'copying'
           WHEN m.post_error IS NOT NULL THEN 'failed'
@@ -308,7 +314,7 @@ export class PostingService {
   }
 
   async choice(itemId: string, account: Account, now = new Date()): Promise<ItemChoice | null> {
-    const { rows } = await this.states(account, await this.details.copying(), { only: [itemId] }).execute(this.db);
+    const { rows } = await (await this.states(account, { only: [itemId] })).execute(this.db);
     let choice = rows[0];
     if (!choice) return null;
     const missing = choice.state === 'waiting' ? ((await this.unanswered(account, [itemId])).get(itemId) ?? []) : [];
@@ -329,7 +335,7 @@ export class PostingService {
     if (!this.registry.hasForm(account.marketplace)) return open;
     const { rows } = await sql<ItemFacts & { id: string; details: PostingDetails | null }>`
       SELECT i.id, COALESCE(s."ownTitle", i.title) AS title, i.brand, i.size, i.condition, i.category, s.details
-      FROM (${this.states(account, await this.details.copying(), only ? { only } : {})}) s JOIN item i ON i.id = s."itemId"
+      FROM (${await this.states(account, only ? { only } : {})}) s JOIN item i ON i.id = s."itemId"
       WHERE s.state = 'waiting'
     `.execute(this.db);
     for (const { id, details, ...item } of rows) {
@@ -514,7 +520,7 @@ export class PostingService {
   /** How many items wait for this account and why, and when the next and the last of them go up. */
   async queueOf(account: Account, now = new Date()) {
     const { rows } = await sql<{ state: ChoiceState; n: string; offered: string }>`
-      SELECT state, count(*) AS n, count(*) FILTER (WHERE offered) AS offered FROM (${this.states(account, await this.details.copying())}) s GROUP BY state
+      SELECT state, count(*) AS n, count(*) FILTER (WHERE offered) AS offered FROM (${await this.states(account)}) s GROUP BY state
     `.execute(this.db);
     const count = (...states: ChoiceState[]) => rows.reduce((n, r) => (states.includes(r.state) ? n + Number(r.n) : n), 0);
     const unanswered = (await this.unanswered(account)).size;
@@ -611,12 +617,17 @@ export class PostingService {
     const busy = await this.db.selectFrom('job').select('id').where('dedupe_key', '=', dedupeKey).where('status', 'in', ['queued', 'running']).executeTakeFirst();
     if (busy) return false;
     // "List now" goes first, then what someone chose, then the newest. Imported items wait for their photos.
+    // So does the rest while covers from this account are on their way: one may show an item in line.
     const unanswered = [...(await this.unanswered(account)).keys()];
     const { rows } = await sql<Choice>`
-      SELECT * FROM (${this.states(account, await this.details.copying())}) s
+      SELECT * FROM (${await this.states(account, { fresh: true })}) s
       WHERE state = 'waiting' AND "itemId" <> ALL(${unanswered}::uuid[]) ${due ? sql`` : sql`AND "askedAt" IS NOT NULL`} AND NOT EXISTS (
         SELECT 1 FROM job WHERE item_id = "itemId" AND type = 'fetch_photo' AND status IN ('queued', 'running')
-      )
+      ) AND ("askedAt" IS NOT NULL OR NOT EXISTS (
+        SELECT 1 FROM job j WHERE j.type = 'fetch_photo' AND j.status IN ('queued', 'running')
+          AND NOT EXISTS (SELECT 1 FROM photo WHERE item_id = j.item_id AND storage_key IS NOT NULL)
+          AND EXISTS (SELECT 1 FROM listing l WHERE l.account_id = ${account.id} AND (l.id = j.listing_id OR l.item_id = j.item_id))
+      ))
       ORDER BY "askedAt" NULLS LAST, chosen DESC, created_at DESC LIMIT 1
     `.execute(this.db);
     const next = rows[0];
@@ -643,7 +654,7 @@ export class PostingService {
     // Switched off while this was in line. Someone may ask for one again while others still need a look.
     const hold = await this.hold(account);
     if (!(await this.canList(account)) || (hold !== 'none' && hold !== 'check')) return null;
-    const { rows } = await this.states(account, await this.details.copying(), { only: [itemId] }).execute(this.db);
+    const { rows } = await (await this.states(account, { only: [itemId], fresh: true })).execute(this.db);
     const choice = rows[0];
     if (choice?.state !== 'waiting') return null;
     const item = await this.db.selectFrom('item').selectAll().where('id', '=', itemId).executeTakeFirstOrThrow();

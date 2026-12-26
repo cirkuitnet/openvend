@@ -327,7 +327,7 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
     final how = markup == 0 ? null : '${percent(markup.abs())}% ${markup > 0 ? 'above' : 'below'} your price';
     final note = switch (c.saved?.state) {
       ItemMarketplaceState.wasListed => 'Was listed here before',
-      ItemMarketplaceState.inReview => 'A listing there may be this item. Check it under Review first.',
+      ItemMarketplaceState.inReview => 'It may be there already. Check it under Review first.',
       ItemMarketplaceState.failed => "Couldn't be listed: ${c.saved?.error}",
       ItemMarketplaceState.copying => 'Its description and photos are still being copied',
       _ when rounded => 'Rounded, because $marketplace has no cents',

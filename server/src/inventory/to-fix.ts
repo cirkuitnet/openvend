@@ -3,7 +3,6 @@ import { sql } from 'kysely';
 import type { Database } from '../db/index.js';
 import type { Account, Item } from '../db/schema.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
-import type { DetailsService } from './details.js';
 import type { ChoiceState, PostingService } from './posting.js';
 import { type ItemQuery, type ItemSort, itemOrder, matching } from './search.js';
 
@@ -46,7 +45,6 @@ export class ToFix {
     private readonly db: Database,
     private readonly registry: MarketplaceRegistry,
     private readonly posting: PostingService,
-    private readonly details: DetailsService,
   ) {}
 
   async problems(): Promise<Map<string, Problem[]>> {
@@ -58,7 +56,7 @@ export class ToFix {
       const unclear = [...failures].filter(([, f]) => f.mayBeUp).map(([id]) => id);
       const { rows } = await sql<{ itemId: string; state: ChoiceState; ownTitle: string | null; details: PostingDetails | null; postError: string | null }>`
         SELECT "itemId", state, "ownTitle", details, "postError"
-        FROM (${this.posting.states(account, await this.details.copying())}) s
+        FROM (${await this.posting.states(account)}) s
         WHERE state = ANY(${[...Object.keys(NEEDS), 'failed']}::text[]) OR "itemId" = ANY(${[...unanswered.keys(), ...unclear]}::uuid[])
       `.execute(this.db);
       for (const row of rows) {

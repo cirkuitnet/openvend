@@ -48,6 +48,20 @@ export interface MatchChoice {
   itemId: string;
 }
 
+/** An item that may be the same as something else. */
+export interface Undecided {
+  itemId: string;
+  /** The account with the listing it may be. Null: it may be another item, wherever that goes up. */
+  accountId: string | null;
+}
+
+interface Compared {
+  samePhoto: Undecided[];
+  pairs: number;
+}
+
+const RECENT_MS = 5_000;
+
 interface Candidate {
   itemId: string;
   reasons: DuplicateReason[];
@@ -86,6 +100,8 @@ interface PicturedItem {
  * either side, so those are compared when someone looks.
  */
 export class Matches {
+  private recent: { at: number; found: Promise<Compared> } | null = null;
+
   constructor(
     private readonly db: Database,
     private readonly inventory: InventoryService,
@@ -99,6 +115,49 @@ export class Matches {
     const rank = ({ candidates: [best] }: Row) => (!best ? 3 : best.suggested ? 0 : best.reasons.includes('photo') ? 1 : 2);
     rows.sort((x, y) => rank(x) - rank(y) || x.created.getTime() - y.created.getTime() || (x.from.id < y.from.id ? -1 : 1));
     return { total: rows.length, matches: await this.describe(rows.slice(page.offset, page.offset + page.limit)) };
+  }
+
+  /**
+   * Items with the same photo as something else, until a person says whether they are one: listing
+   * them could put one thing up twice. Exactly those that `list` asks about.
+   */
+  async samePhoto(opts?: { fresh?: boolean }): Promise<Undecided[]> {
+    return (await this.compare(opts)).samePhoto;
+  }
+
+  /** How many pairs of items may be one. */
+  async countPairs(): Promise<number> {
+    return (await this.compare()).pairs;
+  }
+
+  /**
+   * Comparing thousands of photos takes a moment, and every screen needs the outcome. So what is
+   * only shown may be a few seconds old. Ask for it `fresh` to act on it.
+   */
+  private compare({ fresh = false }: { fresh?: boolean } = {}): Promise<Compared> {
+    if (fresh || !this.recent || Date.now() - this.recent.at > RECENT_MS) {
+      const recent = { at: Date.now(), found: this.compareAll() };
+      recent.found.catch(() => this.recent === recent && (this.recent = null));
+      this.recent = recent;
+    }
+    return this.recent.found;
+  }
+
+  /** Someone decided, so the next screen has to show it. */
+  forget(): void {
+    this.recent = null;
+  }
+
+  private async compareAll(): Promise<Compared> {
+    const [listings, pairs, items] = await Promise.all([this.underReview(), this.duplicates.find(), this.forSale()]);
+    const accounts = new Map(listings.map((l) => [l.id, l.account_id]));
+    const samePhoto = [
+      ...pairs.filter((p) => p.reasons.includes('photo')).flatMap(({ a, b }) => [a, b].map(({ id }) => ({ itemId: id, accountId: null }))),
+      ...fromListings(listings, items).flatMap(({ from, candidates }) =>
+        candidates.filter((c) => c.reasons.includes('photo')).map((c) => ({ itemId: c.itemId, accountId: accounts.get(from.id)! })),
+      ),
+    ];
+    return { samePhoto, pairs: pairs.length };
   }
 
   /** These are the same. Each on its own: one that changed in the meantime doesn't hold up the others. */
@@ -119,6 +178,7 @@ export class Matches {
         if (!(err instanceof NotFoundError || err instanceof ConflictError)) throw err;
       }
     }
+    this.forget();
     await this.photos.removeCovers(settled);
     return { linked, skipped: choices.length - linked };
   }
@@ -127,7 +187,15 @@ export class Matches {
    * Not the same. A listing moves on to the next item it may be. After the last one, or with no item
    * named, it becomes an item of its own.
    */
-  async different({ from, itemId }: { from: MatchFrom; itemId: string | null }): Promise<{ createdItem: { id: string; title: string } | null }> {
+  async different(which: { from: MatchFrom; itemId: string | null }): Promise<{ createdItem: { id: string; title: string } | null }> {
+    try {
+      return await this.keepApart(which);
+    } finally {
+      this.forget();
+    }
+  }
+
+  private async keepApart({ from, itemId }: { from: MatchFrom; itemId: string | null }): Promise<{ createdItem: { id: string; title: string } | null }> {
     if (from.kind === 'item') {
       if (!itemId) throw new ConflictError('Say which item it is not');
       await this.duplicates.dismiss(from.id, itemId);

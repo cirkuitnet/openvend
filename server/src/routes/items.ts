@@ -536,7 +536,7 @@ export const itemRoutes =
             .where('delist_requested_at', 'is not', null)
             .executeTakeFirstOrThrow(),
           db.selectFrom('alert').select(sql<string>`count(*)`.as('n')).where('resolved_at', 'is', null).where(STILL_AN_ALERT).executeTakeFirstOrThrow(),
-          duplicates.count(),
+          s.matches.countPairs(),
           s.toFix.count(),
         ]);
         return {

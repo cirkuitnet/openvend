@@ -72,10 +72,6 @@ export class Duplicates {
     return same.length > MAX_ALIKE ? [] : this.cards(same.map((i) => i.id));
   }
 
-  async count(): Promise<number> {
-    return (await this.find()).length;
-  }
-
   async list(): Promise<{ total: number; pairs: DuplicatePair[] }> {
     const found = await this.find();
     const pairs = found.sort((x, y) => y.reasons.length - x.reasons.length).slice(0, MAX_PAIRS);

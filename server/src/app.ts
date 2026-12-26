@@ -103,10 +103,11 @@ export function createServices(
   const inventory = new InventoryService(db, queue, registry);
   const importer = new Importer(inventory);
   const details = new DetailsService(db, queue, registry, inventory);
-  const posting = new PostingService(db, queue, registry, inventory, details);
+  const duplicates = new Duplicates(db, photos);
+  const matches = new Matches(db, inventory, duplicates, photos);
+  const posting = new PostingService(db, queue, registry, inventory, details, matches);
   const jobs = new JobService(db, queue, registry, inventory, importer, posting, details);
   const signIns = new SignInHub(db, jobs);
-  const duplicates = new Duplicates(db, photos);
   return {
     config,
     db,
@@ -120,9 +121,9 @@ export function createServices(
     jobs,
     photos,
     duplicates,
-    matches: new Matches(db, inventory, duplicates, photos),
-    bulk: new BulkService(db, registry, inventory, posting, details),
-    toFix: new ToFix(db, registry, posting, details),
+    matches,
+    bulk: new BulkService(db, registry, inventory, posting),
+    toFix: new ToFix(db, registry, posting),
     ebay,
     signIns,
     loginProviders: new LoginProviders(db, sealer, fetchImpl),

@@ -129,7 +129,8 @@ and a title that fits (and a description, unless a person chose it by hand). An 
 first waits until its listing's description and photos are copied, as long as that is still
 going to happen. The scheduler queues one at a time, spread evenly over the posting hours, up to
 the daily amount: what a person chose first, then the newest. To never list something twice, it
-waits for the account's first import, skips items a listing under review may match, doesn't
+waits for the account's first import and for the covers of what it found, skips items a listing
+under review may match and items that share a photo with another one until someone decides, doesn't
 relist what was up there before, and tries each post only once, unless the adapter says a repeat
 can't make a second listing (`safeToRepost`). A failed one waits for a person.
 

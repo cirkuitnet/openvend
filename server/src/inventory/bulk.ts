@@ -3,7 +3,6 @@ import { z } from 'zod';
 import type { Database } from '../db/index.js';
 import type { Account } from '../db/schema.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
-import type { DetailsService } from './details.js';
 import type { ChoiceState, PostingHold, PostingService } from './posting.js';
 import { ItemQuery, matching } from './search.js';
 import { type InventoryService, LIVE } from './service.js';
@@ -66,7 +65,6 @@ export class BulkService {
     private readonly registry: MarketplaceRegistry,
     private readonly inventory: InventoryService,
     private readonly posting: PostingService,
-    private readonly details: DetailsService,
   ) {}
 
   /** The ids of the selected items that still exist. */
@@ -134,7 +132,7 @@ export class BulkService {
   /** The items that can go in line for an account, and why the others can't. */
   private async targets(account: Account, ids: string[]) {
     const { rows } = await sql<{ itemId: string; state: ChoiceState }>`
-      SELECT "itemId", state FROM (${this.posting.states(account, await this.details.copying(), { only: ids, asIfOn: true })}) s
+      SELECT "itemId", state FROM (${await this.posting.states(account, { only: ids, asIfOn: true })}) s
     `.execute(this.db);
     const failures = await this.posting.failures(account);
     const meant = rows.filter((r) => IN_LINE.includes(r.state));
@@ -150,7 +148,7 @@ export class BulkService {
   /** The items that are meant to go up on an account and aren't yet. */
   private async inLine(account: Account, ids: string[]): Promise<string[]> {
     const { rows } = await sql<{ itemId: string; state: ChoiceState }>`
-      SELECT "itemId", state FROM (${this.posting.states(account, await this.details.copying(), { only: ids })}) s
+      SELECT "itemId", state FROM (${await this.posting.states(account, { only: ids })}) s
       WHERE state = ANY(${IN_LINE}::text[])
     `.execute(this.db);
     const failures = await this.posting.failures(account);
