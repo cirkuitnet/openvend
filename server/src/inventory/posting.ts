@@ -269,7 +269,7 @@ export class PostingService {
           WHEN COALESCE(m.price_cents, i.price_cents) IS NULL THEN 'needs_price'
           WHEN photo.item_id IS NULL THEN 'needs_photo'
           WHEN char_length(COALESCE(m.title, i.title)) > ${titleMax}::integer THEN 'needs_title'
-          WHEN m.item_id IS NULL AND i.description = '' THEN 'needs_description'
+          WHEN (m.item_id IS NULL OR m.needs_description) AND COALESCE(m.description, i.description) = '' THEN 'needs_description'
           ELSE 'waiting'
         END AS state
       FROM item i
@@ -445,7 +445,7 @@ export class PostingService {
   }
 
   private async mark(itemId: string, accountId: string, values: { enabled: boolean; asked_at?: Date | null }): Promise<void> {
-    const row = { ...values, updated_at: new Date() };
+    const row = { ...values, needs_description: false, updated_at: new Date() };
     await this.db
       .insertInto('item_marketplace')
       .values({ item_id: itemId, account_id: accountId, ...row })
@@ -453,12 +453,16 @@ export class PostingService {
       .execute();
   }
 
-  /** Switch many items on or off for an account. */
+  /**
+   * Switch many items on or off for an account. Nobody looked at each of them, so those switched on here
+   * wait for a description.
+   */
   async switchAll(db: Database, itemIds: readonly string[], accountId: string, on: boolean): Promise<void> {
     await sql`
-      INSERT INTO item_marketplace (item_id, account_id, enabled, updated_at)
-      SELECT id, ${accountId}::uuid, ${on}::boolean, now() FROM unnest(${itemIds}::uuid[]) id
-      ON CONFLICT (item_id, account_id) DO UPDATE SET enabled = excluded.enabled, updated_at = now()
+      INSERT INTO item_marketplace (item_id, account_id, enabled, needs_description, updated_at)
+      SELECT id, ${accountId}::uuid, ${on}::boolean, ${on}::boolean, now() FROM unnest(${itemIds}::uuid[]) id
+      ON CONFLICT (item_id, account_id) DO UPDATE SET enabled = excluded.enabled, updated_at = now(),
+        needs_description = excluded.enabled AND (item_marketplace.needs_description OR NOT item_marketplace.enabled)
         ${on ? sql`` : sql`, asked_at = NULL`}
     `.execute(db);
   }
@@ -478,7 +482,13 @@ export class PostingService {
       await trx
         .insertInto('item_marketplace')
         .values({ item_id: itemId, account_id: c.accountId, ...row })
-        .onConflict((oc) => oc.columns(['item_id', 'account_id']).doUpdateSet(row))
+        .onConflict((oc) =>
+          oc.columns(['item_id', 'account_id']).doUpdateSet({
+            ...row,
+            // Only switching it off and on says it can do without one: the form sends every choice each time.
+            needs_description: sql<boolean>`item_marketplace.needs_description AND item_marketplace.enabled AND excluded.enabled`,
+          }),
+        )
         .execute();
     }
     if (choices.length && !opts.newItem) await this.edited(trx, itemId);

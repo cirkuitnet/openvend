@@ -183,6 +183,8 @@ export interface ItemMarketplaceTable {
   post_error: string | null;
   /** Someone wants it up as soon as possible. Null once its job is queued. */
   asked_at: Date | null;
+  /** Switched on together with many others, so it waits for a description. One a person switches on goes up without. */
+  needs_description: Generated<boolean>;
   updated_at: UpdatedAt;
 }
 

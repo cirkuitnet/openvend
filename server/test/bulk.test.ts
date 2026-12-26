@@ -126,6 +126,28 @@ describe('List', () => {
     expect(await t.db.selectFrom('job').select('id').where('type', '=', 'post_listing').execute()).toEqual([]);
   });
 
+  it('holds items without a description until someone writes one, or switches them on by hand', async () => {
+    const [bare, other, byHand] = [await add('Mug', { description: '' }), await add('Cup', { description: '' }), await add('Pot', { description: '' })];
+    const choose = (id: string, enabled: boolean) => call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: facebook, enabled }] });
+    await choose(byHand, true);
+    await bulk('list', { query: {} }, { accountIds: [facebook] });
+    const state = async (id: string) => (await on(id, facebook)).state;
+    expect(await state(bare)).toBe('needs_description');
+    // Someone had switched that one on already.
+    expect(await state(byHand)).toBe('waiting');
+    const fixes = (await call('GET', '/items/to-fix')).items;
+    expect(fixes.map((i: { id: string; fixes: { kind: string }[] }) => [i.id, i.fixes.map((f) => f.kind)]).sort()).toEqual([[bare, ['description']], [other, ['description']]].sort());
+
+    // Saving the item for another reason doesn't let it through.
+    await choose(bare, true);
+    expect(await state(bare)).toBe('needs_description');
+    await call('PATCH', `/items/${bare}`, { description: 'Blue.' });
+    expect(await state(bare)).toBe('waiting');
+    await choose(other, false);
+    await choose(other, true);
+    expect(await state(other)).toBe('waiting');
+  });
+
   it('keeps the price and title someone chose there', async () => {
     const id = await add('Hat', { marketplaces: [{ accountId: facebook, enabled: false, priceCents: 1500, title: 'Hat for you' }] });
     await bulk('list', { ids: [id] }, { accountIds: [facebook] });

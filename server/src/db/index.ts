@@ -19,6 +19,7 @@ import * as m0015 from './migrations/0015_list_now.js';
 import * as m0016 from './migrations/0016_server_mode.js';
 import * as m0017 from './migrations/0017_listing_covers.js';
 import * as m0018 from './migrations/0018_renew_listings.js';
+import * as m0019 from './migrations/0019_wait_for_description.js';
 import type { DB } from './schema.js';
 
 export type Database = Kysely<DB>;
@@ -48,6 +49,7 @@ const migrations: Record<string, Migration> = {
   '0016_server_mode': m0016,
   '0017_listing_covers': m0017,
   '0018_renew_listings': m0018,
+  '0019_wait_for_description': m0019,
 };
 
 class StaticProvider implements MigrationProvider {

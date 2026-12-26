@@ -185,7 +185,8 @@ minus the ones someone unticked, so that "Select all" covers what isn't loaded y
 for a summary, which changes nothing and says what each account would get.
 
 - **List** switches the items on for the chosen accounts. They wait in line like any other. Drafts, what
-  is up, what was up before and what may be up are left out.
+  is up, what was up before and what may be up are left out. One without a description waits under
+  "To fix", since nobody looked at each. Switching it off and on again on the item lets it go up without.
 - **Take down** ends listings where OpenVend can do that by itself and switches off what is still in
   line. The others stay up, and it says how many. It doesn't raise an alert for each.
 - **Renew** puts the listings that are old enough in line to be renewed (see [Renewing](#renewing)). The
