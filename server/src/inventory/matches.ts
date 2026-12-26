@@ -343,7 +343,7 @@ const otherVersion = (x: { title: string; size: string | null }, y: { title: str
 function fromListings(listings: ReviewListing[], items: Items): Row[] {
   const covers = new PictureIndex<ReviewListing>();
   for (const l of listings) if (l.cover_fingerprint) covers.add(l.cover_fingerprint, l);
-  return listings.map((l) => {
+  const rows = listings.map((l): Row => {
     let samePhoto = l.cover_fingerprint ? [...items.pictures.find(l.cover_fingerprint)] : [];
     // With more look-alikes than this, it is a stock photo.
     if (samePhoto.length > MAX_ALIKE) samePhoto = [];
@@ -364,6 +364,13 @@ function fromListings(listings: ReviewListing[], items: Items): Row[] {
     }
     return { from: { kind: 'listing', id: l.id }, candidates: [...candidates.values()], created: l.created_at };
   });
+  // An item with several photos can look like two listings of one account. It is up there once at most.
+  const key = (n: number) => `${listings[n]!.account_id} ${rows[n]!.candidates[0]!.itemId}`;
+  const claims = new Map<string, number>();
+  const ticked = rows.flatMap(({ candidates: [best] }, n) => (best?.suggested ? [n] : []));
+  for (const n of ticked) claims.set(key(n), (claims.get(key(n)) ?? 0) + 1);
+  for (const n of ticked.filter((n) => claims.get(key(n))! > 1)) rows[n]!.candidates[0]!.suggested = false;
+  return rows;
 }
 
 function fromPairs(pairs: FoundPair[], items: Items): Row[] {

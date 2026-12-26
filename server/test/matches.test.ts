@@ -154,6 +154,21 @@ describe('listings under review', () => {
     expect((await list()).matches.find((m) => m.from.kind === 'listing')).toMatchObject({ reasons: ['title'], suggested: false });
   });
 
+  it('does not tick two listings of one account for the same item', async () => {
+    const [front, back] = [await picture(1), await picture(2)];
+    await bringIn(ebay, ext('E1', 'Brass desk lamp', front));
+    const [item] = await items();
+    const { id } = await t.db.insertInto('photo').values({ item_id: item!.id, position: 1 }).returning('id').executeTakeFirstOrThrow();
+    await s.photos.write(item!.id, id, back, 'image/jpeg');
+    await bringIn(facebook, ext('F1', 'Brass desk lamp, front', await smaller(front)));
+    expect((await short()).map((m) => m[3])).toEqual([true]);
+    await bringIn(facebook, ext('F2', 'Brass desk lamp, back', await smaller(back)));
+    expect((await short()).map((m) => m.slice(1))).toEqual([
+      ['Brass desk lamp', 'photo+title', false],
+      ['Brass desk lamp', 'photo+title', false],
+    ]);
+  });
+
   it('links everything chosen at once, and skips what changed meanwhile', async () => {
     const photos = await Promise.all([1, 2, 3].map(picture));
     await bringIn(ebay, ext('E1', 'Wool blanket twin', photos[0]), ext('E2', 'Rain jacket yellow', photos[1]), ext('E3', 'Wooden train set', photos[2]));
