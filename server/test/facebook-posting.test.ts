@@ -321,14 +321,70 @@ describe('never a second listing', () => {
     expect(await toFix()).toEqual([]);
   });
 
-  it('starts over with "Try again" on the job', async () => {
-    await add();
+  it('starts over with "Try again" on the job, once someone looked', async () => {
+    const item = await add();
     const { id } = await nextPost();
     await publish(id);
     await fail(id, { acted: true });
+    expect((await request('POST', `/jobs/${id}/retry`)).statusCode).toBe(409);
+    expect(await jobRow(id)).toMatchObject({ status: 'failed' });
+    expect(await toFix()).toMatchObject([{ id: item, fixes: [{ kind: 'may_be_up' }] }]);
+    await call('POST', `/items/${item}/settle`, { accountId: facebook, isUp: false });
     await call('POST', `/jobs/${id}/retry`);
     expect((await claim()).id).toBe(id);
     expect(await publish(id)).toBe(200);
+  });
+
+  /** An item that failed after the worker began to publish it. */
+  const unclear = async (fields: object = {}) => {
+    const item = await add(fields);
+    const { id } = await nextPost();
+    await publish(id);
+    await fail(id, { acted: true });
+    return item;
+  };
+
+  it('still asks after the item was merged into another that is in line too', async () => {
+    const keep = await add({ title: 'Winter coat', status: 'draft' });
+    const other = await unclear();
+    await call('POST', `/items/${keep}/merge`, { otherId: other });
+    expect(await toFix()).toMatchObject([{ id: keep, fixes: [{ kind: 'may_be_up' }] }]);
+    expect(await posting()).toMatchObject({ hold: 'check' });
+    expect(await nextPost(48)).toBeNull();
+  });
+
+  it('checks for a sale of a listing that Facebook is still reviewing', async () => {
+    const listing = (external_id: string, status: 'active' | 'unknown' | 'ended') => ({ account_id: facebook, marketplace: 'facebook', external_id, title: 'x', status, link_state: 'ignored' as const });
+    await t.db.insertInto('listing').values([listing('1', 'active'), listing('2', 'unknown'), listing('3', 'ended')]).execute();
+    const { id } = await t.db.insertInto('job').values({ type: 'check_sales', account_id: facebook, executor: 'worker', marketplace: 'facebook' }).returning('id').executeTakeFirstOrThrow();
+    const { activeExternalIds } = await s.jobs.hydratePayload(await jobRow(id));
+    expect((activeExternalIds as string[]).sort()).toEqual(['1', '2']);
+  });
+
+  it('is settled when the item is merged with the one that has the listing', async () => {
+    const keep = await add({ title: 'Winter coat', status: 'draft' }, { enabled: false });
+    const other = await unclear();
+    await t.db
+      .insertInto('listing')
+      .values({ account_id: facebook, marketplace: 'facebook', external_id: '8', title: 'Wool coat', status: 'active', link_state: 'linked', item_id: keep })
+      .execute();
+    await call('POST', `/items/${keep}/merge`, { otherId: other });
+    expect(await toFix()).toEqual([]);
+    expect(await posting()).toMatchObject({ hold: 'none' });
+  });
+
+  it('knows its listing again after the item sold elsewhere', async () => {
+    const item = await unclear();
+    await call('POST', `/items/${item}/sold`, {});
+    const found = { externalId: '8', title: 'Wool coat', status: 'active' as const, photoUrls: [] };
+    await t.db.transaction().execute((trx) =>
+      s.importer.apply(trx, facebook, { listings: [found], complete: false, reachedEnd: false }, { source: 'worker' }),
+    );
+    expect(await t.db.selectFrom('item').select('id').execute()).toEqual([{ id: item }]);
+    const listing = await t.db.selectFrom('listing').selectAll().executeTakeFirstOrThrow();
+    expect(listing).toMatchObject({ link_state: 'review', match_candidates: [{ itemId: item }] });
+    await call('POST', `/listings/${listing.id}/link`, { itemId: item });
+    expect(await toFix()).toEqual([]);
   });
 });
 

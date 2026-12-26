@@ -360,6 +360,11 @@ export class PostingService {
         ORDER BY item_id, created_at DESC
       ) j ON j.item_id = m.item_id
       WHERE m.account_id = ${account.id} AND m.post_error IS NOT NULL
+        -- It turned up, so there is nothing left to ask, however it was linked.
+        AND NOT EXISTS (
+          SELECT 1 FROM listing l
+          WHERE l.item_id = m.item_id AND l.account_id = m.account_id AND l.status IN ('active', 'draft', 'unknown')
+        )
     `.execute(db);
     const d = this.registry.get(account.marketplace);
     return new Map(

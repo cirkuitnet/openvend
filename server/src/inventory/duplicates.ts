@@ -161,12 +161,16 @@ export class Duplicates {
     await Promise.all(files.map((f) => this.photos.remove(f)));
   }
 
-  /** What was chosen or filled in for a marketplace, where nothing was for the item that stays. */
+  /**
+   * What was chosen or filled in for a marketplace, where nothing was for the item that stays. A post
+   * that failed comes along: it may be up, and then the item must not go up again.
+   */
   private async moveChoices(trx: Database, keepId: string, otherId: string): Promise<void> {
     await sql`
-      UPDATE item_marketplace k SET details = o.details FROM item_marketplace o
+      UPDATE item_marketplace k
+      SET details = COALESCE(k.details, o.details), post_error = COALESCE(k.post_error, o.post_error)
+      FROM item_marketplace o
       WHERE k.item_id = ${keepId} AND o.item_id = ${otherId} AND o.account_id = k.account_id
-        AND k.details IS NULL AND o.details IS NOT NULL
     `.execute(trx);
     await trx
       .updateTable('item_marketplace')

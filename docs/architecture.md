@@ -143,7 +143,8 @@ line. A post that failed is one of three things:
 - **About the item**: the adapter threw `unsupported`. Only a change to the item gives it another try.
 - **May be up**: it failed after a worker began to publish, or through an API that isn't
   `safeToRepost`. Nothing tries it again until someone looks and answers (`POST
-  /api/items/:id/settle`). A marketplace's `listingsUrl` is where the app sends them.
+  /api/items/:id/settle`), and retrying the job itself is refused as well. A marketplace's
+  `listingsUrl` is where the app sends them.
 - **Anything else**: one **Try again** covers all of them.
 
 **List now** on an item (`POST /api/items/:id/list-now`) puts it before everything else in line and

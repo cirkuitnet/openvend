@@ -54,6 +54,10 @@ export const jobRoutes =
       async (req) => {
         const failed = await db.selectFrom('job').selectAll().where('id', '=', req.params.id).executeTakeFirst();
         if (failed?.type === 'post_listing' && failed.item_id && failed.account_id) {
+          const account = await db.selectFrom('marketplace_account').selectAll().where('id', '=', failed.account_id).executeTakeFirstOrThrow();
+          if ((await posting.failures(account)).get(failed.item_id)?.mayBeUp) {
+            throw new HttpError(409, 'It may be up already. Look under "To fix" first.');
+          }
           await posting.forgetFailures([failed.item_id], failed.account_id);
         }
         const j = await queue.retry(req.params.id);

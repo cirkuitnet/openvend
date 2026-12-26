@@ -427,6 +427,9 @@ describe('posting', () => {
 
     answer = () => ({ externalId: 'E9' });
     const job = await t.db.selectFrom('job').select('id').where('type', '=', 'post_listing').executeTakeFirstOrThrow();
+    // It may be up, so someone has to look first.
+    expect((await app.inject({ method: 'POST', url: `/api/jobs/${job.id}/retry`, headers })).statusCode).toBe(409);
+    await call('POST', `/items/${id}/settle`, { accountId: ebay, isUp: false });
     await call('POST', `/jobs/${job.id}/retry`);
     await round();
     expect((await on(id)).state).toBe('listed');

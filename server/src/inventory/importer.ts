@@ -1,6 +1,7 @@
 import type { ExternalListing, ImportListingsResult } from '@openvend/contract';
 import { type Database, json } from '../db/index.js';
 import type { ImportStats, Listing } from '../db/schema.js';
+import { MAY_BE_UP } from '../jobs/queue.js';
 import { postTurnedUp, raiseAlert } from './alerts.js';
 import { type MatchableItem, decideMatch } from './matcher.js';
 import type { InventoryService } from './service.js';
@@ -46,8 +47,9 @@ export class Importer {
       existing.set(l.external_id, l);
     }
 
-    // Fuzzy candidates: unsold items without a live listing on this same account. A first import
-    // that takes days still compares with what it created itself: the same item may be listed twice.
+    // Fuzzy candidates: unsold items without a live listing on this same account, and whatever OpenVend
+    // may have put up there itself, sold since or not. A first import that takes days still compares
+    // with what it created itself: the same item may be listed twice.
     const importingSince = account.import_finished_at ? null : account.import_started_at;
     const busy = new Set(
       [...existing.values()]
@@ -58,7 +60,23 @@ export class Importer {
       await trx
         .selectFrom('item')
         .select(['id', 'sku', 'title', 'brand', 'size', 'price_cents', 'created_at'])
-        .where('status', 'in', ['active', 'draft'])
+        .where((eb) =>
+          eb.or([
+            eb('status', 'in', ['active', 'draft']),
+            eb(
+              'id',
+              'in',
+              eb
+                .selectFrom('item_marketplace as m')
+                .innerJoin('job', (j) => j.onRef('job.item_id', '=', 'm.item_id').onRef('job.account_id', '=', 'm.account_id'))
+                .select('m.item_id')
+                .where('m.account_id', '=', accountId)
+                .where('m.post_error', 'is not', null)
+                .where('job.status', '=', 'failed')
+                .where(MAY_BE_UP),
+            ),
+          ]),
+        )
         .execute()
     )
       .map((i) => ({ ...i, sameImport: busy.has(i.id) }))
