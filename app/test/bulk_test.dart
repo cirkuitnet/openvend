@@ -147,6 +147,36 @@ void main() {
     });
   });
 
+  testWidgets('"Select all" says when the list has only similar spellings', (t) async {
+    server.on('GET /api/items', {
+      'total': 2,
+      'similar': true,
+      'items': [
+        for (var i = 0; i < 2; i++)
+          {
+            ...itemJson({'id': uuid(i), 'title': 'Item $i'}),
+            'coverPhotoUrl': null,
+            'listings': <Object?>[],
+          },
+      ],
+    });
+    await t.pumpApp(server);
+    await t.enterText(find.byType(TextField).first, 'itme');
+    await t.pumpAndSettle(const Duration(milliseconds: 300));
+    await select(t, [0]);
+    await t.tap(find.text('Select all 2'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'List'));
+    await t.pumpAndSettle();
+    expect(server.sent('POST /api/items/bulk/summary'), {
+      'selection': {
+        'query': {'q': 'itme', 'status': 'active'},
+        'similar': true,
+        'except': <String>[],
+      },
+    });
+  });
+
   testWidgets('another search starts over', (t) async {
     await t.pumpApp(server);
     await select(t, [0]);

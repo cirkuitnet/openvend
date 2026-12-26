@@ -15,6 +15,7 @@ export const ItemSelection = z
     ids: z.array(z.uuid()).max(20_000).optional(),
     /** Everything the list shows with these filters, loaded or not. Empty: every item. */
     query: ItemQuery.meta({ id: 'ItemQuery' }).optional(),
+    similar: z.boolean().optional().describe('With `query`: the list showed similar spellings, as nothing matched exactly.'),
     /** With `query`: all but these. */
     except: z.array(z.uuid()).max(20_000).optional(),
   })
@@ -70,7 +71,7 @@ export class BulkService {
   /** The ids of the selected items that still exist. */
   async resolve(selection: ItemSelection): Promise<string[]> {
     const rows = selection.query
-      ? await (await matching(this.db, selection.query)).items.select('item.id').execute()
+      ? await this.found(selection.query, selection.similar ?? false)
       : await this.db
           .selectFrom('item')
           .select('id')
@@ -78,6 +79,15 @@ export class BulkService {
           .execute();
     const except = new Set(selection.except);
     return rows.map((r) => r.id).filter((id) => !except.has(id));
+  }
+
+  /**
+   * What a search finds, unless it now falls back to similar spellings, or no longer does: then these
+   * aren't the items someone saw when they chose all of them.
+   */
+  private async found(query: ItemQuery, similar: boolean): Promise<{ id: string }[]> {
+    const now = await matching(this.db, query);
+    return now.similar === similar ? now.items.select('item.id').execute() : [];
   }
 
   /** What each account would get or lose, and the tags in use. Changes nothing. */

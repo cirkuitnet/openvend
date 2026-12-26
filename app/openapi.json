@@ -192,6 +192,10 @@
               }
             ]
           },
+          "similar": {
+            "description": "With `query`: the list showed similar spellings, as nothing matched exactly.",
+            "type": "boolean"
+          },
           "except": {
             "maxItems": 20000,
             "type": "array",

@@ -86,7 +86,12 @@ describe('a selection', () => {
     expect(await count({ query: { q: 'red', status: 'active' }, except: [hat] })).toBe(1);
     expect(await count({ query: { tag: 'shelf 3' } })).toBe(2);
     // The list falls back to words spelled alike, and "Select all" means what is on screen.
-    expect(await count({ query: { q: 'caot' } })).toBe((await call('GET', '/items?q=caot')).total);
+    const alike = await call('GET', '/items?q=redd');
+    expect(alike).toMatchObject({ similar: true });
+    expect(await count({ query: { q: 'redd' }, similar: true })).toBe(alike.total);
+    // Nobody saw those when the search still had exact matches, or the other way round.
+    expect(await count({ query: { q: 'redd' } })).toBe(0);
+    expect(await count({ query: { q: 'red' }, similar: true })).toBe(0);
     expect((await request('POST', '/items/bulk/summary', { selection: {} })).statusCode).toBe(400);
     expect((await request('POST', '/items/bulk/summary', { selection: { ids: [], query: {} } })).statusCode).toBe(400);
 

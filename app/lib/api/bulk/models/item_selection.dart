@@ -3,11 +3,20 @@
 import 'item_query.dart';
 
 class ItemSelection {
-  const ItemSelection({this.ids, this.query, this.except, this.additionalProperties = const {}});
+  const ItemSelection({
+    this.ids,
+    this.query,
+
+    /// With `query`: the list showed similar spellings, as nothing matched exactly.
+    this.similar,
+    this.except,
+    this.additionalProperties = const {},
+  });
 
   factory ItemSelection.fromJson(Map<String, Object?> json) => ItemSelection(
     ids: json.containsKey("ids") ? (json["ids"] as List<Object?>).map((item) => item as String).toList() : null,
     query: json.containsKey("query") ? ItemQuery.fromJson(json["query"] as Map<String, Object?>) : null,
+    similar: json.containsKey("similar") ? json["similar"] as bool : null,
     except: json.containsKey("except")
         ? (json["except"] as List<Object?>).map((item) => item as String).toList()
         : null,
@@ -21,9 +30,12 @@ class ItemSelection {
 
   final ItemQuery? query;
 
+  /// With `query`: the list showed similar spellings, as nothing matched exactly.
+  final bool? similar;
+
   final List<String>? except;
 
-  static const _knownKeys = <String>{"ids", "query", "except"};
+  static const _knownKeys = <String>{"ids", "query", "similar", "except"};
 
   final Map<String, Object?> additionalProperties;
 
@@ -32,6 +44,7 @@ class ItemSelection {
       if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
     if (this.ids != null) "ids": this.ids?.map((item) => item).toList(),
     if (this.query != null) "query": this.query?.toJson(),
+    if (this.similar != null) "similar": this.similar,
     if (this.except != null) "except": this.except?.map((item) => item).toList(),
   };
 }
