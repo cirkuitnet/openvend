@@ -39,6 +39,15 @@ describe('Facebook page data', () => {
     }
   });
 
+  it('reads when a listing can be renewed', () => {
+    const c = new ListingCollector();
+    const bump = (days: unknown, count: number, max: number) => ({ bump_count: count, days_until_next_bump: days, max_bump_count: max });
+    c.addJson(JSON.stringify([bump(3, 1, 5), bump(0, 5, 5), bump(0, 1, 0), bump(null, 0, 5)].map((marketplace_bump_info, i) => ({ id: `${i}`, marketplace_listing_title: 'x', marketplace_bump_info }))));
+    // Later pieces that leave it out don't take it back.
+    c.addJson('{"id":"0","marketplace_listing_title":"x","is_sold":false}');
+    expect(c.listings.map((l) => l.renewal)).toEqual([{ inDays: 3, left: 4 }, { inDays: 0, left: 0 }, { inDays: 0 }, undefined]);
+  });
+
   it('reads prices only when sure of them', () => {
     expect(parseDollars('Free')?.amountCents).toBe(0);
     expect(parseDollars('$1,234.50')?.amountCents).toBe(123_450);

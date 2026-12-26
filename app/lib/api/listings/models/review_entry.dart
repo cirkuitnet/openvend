@@ -23,6 +23,9 @@ class ReviewEntry {
     required this.sku,
     required this.photoUrl,
     required this.delistRequestedAt,
+    required this.renewRequestedAt,
+    required this.renewedAt,
+    required this.renewError,
     required this.listedAt,
     required this.lastSeenAt,
     required this.endedAt,
@@ -56,6 +59,15 @@ class ReviewEntry {
     if (!json.containsKey("delistRequestedAt")) {
       throw ArgumentError("Missing required property: delistRequestedAt");
     }
+    if (!json.containsKey("renewRequestedAt")) {
+      throw ArgumentError("Missing required property: renewRequestedAt");
+    }
+    if (!json.containsKey("renewedAt")) {
+      throw ArgumentError("Missing required property: renewedAt");
+    }
+    if (!json.containsKey("renewError")) {
+      throw ArgumentError("Missing required property: renewError");
+    }
     if (!json.containsKey("listedAt")) {
       throw ArgumentError("Missing required property: listedAt");
     }
@@ -86,6 +98,11 @@ class ReviewEntry {
       delistRequestedAt: json["delistRequestedAt"] == null
           ? null
           : DateTime.parse(json["delistRequestedAt"] as String).toUtc(),
+      renewRequestedAt: json["renewRequestedAt"] == null
+          ? null
+          : DateTime.parse(json["renewRequestedAt"] as String).toUtc(),
+      renewedAt: json["renewedAt"] == null ? null : DateTime.parse(json["renewedAt"] as String).toUtc(),
+      renewError: json["renewError"] as String?,
       listedAt: json["listedAt"] == null ? null : DateTime.parse(json["listedAt"] as String).toUtc(),
       lastSeenAt: DateTime.parse(json["lastSeenAt"] as String).toUtc(),
       endedAt: json["endedAt"] == null ? null : DateTime.parse(json["endedAt"] as String).toUtc(),
@@ -132,6 +149,12 @@ class ReviewEntry {
 
   final DateTime? delistRequestedAt;
 
+  final DateTime? renewRequestedAt;
+
+  final DateTime? renewedAt;
+
+  final String? renewError;
+
   final DateTime? listedAt;
 
   final DateTime lastSeenAt;
@@ -159,6 +182,9 @@ class ReviewEntry {
     "sku",
     "photoUrl",
     "delistRequestedAt",
+    "renewRequestedAt",
+    "renewedAt",
+    "renewError",
     "listedAt",
     "lastSeenAt",
     "endedAt",
@@ -187,6 +213,9 @@ class ReviewEntry {
     "sku": this.sku,
     "photoUrl": this.photoUrl,
     "delistRequestedAt": this.delistRequestedAt?.toUtc().toIso8601String(),
+    "renewRequestedAt": this.renewRequestedAt?.toUtc().toIso8601String(),
+    "renewedAt": this.renewedAt?.toUtc().toIso8601String(),
+    "renewError": this.renewError,
     "listedAt": this.listedAt?.toUtc().toIso8601String(),
     "lastSeenAt": this.lastSeenAt.toUtc().toIso8601String(),
     "endedAt": this.endedAt?.toUtc().toIso8601String(),

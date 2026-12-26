@@ -1,13 +1,14 @@
 import { type MarketplaceDescriptor, PostingDetails } from '@openvend/contract';
 import { z } from 'zod';
 import { CHOICE_STATES, type ItemChoice, POSTING_HOLDS, type PostingHold, type PostingSettings, WAIT_REASONS, onForNewItems, postingSettings } from '../inventory/posting.js';
+import type { RenewState } from '../inventory/renew.js';
 import type { Account, Alert, Item, Job, Listing, Photo, SaleEvent, Worker } from '../db/schema.js';
 
 // `.meta({ id })` names a schema in the OpenAPI spec; the app's Dart classes take these names.
 
 const date = z.iso.datetime({ offset: true });
-const nullableDate = date.nullable();
-const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
+export const nullableDate = date.nullable();
+export const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 
 export const LinkStateDto = z.enum(['linked', 'review', 'ignored']).meta({ id: 'LinkState' });
 export const ListingStatusDto = z.enum(['active', 'sold', 'ended', 'draft', 'unknown']).meta({ id: 'ListingStatus' });
@@ -112,6 +113,12 @@ export const ListingDto = z.object({
   /** First photo the marketplace reported, for review screens. */
   photoUrl: z.string().nullable(),
   delistRequestedAt: nullableDate,
+  /** Someone asked for it to be renewed, and it still waits. */
+  renewRequestedAt: nullableDate,
+  /** When OpenVend last renewed it. */
+  renewedAt: nullableDate,
+  /** Why renewing it didn't work when someone asked. */
+  renewError: z.string().nullable(),
   listedAt: nullableDate,
   lastSeenAt: date,
   endedAt: nullableDate,
@@ -134,6 +141,9 @@ export const toListingDto = (l: Listing): z.infer<typeof ListingDto> => ({
   sku: l.sku,
   photoUrl: ((l.data.photoUrls as string[] | undefined) ?? [])[0] ?? null,
   delistRequestedAt: iso(l.delist_requested_at),
+  renewRequestedAt: iso(l.renew_requested_at),
+  renewedAt: iso(l.renewed_at),
+  renewError: l.renew_error,
   listedAt: iso(l.listed_at),
   lastSeenAt: l.last_seen_at.toISOString(),
   endedAt: iso(l.ended_at),
@@ -321,6 +331,16 @@ const TakeDownDto = z.object({
   perDay: z.number().int(),
 });
 
+// No id, as for ImportProgressDto.
+const RenewDto = z.object({
+  /** Without being asked for each. */
+  automatic: z.boolean(),
+  /** At most this many in 24 hours. */
+  perDay: z.number().int(),
+  /** Listings someone asked for that are still waiting. */
+  waiting: z.number().int(),
+});
+
 export const AccountDto = z.object({
   id: z.uuid(),
   marketplace: z.string(),
@@ -342,6 +362,8 @@ export const AccountDto = z.object({
   takeDown: TakeDownDto.nullable(),
   /** Listings opened a day, at most, to copy their description and photos. 0: off. Null where that can't be done. */
   detailsPerDay: z.number().int().nullable(),
+  /** Renewing old listings. Null where the marketplace has no such thing, or the worker can't. */
+  renew: RenewDto.nullable(),
   createdAt: date,
 }).meta({ id: 'Account' });
 const toPostingDto = (a: Account, marketplace: MarketplaceDescriptor | undefined, queue: PostingQueue): z.infer<typeof PostingDto> => {
@@ -370,6 +392,7 @@ export const toAccountDto = (
   queue: PostingQueue = { canList: false, hold: 'none', copying: 0, incomplete: 0, fromOthers: 0, waiting: 0, nextAt: null, doneAt: null },
   takeDown: z.infer<typeof TakeDownDto> | null = null,
   detailsPerDay: number | null = null,
+  renew: RenewState | null = null,
 ): z.infer<typeof AccountDto> => ({
   id: a.id,
   marketplace: a.marketplace,
@@ -386,6 +409,7 @@ export const toAccountDto = (
   posting: toPostingDto(a, marketplace, queue),
   takeDown,
   detailsPerDay,
+  renew,
   createdAt: a.created_at.toISOString(),
 });
 

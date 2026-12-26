@@ -24,6 +24,15 @@ export const Money = z.object({
 });
 export type Money = z.infer<typeof Money>;
 
+/** What a marketplace says about renewing one listing. */
+export const ListingRenewal = z.object({
+  /** Days until it can be renewed. 0: now. */
+  inDays: z.number().int().nonnegative(),
+  /** How often it still can be. Absent: no limit known. */
+  left: z.number().int().nonnegative().optional(),
+});
+export type ListingRenewal = z.infer<typeof ListingRenewal>;
+
 /**
  * A listing as a marketplace reports it, normalized. Produced by adapters (server-side API
  * adapters and browser workers alike) and consumed by the server's importer.
@@ -49,6 +58,7 @@ export const ExternalListing = z.object({
   /** Full-size photo URLs, in display order. */
   photoUrls: z.array(z.url()).max(50).default([]),
   listedAt: z.iso.datetime({ offset: true }).optional(),
+  renewal: ListingRenewal.optional(),
   /** The OpenVend item this listing was posted from, where the marketplace kept a note of it. */
   itemId: z.uuid().optional(),
   /** Small marketplace-specific extras the adapter wants back later (e.g. listing format). */

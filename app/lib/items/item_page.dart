@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../bulk/renew.dart';
 import '../core/api.dart';
 import '../core/data.dart';
 import '../core/format.dart';
@@ -435,6 +436,13 @@ class _ListingRow extends ConsumerWidget {
           children: [
             StatusDot.listing(context, listing.status, listing.delistRequestedAt),
             Text(money(listing.priceCents, listing.currency)),
+            if (isLive(listing.status))
+              if (listing.renewRequestedAt != null)
+                const Text('Waiting to be renewed')
+              else if (listing.renewError case final error?)
+                Text(error, style: TextStyle(color: context.colors.error))
+              else if (listing.renewedAt case final at?)
+                Text('Renewed ${shortDate(at)}'),
           ],
         ),
       ),
@@ -456,6 +464,11 @@ class _ListingRow extends ConsumerWidget {
             menuChildren: [
               if (isLive(listing.status) && listing.delistRequestedAt == null)
                 MenuItemButton(onPressed: onTakeDown, child: const Text('Take down')),
+              if (listing.status == ListingStatus.active &&
+                  listing.delistRequestedAt == null &&
+                  listing.renewRequestedAt == null &&
+                  account?.renew != null)
+                MenuItemButton(onPressed: () => renewListing(context, listing), child: const Text('Renew')),
               MenuItemButton(onPressed: onUnlink, child: const Text('Not this item: unlink')),
             ],
           ),

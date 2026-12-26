@@ -26,6 +26,7 @@ import { Matches } from './inventory/matches.js';
 import { MAX_PHOTO_BYTES, PhotoStore } from './inventory/photos.js';
 import { DetailsService } from './inventory/details.js';
 import { PostingService } from './inventory/posting.js';
+import { RenewService } from './inventory/renew.js';
 import { ConflictError, InventoryService, NotFoundError } from './inventory/service.js';
 import { JobQueue } from './jobs/queue.js';
 import { ServerJobRunner } from './jobs/runner.js';
@@ -66,6 +67,7 @@ export interface Services {
   importer: Importer;
   posting: PostingService;
   details: DetailsService;
+  renew: RenewService;
   jobs: JobService;
   photos: PhotoStore;
   duplicates: Duplicates;
@@ -106,7 +108,8 @@ export function createServices(
   const duplicates = new Duplicates(db, photos);
   const matches = new Matches(db, inventory, duplicates, photos);
   const posting = new PostingService(db, queue, registry, inventory, details, matches);
-  const jobs = new JobService(db, queue, registry, inventory, importer, posting, details);
+  const renew = new RenewService(db, queue, registry);
+  const jobs = new JobService(db, queue, registry, inventory, importer, posting, details, renew);
   const signIns = new SignInHub(db, jobs);
   return {
     config,
@@ -118,11 +121,12 @@ export function createServices(
     importer,
     posting,
     details,
+    renew,
     jobs,
     photos,
     duplicates,
     matches,
-    bulk: new BulkService(db, registry, inventory, posting),
+    bulk: new BulkService(db, registry, inventory, posting, renew),
     toFix: new ToFix(db, registry, posting),
     ebay,
     signIns,
@@ -247,6 +251,6 @@ export async function buildApp(services: Services): Promise<{
     app.log,
     config.JOB_CONCURRENCY,
   );
-  const scheduler = new Scheduler(services.db, services.jobs, services.registry, services.posting, services.inventory, services.details, app.log);
+  const scheduler = new Scheduler(services.db, services.jobs, services.registry, services.posting, services.inventory, services.details, services.renew, app.log);
   return { app, runner, scheduler };
 }

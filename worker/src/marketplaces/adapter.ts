@@ -1,4 +1,4 @@
-import type { ExternalListingInput, ListingDetailsInput, MarketplaceActions, MarketplaceJobType } from '@openvend/contract';
+import type { ExternalListingInput, ListingDetailsInput, MarketplaceActions, MarketplaceJobType, RenewListingsResult } from '@openvend/contract';
 import type { BrowserContext, Page } from 'playwright';
 
 export interface PageContext {
@@ -17,7 +17,8 @@ export interface PageContext {
   photo?(id: string): Promise<Buffer>;
   /** Save part of an import. Resolves to false if that didn't work: send those listings again. */
   report?(listings: ExternalListingInput[], scanned: number): Promise<boolean>;
-  /** The same for the details of a listing. */
+  /** The same for listings that were renewed, and for the details of a listing. */
+  reportRenewed?(renewed: RenewListingsResult['renewed'], refused: string[]): Promise<boolean>;
   reportDetails?(details: ListingDetailsInput[], unread: string[]): Promise<boolean>;
 }
 

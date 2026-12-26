@@ -31,6 +31,8 @@ export const ebayDescriptor = {
   executor: 'server',
   jobTypes: ['import_listings', 'check_sales', 'delist', 'post_listing'],
   safeToRepost: true,
+  // Fixed-price listings renew by themselves every month.
+  renew: null,
   salesPollMinutes: 10,
   importPollMinutes: 360,
   auth: 'oauth',

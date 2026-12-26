@@ -446,6 +446,42 @@ void main() {
       expect(find.text('Listing now'), findsNothing);
     });
 
+    testWidgets('one listing can be renewed from the item page', (t) async {
+      final row = on(accountId, 'ebay', 'listed');
+      server
+        ..on('GET /api/accounts', [
+          accountJson({
+            'renew': {'automatic': false, 'perDay': 50, 'waiting': 0},
+          }),
+        ])
+        ..on('GET /api/items/$itemId', detail([row], [listingJson()]))
+        ..on('POST /api/items/bulk/renew', {'listings': 1});
+      await t.pumpApp(server);
+      await t.tap(find.text('Wool blanket'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Listing actions'));
+      await t.pumpAndSettle();
+      server.on(
+        'GET /api/items/$itemId',
+        detail(
+          [row],
+          [
+            listingJson({'renewRequestedAt': '2026-12-20T12:00:00.000Z'}),
+          ],
+        ),
+      );
+      await t.tap(find.text('Renew'));
+      await t.pumpAndSettle();
+      expect(server.sent('POST /api/items/bulk/renew'), {
+        'selection': {
+          'ids': [itemId],
+        },
+        'listingIds': [listingJson()['id']],
+      });
+      expect(find.text('In line to be renewed.'), findsOneWidget);
+      expect(find.text('Waiting to be renewed'), findsOneWidget);
+    });
+
     testWidgets('an item says why it is not up yet', (t) async {
       final tomorrow = DateTime.now().add(const Duration(days: 1)).toUtc().toIso8601String();
       server

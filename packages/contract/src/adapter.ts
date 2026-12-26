@@ -10,6 +10,8 @@ import type {
   PostListingResult,
   ReadDetailsPayload,
   ReadDetailsResultInput,
+  RenewListingsPayload,
+  RenewListingsResultInput,
 } from './jobs.js';
 
 /**
@@ -38,6 +40,19 @@ export interface Pacing {
   delistMinutes: number;
   /** Hours of the day, server time, without visits. Work a person asks for still runs. */
   quietHours: { from: number; to: number };
+}
+
+/**
+ * A marketplace's own way to move a listing that is up back to the top, without making a new one:
+ * Facebook's "Renew", or Poshmark's sharing. These are the defaults; what the marketplace says about a
+ * single listing (ExternalListing.renewal) counts more.
+ */
+export interface RenewRules {
+  /** Possible this many days after it was listed or last renewed. */
+  afterDays: number;
+  /** Renew at most this many in 24 hours, and this many per visit. */
+  perDay: number;
+  perVisit: number;
 }
 
 /** How a listing should read on a marketplace. */
@@ -110,6 +125,12 @@ export interface MarketplaceDescriptor {
   };
   /** Posting the same item again gives back the listing that is already there, never a second one. */
   safeToRepost?: boolean;
+  /**
+   * Whether old listings can be renewed there. Never left out, so that every new marketplace gets an
+   * answer. With rules, its adapter does `renew_listings`, and the app offers Renew by itself. Null
+   * where listings don't sink, renew by themselves, or cost a fee each time.
+   */
+  renew: RenewRules | null;
   /** Set for browser marketplaces. */
   pacing?: Pacing;
 }
@@ -125,4 +146,5 @@ export interface MarketplaceActions<Ctx> {
   delist?(ctx: Ctx, payload: DelistPayload): Promise<DelistResult>;
   postListing?(ctx: Ctx, payload: PostListingPayload): Promise<PostListingResult>;
   readDetails?(ctx: Ctx, payload: ReadDetailsPayload): Promise<ReadDetailsResultInput>;
+  renewListings?(ctx: Ctx, payload: RenewListingsPayload): Promise<RenewListingsResultInput>;
 }

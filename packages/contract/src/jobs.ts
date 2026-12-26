@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ExternalListing, ExternalSale, ListingDetails, ListingStatus, MarketplaceId, Money, PostingDetails } from './listing.js';
+import { ExternalListing, ExternalSale, ListingDetails, ListingRenewal, ListingStatus, MarketplaceId, Money, PostingDetails } from './listing.js';
 
 /**
  * Marketplace job types. Every adapter, whether it runs inside the server (API adapters like
@@ -7,7 +7,7 @@ import { ExternalListing, ExternalSale, ListingDetails, ListingStatus, Marketpla
  * verbs with the same payload and result shapes, so the server applies results the
  * same way regardless of who did the work.
  */
-export const MarketplaceJobType = z.enum(['import_listings', 'check_sales', 'delist', 'post_listing', 'read_details']);
+export const MarketplaceJobType = z.enum(['import_listings', 'check_sales', 'delist', 'post_listing', 'read_details', 'renew_listings']);
 export type MarketplaceJobType = z.infer<typeof MarketplaceJobType>;
 
 // ---- payloads -------------------------------------------------------------------------------
@@ -85,12 +85,25 @@ export const ReadDetailsPayload = z.object({
 });
 export type ReadDetailsPayload = z.infer<typeof ReadDetailsPayload>;
 
+/** Renew listings that are up. The marketplace has the last word on which ones it lets go. */
+export const RenewListingsPayload = z.object({
+  accountId: z.uuid(),
+  /** Asked for by a person, in this order: go looking for these. */
+  wanted: z.array(z.string()).default([]),
+  /** Fine to renew too, whichever the marketplace offers. */
+  others: z.array(z.string()).default([]),
+  /** Stop after renewing this many. */
+  max: z.number().int().positive(),
+});
+export type RenewListingsPayload = z.infer<typeof RenewListingsPayload>;
+
 export const JobPayloads = {
   import_listings: ImportListingsPayload,
   check_sales: CheckSalesPayload,
   delist: DelistPayload,
   post_listing: PostListingPayload,
   read_details: ReadDetailsPayload,
+  renew_listings: RenewListingsPayload,
 } as const;
 export type JobPayload<T extends MarketplaceJobType> = z.infer<(typeof JobPayloads)[T]>;
 
@@ -159,12 +172,32 @@ export const ReadDetailsResult = z.object({
 export type ReadDetailsResult = z.infer<typeof ReadDetailsResult>;
 export type ReadDetailsResultInput = z.input<typeof ReadDetailsResult>;
 
+export const RenewListingsResult = z.object({
+  /** Seen to be renewed. Leaves out what was already sent with `/progress`. */
+  renewed: z
+    .array(
+      z.object({
+        externalId: z.string(),
+        /** What the marketplace says about the next time. */
+        renewal: ListingRenewal.optional(),
+      }),
+    )
+    .default([]),
+  /** Tried or looked for, without success. */
+  refused: z.array(z.string()).default([]),
+  /** False: the marketplace had nothing else to renew, so whatever is left of the payload can't be. */
+  more: z.boolean().default(true),
+});
+export type RenewListingsResult = z.infer<typeof RenewListingsResult>;
+export type RenewListingsResultInput = z.input<typeof RenewListingsResult>;
+
 export const JobResults = {
   import_listings: ImportListingsResult,
   check_sales: CheckSalesResult,
   delist: DelistResult,
   post_listing: PostListingResult,
   read_details: ReadDetailsResult,
+  renew_listings: RenewListingsResult,
 } as const;
 export type JobResult<T extends MarketplaceJobType> = z.infer<(typeof JobResults)[T]>;
 
@@ -270,6 +303,8 @@ export const ProgressRequest = z.union([
   }),
   /** read_details */
   ReadDetailsResult,
+  /** renew_listings */
+  z.object({ renewed: RenewListingsResult.shape.renewed.unwrap(), refused: z.array(z.string()) }),
   /**
    * post_listing: about to publish. Go on only if the server says yes, which it does once per job:
    * any other answer means someone else may have published it, or it isn't wanted any more.

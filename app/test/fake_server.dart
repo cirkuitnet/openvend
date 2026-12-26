@@ -68,6 +68,9 @@ Map<String, Object?> listingJson([Map<String, Object?> changes = const {}]) => {
   'sku': null,
   'photoUrl': null,
   'delistRequestedAt': null,
+  'renewRequestedAt': null,
+  'renewedAt': null,
+  'renewError': null,
   'listedAt': null,
   'lastSeenAt': _now,
   'endedAt': null,
@@ -111,6 +114,7 @@ Map<String, Object?> accountJson([Map<String, Object?> changes = const {}]) => {
   'posting': postingJson(),
   'takeDown': null,
   'detailsPerDay': null,
+  'renew': null,
   'createdAt': _now,
   ...changes,
 };
@@ -120,6 +124,7 @@ Map<String, Object?> marketJson(String id, [Map<String, Object?> changes = const
   'id': id,
   'salesPollMinutes': 60,
   'importPollMinutes': 1440,
+  'canRenew': false,
   ...switch (id) {
     'ebay' => {
       'name': 'eBay',
@@ -141,6 +146,7 @@ Map<String, Object?> marketJson(String id, [Map<String, Object?> changes = const
       'titleMax': 99,
       'wholePrices': true,
       'minPriceCents': 100,
+      'canRenew': true,
       'asks': 'Category and condition.',
     },
     _ => {'executor': 'worker', 'auth': 'browser_session', 'jobTypes': <Object?>[], 'wholePrices': false},

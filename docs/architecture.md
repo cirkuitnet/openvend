@@ -79,6 +79,7 @@ lease. Marketplace job types, identical for every adapter:
 | `delist` | `accountId`, `listingId`, `externalId`, `url`, `reason`, `extra` | `outcome: ended / already_ended / sold` |
 | `post_listing` | `accountId`, `itemId`, `title`, `description`, `price`, `quantity`, `photoIds`, item fields, `details`, `knownExternalIds?` | `externalId`, `url?`, `extra?` |
 | `read_details` | `accountId`, `externalIds` | `details: ListingDetails[]`, `unread` |
+| `renew_listings` | `accountId`, `wanted`, `others`, `max` | `renewed: { externalId, renewal? }[]`, `refused`, `more` |
 
 Payload fields that must be fresh (known listing ids, the sales window) are filled in when
 the job is claimed. Schemas: `packages/contract/src/jobs.ts`.
@@ -111,6 +112,21 @@ A descriptor with `pacing` (Facebook) gets limits. `server/src/jobs/pacing.ts` h
   `photoSeconds` ago, or an hour ago if the photo host answered 429.
 - Pausing an account takes its running worker jobs back. The worker gets a 409 at its next call and
   closes the browser.
+
+### Renewing
+
+Some marketplaces move an old listing back up when you renew it, and it keeps its views and saves. The
+descriptor's `renew` says so, with the marketplace's rules: how old a listing has to be, how many a
+day, how many per visit. `server/src/inventory/renew.ts` does the rest for all of them.
+
+- A listing can be renewed when the marketplace said so at the last import (`ExternalListing.renewal`),
+  or else when it is `afterDays` old, counted from its last renewal.
+- What a person asked for goes first (`renew_requested_at`), in visits of its own that don't wait for
+  the quiet hours to end. With `autoRenew` on the account, off by default, the rest of the day's limit
+  goes to the others, spread over the hours that aren't quiet.
+- One the marketplace didn't renew is left alone for a day (`renew_retry_at`).
+- `wanted` and `others` are picked when the visit starts, so a retry goes on where the last try
+  stopped. `/progress` stores each renewed listing at once.
 
 ## Putting items up
 
@@ -172,6 +188,8 @@ for a summary, which changes nothing and says what each account would get.
   is up, what was up before and what may be up are left out.
 - **Take down** ends listings where OpenVend can do that by itself and switches off what is still in
   line. The others stay up, and it says how many. It doesn't raise an alert for each.
+- **Renew** puts the listings that are old enough in line to be renewed (see [Renewing](#renewing)). The
+  app shows it only when an account can.
 
 ## Worker protocol
 
@@ -271,6 +289,7 @@ interface MarketplaceDescriptor {
   text?: TextRules;   // longest title, and what reads well there
   price?: PriceRules; // whole dollars only, lowest price
   listsByDefault?: boolean;
+  renew: RenewRules | null;   // whether old listings can be renewed there, and how. Required
   asks?: string;      // what it wants to know about an item, for a tooltip
   setup?: { until: string; hint: string };   // when an account needs settings before it can list
   pacing?: Pacing;
@@ -281,6 +300,7 @@ interface MarketplaceActions<Ctx> {
   checkSales?(ctx: Ctx, p: CheckSalesPayload): Promise<CheckSalesResult>;
   delist?(ctx: Ctx, p: DelistPayload): Promise<DelistResult>;
   postListing?(ctx: Ctx, p: PostListingPayload): Promise<PostListingResult>;
+  renewListings?(ctx: Ctx, p: RenewListingsPayload): Promise<RenewListingsResult>;
 }
 ```
 
@@ -301,7 +321,9 @@ price rules from there, and `GET /api/marketplaces` hands them to the app, which
 forms and hints from them (`app/lib/core/marketplaces.dart`). So a new one needs:
 
 1. an adapter for its verbs, in the server or the worker,
-2. a descriptor,
+2. a descriptor. It has to answer `renew`: `null` if the marketplace has no way to renew a listing,
+   or its rules, with `renew_listings` in `jobTypes` and `renewListings` in the adapter. The button,
+   the setting and the pacing then come by themselves,
 3. if it asks about items, a `ListingForm`: the fields, and the answers the item already gives. The
    app draws them, and says what is still missing.
 

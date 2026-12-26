@@ -26,6 +26,8 @@ const MarketplaceDto = z.object({
   asks: z.string().optional(),
   /** Where a seller sees everything they have up there. */
   listingsUrl: z.string().optional(),
+  /** Old listings can be renewed there, once an account's worker is new enough. */
+  canRenew: z.boolean(),
   /** What an account needs before anything can be listed, while its posting hold is `setup`. */
   setupHint: z.string().optional(),
   /** Set when it can't be used until someone changes the server: what is needed. */
@@ -47,6 +49,7 @@ const toMarketplaceDto = (d: MarketplaceDescriptor): z.infer<typeof MarketplaceD
   minPriceCents: d.price?.minCents,
   asks: d.asks,
   listingsUrl: d.listingsUrl,
+  canRenew: d.renew !== null && d.jobTypes.includes('renew_listings'),
   setupHint: d.setup?.hint,
 });
 

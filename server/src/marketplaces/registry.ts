@@ -117,7 +117,7 @@ export const facebookDescriptor = {
   name: 'Facebook',
   displayName: 'Facebook Marketplace',
   executor: 'worker',
-  jobTypes: ['import_listings', 'check_sales', 'delist', 'post_listing', 'read_details'],
+  jobTypes: ['import_listings', 'check_sales', 'delist', 'post_listing', 'read_details', 'renew_listings'],
   // Reads only the top of the list, and not in the quiet hours.
   salesPollMinutes: 60,
   importPollMinutes: 1440,
@@ -125,6 +125,8 @@ export const facebookDescriptor = {
   // Its form drops the point from "12.50" and asks for $1,250.
   price: { wholeUnits: true, minCents: 100 },
   listingsUrl: 'https://www.facebook.com/marketplace/you/selling',
+  // Seven days is what its pages say. How often is up to Facebook: guides say five times.
+  renew: { afterDays: 7, perDay: 50, perVisit: 10 },
   asks: 'Category and condition. If you skip this, OpenVend fills them in from the item.',
   text: {
     // Seen in use. Facebook doesn't document a limit.

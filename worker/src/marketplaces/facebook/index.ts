@@ -11,13 +11,17 @@ import {
   type PostListingPayload,
   type PostListingResult,
   type ReadDetailsPayload,
+  type RenewListingsResult,
   type ReadDetailsResultInput,
+  type RenewListingsPayload,
+  type RenewListingsResultInput,
 } from '@openvend/contract';
 import type { BrowserAdapter, PageContext } from '../adapter.js';
 import { CREATE_ITEM, CreateForm } from './create.js';
 import { DetailsCollector } from './details.js';
 import { ListingCollector } from './listings.js';
 import type { PageData } from './page-data.js';
+import { RENEW_LISTINGS, RenewCollector, RenewWindow } from './renew.js';
 import { assertUsable, isInterrupted, sessionUser } from './session.js';
 
 /** Thousands of listings take a while at reading pace, but a visit has to end some time. */
@@ -32,16 +36,19 @@ const RECENT = 40;
 /** Looks at the list before giving up on finding it. */
 const LOOKS = 3;
 
+/** After this many in a row that wouldn't renew, leave the rest for another day. */
+const MISSES = 2;
+
 const YOUR_LISTINGS = '/marketplace/you/selling';
 
 /**
  * Facebook Marketplace. It opens "Your listings" or a listing, scrolls, and reads. It clicks "Mark as sold"
- * and the questions that follow, and fills in the form for a new listing, where someone switched
+ * and the questions that follow, clicks "Renew", and fills in the form for a new listing, where someone switched
  * that on. It never signs in (a person does, see sign-in.ts).
  */
 export class FacebookAdapter implements BrowserAdapter {
   readonly id = 'facebook';
-  readonly jobTypes = ['import_listings', 'check_sales', 'delist', 'post_listing', 'read_details'] as const;
+  readonly jobTypes = ['import_listings', 'check_sales', 'delist', 'post_listing', 'read_details', 'renew_listings'] as const;
 
   constructor(
     private readonly origin = 'https://www.facebook.com',
@@ -281,6 +288,99 @@ export class FacebookAdapter implements BrowserAdapter {
     }
   }
 
+  /**
+   * Facebook has a window with listings that can be renewed, 20 at a time. What a person asked for and
+   * isn't among those is looked up in "Your listings", where such a listing has the same button. In all
+   * of them: the old ones are at the end.
+   */
+  async renewListings(ctx: PageContext, { wanted, others, max }: RenewListingsPayload): Promise<RenewListingsResultInput> {
+    const { page, signal } = ctx;
+    const answers = new RenewCollector();
+    const stop = answers.listen(page);
+    const left = new Set([...wanted, ...others]);
+    const result = { renewed: [] as RenewListingsResult['renewed'], refused: [] as string[] };
+    let done = 0;
+    let misses = 0;
+    // One by one, so that a visit that is cut short loses none.
+    const save = async () => {
+      if (!result.renewed.length && !result.refused.length) return;
+      if (await ctx.reportRenewed?.(result.renewed, result.refused)) Object.assign(result, { renewed: [], refused: [] });
+    };
+    /** `titles`: all of the seller's that are on the page. */
+    const renew = async (id: string, titles: string, click: () => Promise<boolean>) => {
+      await this.pause(5, 15, signal);
+      const clicked = await click();
+      // A warning may be why it didn't work. If it did, that comes first.
+      if (!clicked) await this.check(ctx, answers, titles);
+      left.delete(id);
+      const renewal = answers.renewed.get(id);
+      if (clicked) {
+        done++;
+        misses = 0;
+        result.renewed.push({ externalId: id, ...(renewal ? { renewal } : {}) });
+      } else {
+        misses++;
+        result.refused.push(id);
+      }
+      await save();
+      if (clicked) await this.check(ctx, answers, titles);
+      if (misses >= MISSES) throw new AdapterError('error', "Facebook doesn't renew listings right now");
+    };
+    try {
+      await this.open(page, '/');
+      await this.pause(3, 7, signal);
+      await this.check(ctx);
+      for (;;) {
+        answers.reset();
+        await this.open(page, RENEW_LISTINGS);
+        await this.pause(4, 8, signal);
+        await answers.addPage(page);
+        await this.check(ctx, answers, answers.titles);
+        const window = new RenewWindow(page, answers, Math.max(15_000 * this.pace, 1500));
+        const rows = await window.rows();
+        const full = answers.sent >= RenewWindow.SIZE;
+        const mine = rows.filter((r) => left.has(r.id));
+        for (const r of [...mine.filter((r) => wanted.includes(r.id)), ...mine.filter((r) => !wanted.includes(r.id))]) {
+          if (done >= max) break;
+          await renew(r.id, answers.titles, () => window.renew(r));
+        }
+        if (done >= max) return result;
+        if (!full) return { ...result, more: false };
+        // The next 20 come up once these are renewed. Without any of ours among them, they never do.
+        if (!mine.length) break;
+      }
+
+      const missing = wanted.some((id) => left.has(id)) ? wanted.filter((id) => left.has(id)) : done ? [] : others.slice(0, max);
+      if (!missing.length) return result;
+      const list = new ListingCollector(this.linkOrigin);
+      await this.read(ctx, list, { enough: () => missing.every((id) => list.has(id)) }, { fromHome: false });
+      const titles = list.listings.map((l) => l.title).join('\n');
+      for (const id of missing) {
+        if (done >= max) break;
+        const l = list.get(id);
+        const same = l ? list.listings.filter((o) => squash(o.title) === squash(l.title) && o.status !== 'sold') : [];
+        // As with "Mark as sold", the button names the title.
+        const button = page.getByRole('button', { name: new RegExp(`^Renew( listing)? ${escape(squash(l?.title ?? ''))}$`) });
+        if (!l || l.status === 'sold' || same.length !== 1 || (await button.count()) !== 1) {
+          result.refused.push(id);
+          continue;
+        }
+        await renew(id, titles, async () => {
+          await button.scrollIntoViewIfNeeded({ timeout: 10_000 });
+          await button.click({ timeout: 10_000 });
+          return answers.saysRenewed(id, Math.max(15_000 * this.pace, 1500));
+        });
+      }
+      return result;
+    } catch (e) {
+      // What was done counts, whatever came after.
+      await save().catch(() => {});
+      throw e;
+    } finally {
+      stop();
+    }
+  }
+
   /** Throws when the visit has to stop. `own`: text of the seller's that isn't Facebook speaking. */
   private async check({ context, page, signal }: PageContext, data?: PageData, own?: string): Promise<void> {
     signal?.throwIfAborted();
@@ -361,6 +461,8 @@ export class FacebookAdapter implements BrowserAdapter {
     await sleep(seconds * 1000 * this.pace, undefined, { signal }).catch(() => signal?.throwIfAborted());
   }
 }
+
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Spaces as the browser reads them out in a button's name. */
 const squash = (title: string) => title.replace(/\s+/g, ' ').trim();

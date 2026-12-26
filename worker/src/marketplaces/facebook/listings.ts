@@ -1,4 +1,4 @@
-import type { ExternalListingInput, ListingStatus, Money } from '@openvend/contract';
+import type { ExternalListingInput, ListingRenewal, ListingStatus, Money } from '@openvend/contract';
 import { type Json, PageData, imageOf, isObject } from './page-data.js';
 
 /** Collects the seller's listings, as summed up on "Your listings". */
@@ -69,6 +69,7 @@ export class ListingCollector extends PageData {
     if (!title) return;
     const price = priceOf(o) ?? prev?.price;
     const photo = imageOf(o.primary_listing_photo);
+    const renewal = renewalOf(o) ?? prev?.renewal;
     const next: ExternalListingInput = {
       externalId: o.id,
       url: `${this.linkOrigin}/marketplace/item/${o.id}/`,
@@ -76,6 +77,7 @@ export class ListingCollector extends PageData {
       title: title.slice(0, 500),
       ...(price ? { price } : {}),
       photoUrls: photo ? [photo] : (prev?.photoUrls ?? []),
+      ...(renewal ? { renewal } : {}),
     };
     if (prev && JSON.stringify(prev) === JSON.stringify(next)) return;
     this.found.set(o.id, next);
@@ -93,6 +95,16 @@ function statusOf(o: Json): ListingStatus {
   // Expired, in review or taken down: not clear which, so don't conclude anything.
   if (o.is_live === false) return 'unknown';
   return 'is_sold' in o || 'is_live' in o ? 'active' : 'unknown';
+}
+
+/** `max_bump_count` is 0 where Facebook sets no limit. */
+export function renewalOf(o: Json): ListingRenewal | undefined {
+  const info = o.marketplace_bump_info;
+  if (!isObject(info) || typeof info.days_until_next_bump !== 'number') return undefined;
+  const inDays = Math.max(0, Math.ceil(info.days_until_next_bump));
+  const { max_bump_count: max, bump_count: done } = info;
+  if (typeof max !== 'number' || typeof done !== 'number' || max <= 0) return { inDays };
+  return { inDays, left: Math.max(0, max - done) };
 }
 
 function priceOf(o: Json): Money | undefined {

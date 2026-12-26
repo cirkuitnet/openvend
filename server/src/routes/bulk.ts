@@ -2,7 +2,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Services } from '../app.js';
 import { requireUser } from '../http/auth.js';
-import { PostingHoldDto, TagName } from '../http/dto.js';
+import { PostingHoldDto, TagName, iso, nullableDate } from '../http/dto.js';
 import { type AccountSummary, ItemSelection } from '../inventory/bulk.js';
 
 const count = () => z.number().int();
@@ -34,6 +34,12 @@ const SummaryDto = z
           staysUp: count(),
           /** Items in line that Take down calls off. */
           inLine: count(),
+          /** Listings can be renewed there. */
+          canRenew: z.boolean(),
+          /** Listings that Renew puts in line, or leaves there. */
+          toRenew: count(),
+          /** When the first of the others can be renewed, as far as known. */
+          renewNext: nullableDate,
         })
         .meta({ id: 'SelectionAccount' }),
     ),
@@ -41,11 +47,12 @@ const SummaryDto = z
   })
   .meta({ id: 'SelectionSummary' });
 
-const toSummaryDto = ({ account, ...counts }: AccountSummary) => ({
+const toSummaryDto = ({ account, renewNext, ...counts }: AccountSummary) => ({
   accountId: account.id,
   marketplace: account.marketplace,
   label: account.label,
   ...counts,
+  renewNext: iso(renewNext),
 });
 
 /** Actions on many items at once. */
@@ -60,7 +67,7 @@ export const bulkRoutes =
         schema: {
           operationId: 'summarizeItems',
           tags: ['bulk'],
-          description: 'What listing or taking down these items would do on each account, and their tags. Changes nothing.',
+          description: 'What listing, taking down or renewing these items would do on each account, and their tags. Changes nothing.',
           body: z.object({ selection: ItemSelection }),
           response: { 200: SummaryDto },
         },
@@ -103,6 +110,22 @@ export const bulkRoutes =
         },
       },
       async (req) => bulk.takeDown(await bulk.resolve(req.body.selection)),
+    );
+
+    app.post(
+      '/items/bulk/renew',
+      {
+        schema: {
+          operationId: 'renewItems',
+          tags: ['bulk'],
+          description:
+            'Put the live listings of these items in line to be renewed, where the marketplace has that and they are old enough. ' +
+            'They go at the pace of the account. With listingIds: only those of them.',
+          body: z.object({ selection: ItemSelection, listingIds: z.array(z.uuid()).max(100).optional() }),
+          response: { 200: z.object({ listings: count() }).meta({ id: 'BulkRenewResult' }) },
+        },
+      },
+      async (req) => bulk.renew(await bulk.resolve(req.body.selection), req.body.listingIds),
     );
 
     app.post(

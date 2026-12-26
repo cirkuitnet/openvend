@@ -4,6 +4,7 @@ import type { ImportStats, Listing } from '../db/schema.js';
 import { MAY_BE_UP } from '../jobs/queue.js';
 import { postTurnedUp, raiseAlert } from './alerts.js';
 import { type MatchableItem, decideMatch } from './matcher.js';
+import { importedRenewal, renewalColumns } from './renew.js';
 import type { InventoryService } from './service.js';
 
 /**
@@ -170,6 +171,7 @@ export class Importer {
         updated_at: new Date(),
         ...(ext.quantity !== undefined && ext.status === prev.status ? { quantity: ext.quantity } : {}),
         ...(ext.listedAt ? { listed_at: ext.listedAt } : {}),
+        ...(ext.renewal ? importedRenewal(!!prev.renew_requested_at, ext.renewal) : {}),
       })
       .where('id', '=', prev.id)
       .execute();
@@ -203,6 +205,7 @@ export class Importer {
       sku: ext.sku ?? null,
       data: json(stripUndefined(ext)),
       listed_at: ext.listedAt ?? null,
+      ...(ext.renewal ? renewalColumns(ext.renewal) : {}),
     };
 
     // OpenVend posted it, but the answer never arrived. Not for a copy someone made of a live listing.

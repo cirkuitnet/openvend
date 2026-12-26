@@ -17,28 +17,39 @@ class SelectionAccount {
     required this.toTakeDown,
     required this.staysUp,
     required this.inLine,
+    required this.canRenew,
+    required this.toRenew,
+    required this.renewNext,
     this.additionalProperties = const {},
   });
 
-  factory SelectionAccount.fromJson(Map<String, Object?> json) => SelectionAccount(
-    accountId: json["accountId"] as String,
-    marketplace: json["marketplace"] as String,
-    label: json["label"] as String,
-    canList: json["canList"] as bool,
-    hold: PostingHold.fromJson(json["hold"]),
-    toList: json["toList"] as int,
-    alreadyUp: json["alreadyUp"] as int,
-    endedBefore: json["endedBefore"] as int,
-    notForSale: json["notForSale"] as int,
-    mayBeUp: json["mayBeUp"] as int,
-    toTakeDown: json["toTakeDown"] as int,
-    staysUp: json["staysUp"] as int,
-    inLine: json["inLine"] as int,
-    additionalProperties: {
-      for (final entry in json.entries)
-        if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
-    },
-  );
+  factory SelectionAccount.fromJson(Map<String, Object?> json) {
+    if (!json.containsKey("renewNext")) {
+      throw ArgumentError("Missing required property: renewNext");
+    }
+    return SelectionAccount(
+      accountId: json["accountId"] as String,
+      marketplace: json["marketplace"] as String,
+      label: json["label"] as String,
+      canList: json["canList"] as bool,
+      hold: PostingHold.fromJson(json["hold"]),
+      toList: json["toList"] as int,
+      alreadyUp: json["alreadyUp"] as int,
+      endedBefore: json["endedBefore"] as int,
+      notForSale: json["notForSale"] as int,
+      mayBeUp: json["mayBeUp"] as int,
+      toTakeDown: json["toTakeDown"] as int,
+      staysUp: json["staysUp"] as int,
+      inLine: json["inLine"] as int,
+      canRenew: json["canRenew"] as bool,
+      toRenew: json["toRenew"] as int,
+      renewNext: json["renewNext"] == null ? null : DateTime.parse(json["renewNext"] as String).toUtc(),
+      additionalProperties: {
+        for (final entry in json.entries)
+          if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
+      },
+    );
+  }
 
   final String accountId;
 
@@ -66,6 +77,12 @@ class SelectionAccount {
 
   final int inLine;
 
+  final bool canRenew;
+
+  final int toRenew;
+
+  final DateTime? renewNext;
+
   static const _knownKeys = <String>{
     "accountId",
     "marketplace",
@@ -80,6 +97,9 @@ class SelectionAccount {
     "toTakeDown",
     "staysUp",
     "inLine",
+    "canRenew",
+    "toRenew",
+    "renewNext",
   };
 
   final Map<String, Object?> additionalProperties;
@@ -100,5 +120,8 @@ class SelectionAccount {
     "toTakeDown": this.toTakeDown,
     "staysUp": this.staysUp,
     "inLine": this.inLine,
+    "canRenew": this.canRenew,
+    "toRenew": this.toRenew,
+    "renewNext": this.renewNext?.toUtc().toIso8601String(),
   };
 }

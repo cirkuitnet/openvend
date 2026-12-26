@@ -214,6 +214,17 @@ export interface ListingTable {
   cover_fingerprint: string | null;
   /** Items a person said it isn't. */
   rejected_items: Generated<string[]>;
+  /** When it can be renewed, as far as known, and how often it still can be. Null: not known. */
+  renewable_at: Timestamp | null;
+  renewals_left: number | null;
+  /** When OpenVend last renewed it. */
+  renewed_at: Timestamp | null;
+  /** Someone wants it renewed. Null once it is, or can't be. */
+  renew_requested_at: Timestamp | null;
+  /** Why what they asked for didn't work. */
+  renew_error: string | null;
+  /** The marketplace didn't renew it: not again before this, whatever it says. */
+  renew_retry_at: Timestamp | null;
   listed_at: Timestamp | null;
   first_seen_at: CreatedAt;
   last_seen_at: UpdatedAt;

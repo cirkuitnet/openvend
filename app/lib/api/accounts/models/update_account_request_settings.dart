@@ -19,6 +19,8 @@ class UpdateAccountRequestSettings {
     this.takeDown,
     this.delistsPerDay,
     this.detailsPerDay,
+    this.autoRenew,
+    this.renewsPerDay,
     this.postHours,
     this.additionalProperties = const {},
   });
@@ -45,6 +47,8 @@ class UpdateAccountRequestSettings {
     takeDown: json.containsKey("takeDown") ? json["takeDown"] as bool : null,
     delistsPerDay: json.containsKey("delistsPerDay") ? json["delistsPerDay"] as int : null,
     detailsPerDay: json.containsKey("detailsPerDay") ? json["detailsPerDay"] as int : null,
+    autoRenew: json.containsKey("autoRenew") ? json["autoRenew"] as bool : null,
+    renewsPerDay: json.containsKey("renewsPerDay") ? json["renewsPerDay"] as int : null,
     postHours: json.containsKey("postHours")
         ? UpdateAccountRequestSettingsPostHours.fromJson(json["postHours"] as Map<String, Object?>)
         : null,
@@ -80,6 +84,10 @@ class UpdateAccountRequestSettings {
 
   final int? detailsPerDay;
 
+  final bool? autoRenew;
+
+  final int? renewsPerDay;
+
   final UpdateAccountRequestSettingsPostHours? postHours;
 
   static const _knownKeys = <String>{
@@ -96,6 +104,8 @@ class UpdateAccountRequestSettings {
     "takeDown",
     "delistsPerDay",
     "detailsPerDay",
+    "autoRenew",
+    "renewsPerDay",
     "postHours",
   };
 
@@ -117,6 +127,8 @@ class UpdateAccountRequestSettings {
     if (this.takeDown != null) "takeDown": this.takeDown,
     if (this.delistsPerDay != null) "delistsPerDay": this.delistsPerDay,
     if (this.detailsPerDay != null) "detailsPerDay": this.detailsPerDay,
+    if (this.autoRenew != null) "autoRenew": this.autoRenew,
+    if (this.renewsPerDay != null) "renewsPerDay": this.renewsPerDay,
     if (this.postHours != null) "postHours": this.postHours?.toJson(),
   };
 }

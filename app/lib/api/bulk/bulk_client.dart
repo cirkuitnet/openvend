@@ -5,9 +5,11 @@ import 'dart:convert' as convert;
 import 'package:dio/dio.dart' show Dio, Options, ResponseType, CancelToken;
 
 import 'models/bulk_list_result.dart' as models show BulkListResult;
+import 'models/bulk_renew_result.dart' as models show BulkRenewResult;
 import 'models/bulk_tag_result.dart' as models show BulkTagResult;
 import 'models/bulk_take_down_result.dart' as models show BulkTakeDownResult;
 import 'models/list_items_on_request.dart' as models show ListItemsOnRequest;
+import 'models/renew_items_request.dart' as models show RenewItemsRequest;
 import 'models/selection_summary.dart' as models show SelectionSummary;
 import 'models/summarize_items_request.dart' as models show SummarizeItemsRequest;
 import 'models/tag_items_request.dart' as models show TagItemsRequest;
@@ -18,7 +20,7 @@ class BulkClient {
 
   final Dio _transport;
 
-  /// What listing or taking down these items would do on each account, and their tags. Changes nothing.
+  /// What listing, taking down or renewing these items would do on each account, and their tags. Changes nothing.
   Future<models.SelectionSummary> summarizeItems({
     Map<String, Object?> extra = const {},
     CancelToken? cancelToken,
@@ -100,6 +102,34 @@ class BulkClient {
       cancelToken: cancelToken,
     );
     return models.BulkTakeDownResult.fromJson(response.data as Map<String, Object?>);
+  }
+
+  /// Put the live listings of these items in line to be renewed, where the marketplace has that and they are old enough. They go at the pace of the account. With listingIds: only those of them.
+  Future<models.BulkRenewResult> renewItems({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+    required models.RenewItemsRequest body,
+  }) async {
+    final _options = (options ?? Options()).copyWith(
+      method: "POST",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      contentType: "application/json",
+      headers: {
+        for (final entry in (options?.headers ?? const <String, Object?>{}).entries)
+          if (entry.key.toLowerCase() != 'content-type') entry.key: entry.value,
+        'Accept': "application/json",
+      },
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/items/bulk/renew",
+      options: _options,
+      data: convert.jsonEncode(body),
+      cancelToken: cancelToken,
+    );
+    return models.BulkRenewResult.fromJson(response.data as Map<String, Object?>);
   }
 
   /// Add tags to these items and take others off. Their other tags stay.

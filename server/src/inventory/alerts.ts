@@ -24,6 +24,8 @@ export type AlertKind =
   | 'post_limit'
   /** An account lists items, but a person has to choose how to ship, get paid and take returns first. */
   | 'posting_setup'
+  /** A visit to renew listings went wrong. The next is a day later. */
+  | 'renew_failed'
   | 'job_failed';
 
 /** Posts that fail used to raise alerts. They are under "To fix" now, so what is left of those stays out of sight. */

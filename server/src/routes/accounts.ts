@@ -42,6 +42,9 @@ const AccountSettings = z.object({
   delistsPerDay: z.number().int().min(1).max(100).optional(),
   /** Browser marketplaces: open this many listings a day to copy their description and photos. 0: none. */
   detailsPerDay: z.number().int().min(0).max(300).optional(),
+  /** Renew listings as soon as they are old enough, where the marketplace has that. */
+  autoRenew: z.boolean().optional(),
+  renewsPerDay: z.number().int().min(1).max(500).optional(),
   /** Hours, server time, to spread new listings over. From = to: around the clock. */
   postHours: HoursDto.optional(),
 });
@@ -105,15 +108,16 @@ export const accountRoutes =
     }
     const accountDto = async (a: Account) => {
       const details = await s.details.progress(a);
-      const [progress, queue, canTakeDown] = await Promise.all([
+      const [progress, queue, canTakeDown, renew] = await Promise.all([
         importProgress(a, details),
         s.posting.queueOf(a),
         canChooseTakeDown(db, registry, a),
+        s.renew.state(a),
       ]);
       const takeDown = canTakeDown
         ? { enabled: takeDownOn(a), perDay: pacingOf(registry.get(a.marketplace), a)?.delistsPerDay ?? 0 }
         : null;
-      return toAccountDto(a, registry.get(a.marketplace), progress, queue, takeDown, details?.perDay ?? null);
+      return toAccountDto(a, registry.get(a.marketplace), progress, queue, takeDown, details?.perDay ?? null, renew);
     };
 
     app.get(

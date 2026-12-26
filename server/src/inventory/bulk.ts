@@ -6,6 +6,7 @@ import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import type { ChoiceState, PostingHold, PostingService } from './posting.js';
 import { ItemQuery, matching } from './search.js';
 import { type InventoryService, LIVE } from './service.js';
+import type { RenewService } from './renew.js';
 import { addTags, removeTags } from './tags.js';
 import { takesDown } from './take-down.js';
 
@@ -44,6 +45,12 @@ export interface AccountSummary {
   staysUp: number;
   /** Items in line that Take down calls off. */
   inLine: number;
+  /** Listings can be renewed there. */
+  canRenew: boolean;
+  /** Listings that Renew puts in line, or leaves there. */
+  toRenew: number;
+  /** When the first of the others can be renewed, as far as known. */
+  renewNext: Date | null;
 }
 
 /** What stands between an item and its listing can change, but it is meant to go up. */
@@ -66,6 +73,7 @@ export class BulkService {
     private readonly registry: MarketplaceRegistry,
     private readonly inventory: InventoryService,
     private readonly posting: PostingService,
+    private readonly renewals: RenewService,
   ) {}
 
   /** The ids of the selected items that still exist. */
@@ -108,7 +116,7 @@ export class BulkService {
   }
 
   private async summaryOf(account: Account, ids: string[]): Promise<AccountSummary> {
-    const [targets, called, listings, canEnd, canPost, hold] = await Promise.all([
+    const [targets, called, listings, canEnd, canPost, hold, renewals] = await Promise.all([
       this.targets(account, ids),
       this.inLine(account, ids),
       this.db
@@ -123,6 +131,7 @@ export class BulkService {
       takesDown(this.db, this.registry, account, 'manual'),
       this.posting.canList(account),
       this.posting.hold(account),
+      this.renewals.summary(account, ids),
     ]);
     return {
       account,
@@ -136,6 +145,9 @@ export class BulkService {
       toTakeDown: canEnd ? listings.n : 0,
       staysUp: canEnd ? 0 : listings.n,
       inLine: called.length,
+      canRenew: renewals.canRenew,
+      toRenew: renewals.toRenew,
+      renewNext: renewals.next,
     };
   }
 
@@ -198,6 +210,11 @@ export class BulkService {
       calledOff: [...waiting.values()].reduce((n, items) => n + items.length, 0),
       skipped: accounts.reduce((n, a) => n + a.staysUp, 0),
     };
+  }
+
+  /** Put live listings in line to be renewed. They go at the pace of the account. */
+  async renew(ids: string[], listingIds?: string[]): Promise<{ listings: number }> {
+    return this.renewals.request(ids, listingIds);
   }
 
   async tag(ids: string[], add: string[], remove: string[]): Promise<void> {

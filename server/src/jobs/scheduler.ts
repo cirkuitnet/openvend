@@ -3,6 +3,7 @@ import type { Database } from '../db/index.js';
 import type { DetailsService } from '../inventory/details.js';
 import type { InventoryService } from '../inventory/service.js';
 import type { PostingService } from '../inventory/posting.js';
+import type { RenewService } from '../inventory/renew.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { nextBatchAt } from './pacing.js';
 import type { JobService } from './service.js';
@@ -11,7 +12,7 @@ import type { JobService } from './service.js';
 const BATCH_RETRY_MS = 20 * 3600_000;
 
 /**
- * Periodic work: sale checks, imports, listing details and new listings per connected account at its own
+ * Periodic work: sale checks, imports, listing details, renewals and new listings per connected account at its own
  * pace, lease reaping, and cleanup. Every enqueue is deduplicated, so running this in more
  * than one server process is harmless.
  */
@@ -25,6 +26,7 @@ export class Scheduler {
     private readonly posting: PostingService,
     private readonly inventory: InventoryService,
     private readonly details: DetailsService,
+    private readonly renew: RenewService,
     private readonly log: FastifyBaseLogger,
     private readonly intervalMs = 60_000,
   ) {}
@@ -70,6 +72,7 @@ export class Scheduler {
       if (d.executor === 'worker') await this.inventory.handBackTakeDowns(a);
       if (await this.posting.postNext(a, d, now)) enqueued++;
       if (await this.details.visitNext(a, now)) enqueued++;
+      if (await this.renew.visitNext(a, now)) enqueued++;
       if (d.jobTypes.includes('import_listings')) {
         // A first import in daily batches keeps going, however rarely regular imports run.
         const batches = d.pacing && a.import_started_at && !a.import_finished_at;

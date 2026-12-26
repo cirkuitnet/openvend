@@ -8,7 +8,7 @@ import { errorText, log } from './log.js';
 
 /**
  * A stand-in for Facebook, for the tests and for dev mode: just enough of its pages for the worker to
- * sign in, read listings, put one up and mark one sold. Nothing here talks to the real one.
+ * sign in, read listings, put one up, renew one and mark one sold. Nothing here talks to the real one.
  */
 export interface FakeFacebook {
   origin: string;
@@ -27,6 +27,11 @@ export interface FakeFacebook {
   /** Ids whose button was clicked, and the answers given to the question that follows. */
   clicked: string[];
   answers: string[];
+  /** What "Renew" does, given the listing's id. By default it works. False: it says it didn't. */
+  onRenew: ((id: string) => boolean) | null;
+  /** Ids whose "Renew" was clicked, and those whose "Delete & Relist" was. */
+  renewed: string[];
+  relisted: string[];
   /** Where "Your listings" sends you instead. */
   sellingPage: string | null;
   /** Listing pages by id: the data in them, or a path to go to instead. */
@@ -125,9 +130,68 @@ const formPage = (form: FakeFacebook['form']) => `
     };
   </script>`;
 
+export const renewal = (inDays: number, count = 0) => ({ bump_count: count, days_until_next_bump: inDays, max_bump_count: 5 });
+const bumps = (l: Record<string, unknown>) => (l.marketplace_bump_info as { bump_count: number } | undefined)?.bump_count ?? 0;
+
+/** The window with listings to renew, 20 at a time, and below them the ones that can only be posted again. */
+const renewPage = (listings: Record<string, unknown>[]) => {
+  const up = listings.filter((l) => !l.is_sold && (l.marketplace_bump_info as { days_until_next_bump: number } | undefined)?.days_until_next_bump === 0);
+  const row = (l: Record<string, unknown>) => ({
+    id: `9${String(l.id)}`,
+    cso: { id: l.id },
+    marketplace_listing_title: l.marketplace_listing_title,
+    listing_price: l.listing_price ?? { formatted_amount: '$1' },
+    primary_listing_photo: l.primary_listing_photo ?? { image: { uri: 'https://photos.example/1.jpg' } },
+  });
+  const renewable = up.filter((l) => bumps(l) < 5).slice(0, 20).map(row);
+  const relistable = up.filter((l) => bumps(l) >= 5).map(row);
+  const viewer = { marketplace_renew_eligible_listings: { nodes: renewable }, marketplace_active_relistable_listings: { nodes: relistable.map((r) => ({ canonical_listing: { ...r, id: r.cso.id } })) } };
+  return `<h1>Seller dashboard</h1><script type="application/json">${JSON.stringify({ data: { viewer } }).replaceAll('<', '\\u003c')}</script>
+  <div role="dialog" aria-label="Renew listings"><h2>Renew listings</h2><div id="body"></div></div>
+  <script>
+    const { viewer } = JSON.parse(document.querySelector('script[type="application/json"]').textContent).data;
+    const body = document.querySelector('#body');
+    const make = (tag, text, to) => { const e = document.createElement(tag); e.textContent = text; to.append(e); return e; };
+    const row = (l, label, onclick) => {
+      const div = make('div', '', body);
+      make('span', l.marketplace_listing_title, make('div', '', div));
+      make('div', l.listing_price.formatted_amount, div);
+      const b = make('div', label, make('div', '', div));
+      b.setAttribute('role', 'button');
+      b.setAttribute('aria-label', label);
+      b.tabIndex = 0;
+      b.onclick = () => b.getAttribute('aria-disabled') || onclick(b);
+    };
+    const post = (q) => fetch('/api/graphql/?' + new URLSearchParams(q), { method: 'POST' }).then((r) => r.json());
+    // Like the real one, it leaves out what has no price.
+    const renewable = viewer.marketplace_renew_eligible_listings.nodes.filter((l) => l.listing_price.formatted_amount), relistable = viewer.marketplace_active_relistable_listings.nodes;
+    setTimeout(() => {
+      if (!renewable.length) return make('h2', 'You have no more listings eligible to be renewed.', body);
+      make('h3', 'Renew listings', body);
+      for (const l of renewable) row(l, 'Renew', async (b) => {
+        const answer = await post({ renew: l.cso.id });
+        if (answer.errors) {
+          const d = make('div', '', document.body);
+          d.setAttribute('role', 'dialog');
+          d.style = 'position:fixed;inset:80px;background:#fff';
+          make('h2', 'Problem Renewing Post', d);
+          make('button', 'Close', d).onclick = () => d.remove();
+          return;
+        }
+        b.textContent = 'Renewed';
+        b.setAttribute('aria-label', 'Renewed');
+        b.setAttribute('aria-disabled', 'true');
+      });
+      if (relistable.length) make('h3', 'Relist other items', body);
+      for (const { canonical_listing: l } of relistable) row(l, 'Delete & Relist', () => post({ relist: l.id }));
+      make('button', 'Done', body);
+    }, 50);
+  </script>`;
+};
+
 /** Stands in for Facebook: password, then a code, then "Your listings" with its data in JSON. */
 export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFacebook> {
-  const fb: Omit<FakeFacebook, 'origin' | 'close'> = { posted: [], listings: [], emptyText: true, user: '1000123', pageSize: 20, onMore: null, onSold: null, clicked: [], answers: [], sellingPage: null, details: {}, opened: [], published: [], form: newForm(), asked: [], onChange: null, onReset: null };
+  const fb: Omit<FakeFacebook, 'origin' | 'close'> = { posted: [], listings: [], emptyText: true, user: '1000123', pageSize: 20, onMore: null, onSold: null, onRenew: null, renewed: [], relisted: [], clicked: [], answers: [], sellingPage: null, details: {}, opened: [], published: [], form: newForm(), asked: [], onChange: null, onReset: null };
   const server: Server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://x');
     const signedIn = /xs=/.test(req.headers.cookie ?? '');
@@ -157,7 +221,7 @@ export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFa
       if (fb.form.onPublish) fb.form.onPublish(sent);
       else {
         const id = String(Math.max(7000, ...fb.listings.map((l) => Number(l.id))) + 1);
-        fb.listings.unshift({ id, marketplace_listing_title: sent.title, is_sold: false, is_live: true, listing_price: { formatted_amount: sent.price }, primary_listing_photo: picture(Number(id)) });
+        fb.listings.unshift({ id, marketplace_listing_title: sent.title, is_sold: false, is_live: true, listing_price: { formatted_amount: sent.price }, marketplace_bump_info: renewal(7), primary_listing_photo: picture(Number(id)) });
         fb.details[id] = detailsOf(Number(id), String(sent.description), String(sent.condition));
         fb.onChange?.();
       }
@@ -170,6 +234,19 @@ export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFa
       if (fb.onSold) fb.onSold(id);
       else fb.listings.find((l) => l.id === id)!.is_sold = true;
       fb.onChange?.();
+      return res.end('{}');
+    }
+    if (url.pathname === '/api/graphql/' && url.searchParams.has('renew')) {
+      const id = url.searchParams.get('renew')!;
+      fb.renewed.push(id);
+      if (fb.onRenew && !fb.onRenew(id)) return res.end(JSON.stringify({ data: { marketplace_bump_item: null }, errors: [{ message: 'no' }] }));
+      const l = fb.listings.find((x) => x.id === id)!;
+      l.marketplace_bump_info = renewal(7, bumps(l) + 1);
+      fb.onChange?.();
+      return res.end(JSON.stringify({ data: { marketplace_bump_item: { for_sale_item: { id, marketplace_bump_info: l.marketplace_bump_info } } } }));
+    }
+    if (url.pathname === '/api/graphql/' && url.searchParams.has('relist')) {
+      fb.relisted.push(url.searchParams.get('relist')!);
       return res.end('{}');
     }
     if (url.pathname === '/api/graphql/' && url.searchParams.has('answer')) {
@@ -200,6 +277,7 @@ export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFa
          <script>fetch('/api/graphql/?data=' + encodeURIComponent(${JSON.stringify(late)}), { method: 'POST' })</script><div style="height:1500px"></div>`,
       );
     }
+    if (url.pathname === '/marketplace/selling/renew_listings/') return page(renewPage(fb.listings));
     if (url.pathname === '/marketplace/create/item') return fb.form.goTo ? go(fb.form.goTo) : page(formPage(fb.form));
     if (url.pathname === '/marketplace/you/selling' && fb.sellingPage) return go(fb.sellingPage);
     if (url.pathname === '/marketplace/you/selling' || url.pathname === fb.sellingPage) {
@@ -231,6 +309,13 @@ export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFa
                b.setAttribute('aria-label', 'Mark as sold ' + l.marketplace_listing_title);
                b.onclick = async () => { await post({ sold: l.id }); ask(); };
                div.append(b);
+               if (l.marketplace_bump_info?.days_until_next_bump === 0) {
+                 const r = document.createElement('button');
+                 r.textContent = 'Renew listing';
+                 r.setAttribute('aria-label', 'Renew listing ' + l.marketplace_listing_title);
+                 r.onclick = async () => { await (await post({ renew: l.id })).text(); r.remove(); };
+                 div.append(r);
+               }
              }
              main.append(div);
            };
@@ -345,6 +430,8 @@ function firstListings(): Pick<FakeFacebook, 'listings' | 'details'> {
       is_live: !sold,
       listing_price: { formatted_amount: price },
       primary_listing_photo: cover(i),
+      // Two are old enough to renew.
+      marketplace_bump_info: renewal(i === 1 || i === 2 ? 0 : 4),
     })),
     details: Object.fromEntries(first.map(([title, , condition], i) => [id(i), detailsOf(1001 + i, `${title}. A made-up listing for testing.`, condition, cover(i))])),
   };

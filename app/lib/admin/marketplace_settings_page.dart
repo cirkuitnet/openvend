@@ -87,6 +87,12 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
   /// Listings to mark sold a day, at most. 0: off.
   late int _markSold = _takeDown?.enabled ?? false ? _takeDown!.perDay : 0;
 
+  late final _renews = widget.account.renew;
+
+  /// Old listings to renew a day, at most. 0: only when asked.
+  late int _renew = _renewBefore;
+  int get _renewBefore => _renews?.automatic ?? false ? _renews!.perDay : 0;
+
   late int? _detailsPerDay = widget.account.detailsPerDay;
 
   bool _edited = false;
@@ -201,6 +207,8 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                   detailsPerDay: _detailsPerDay,
                   takeDown: _takeDown == null || (_markSold > 0) == _takeDown.enabled ? null : _markSold > 0,
                   delistsPerDay: _markSold > 0 ? _markSold : null,
+                  autoRenew: _renew == _renewBefore ? null : _renew > 0,
+                  renewsPerDay: _renew == _renewBefore || _renew == 0 ? null : _renew,
                   // Only when switched: someone may have set other hours through the API.
                   quietHours: _api || _quiet == _wasQuiet
                       ? null
@@ -408,6 +416,17 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                     _upTo,
                     (v) => _markSold = v,
                     help: 'Off: you get an alert instead. $_name may restrict accounts that use automation.',
+                  ),
+                if (_renews != null)
+                  _number(
+                    'Renew old listings',
+                    _renew,
+                    [0, 20, 50, 100, 200],
+                    _upTo,
+                    (v) => _renew = v,
+                    help:
+                        'Moves them back up as soon as $_name allows it.'
+                        '${_api ? '' : ' $_name may restrict accounts that use automation.'}',
                   ),
                 _number('Import listings', _import, [0, 360, 720, 1440, 10080], _every, (v) => _import = v),
                 if (!_api) ...[

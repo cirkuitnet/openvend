@@ -68,10 +68,12 @@ export function detailsDoneAt(left: number, perDay: number, first: Date | null, 
   return new Date(now.getTime() + days * DAY_MS);
 }
 
+/** How many hours of the day aren't quiet. */
+export const hoursAwake = (quiet: Pacing['quietHours'] | null): number => 24 - (quiet ? (quiet.to - quiet.from + 24) % 24 : 0);
+
 /** Time from one visit that reads details to the next, to spread them over the hours that aren't quiet. */
 export function detailsEveryMs(p: Pick<Pacing, 'detailsPerDay' | 'detailsPerVisit'> & { quietHours: Pacing['quietHours'] | null }): number {
-  const quiet = p.quietHours ? (p.quietHours.to - p.quietHours.from + 24) % 24 : 0;
-  return ((24 - quiet) * 3600_000) / Math.ceil(p.detailsPerDay / p.detailsPerVisit);
+  return (hoursAwake(p.quietHours) * 3600_000) / Math.ceil(p.detailsPerDay / p.detailsPerVisit);
 }
 
 /** While the first import is under way: when the next batch may start. Null: no need to wait. */

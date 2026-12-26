@@ -33,6 +33,9 @@ void main() {
       'toTakeDown': 0,
       'staysUp': 0,
       'inLine': 0,
+      'canRenew': marketplace == 'facebook',
+      'toRenew': 0,
+      'renewNext': null,
     };
     return {
       'items': items,
@@ -237,6 +240,52 @@ void main() {
     await t.tap(find.widgetWithText(FilledButton, 'Take down'));
     await t.pumpAndSettle();
     expect(find.text('Taking down 2 listings. 1 taken out of line. 1 left up.'), findsOneWidget);
+  });
+
+  group('renewing', () {
+    void withFacebook() => server.on('GET /api/accounts', [
+      accountJson({
+        'id': facebook,
+        'marketplace': 'facebook',
+        'renew': {'automatic': false, 'perDay': 50, 'waiting': 0},
+      }),
+    ]);
+
+    testWidgets('is offered only where a marketplace can', (t) async {
+      await t.pumpApp(server);
+      await select(t, [0]);
+      expect(find.text('Take down'), findsOneWidget);
+      expect(find.text('Renew'), findsNothing);
+    });
+
+    testWidgets('asks once, and puts the listings in line', (t) async {
+      withFacebook();
+      server
+        ..on('POST /api/items/bulk/summary', summary(onFacebook: {'toRenew': 2}))
+        ..on('POST /api/items/bulk/renew', {'listings': 2});
+      await t.pumpApp(server);
+      await select(t, [0, 1]);
+      await t.tap(find.text('Renew'));
+      await t.pumpAndSettle();
+      expect(find.text('Renew 2 listings?'), findsOneWidget);
+      expect(find.text('Moves 2 back up on Facebook, up to 50 a day.'), findsOneWidget);
+      expect(server.calls.where((c) => c.path.endsWith('renew')), isEmpty);
+      await t.tap(find.widgetWithText(FilledButton, 'Renew'));
+      await t.pumpAndSettle();
+      expect(find.text('2 listings in line to be renewed.'), findsOneWidget);
+      expect(find.textContaining('selected'), findsNothing);
+    });
+
+    testWidgets('says when it is too early', (t) async {
+      withFacebook();
+      final year = DateTime.now().year;
+      server.on('POST /api/items/bulk/summary', summary(onFacebook: {'renewNext': '$year-06-15T12:00:00.000Z'}));
+      await t.pumpApp(server);
+      await select(t, [0]);
+      await t.tap(find.text('Renew'));
+      await t.pumpAndSettle();
+      expect(find.text('Too early to renew these. The first can be on Jun 15.'), findsOneWidget);
+    });
   });
 
   testWidgets('tags: shared ones to edit, the others to add to all or remove', (t) async {

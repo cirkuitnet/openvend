@@ -18,6 +18,7 @@ class Marketplace {
     this.minPriceCents,
     this.asks,
     this.listingsUrl,
+    required this.canRenew,
     this.setupHint,
     this.serverSetup,
     this.serverSetupUrl,
@@ -38,6 +39,7 @@ class Marketplace {
     minPriceCents: json.containsKey("minPriceCents") ? json["minPriceCents"] as int : null,
     asks: json.containsKey("asks") ? json["asks"] as String : null,
     listingsUrl: json.containsKey("listingsUrl") ? json["listingsUrl"] as String : null,
+    canRenew: json["canRenew"] as bool,
     setupHint: json.containsKey("setupHint") ? json["setupHint"] as String : null,
     serverSetup: json.containsKey("serverSetup") ? json["serverSetup"] as String : null,
     serverSetupUrl: json.containsKey("serverSetupUrl") ? json["serverSetupUrl"] as String : null,
@@ -73,6 +75,8 @@ class Marketplace {
 
   final String? listingsUrl;
 
+  final bool canRenew;
+
   final String? setupHint;
 
   final String? serverSetup;
@@ -93,6 +97,7 @@ class Marketplace {
     "minPriceCents",
     "asks",
     "listingsUrl",
+    "canRenew",
     "setupHint",
     "serverSetup",
     "serverSetupUrl",
@@ -116,6 +121,7 @@ class Marketplace {
     if (this.minPriceCents != null) "minPriceCents": this.minPriceCents,
     if (this.asks != null) "asks": this.asks,
     if (this.listingsUrl != null) "listingsUrl": this.listingsUrl,
+    "canRenew": this.canRenew,
     if (this.setupHint != null) "setupHint": this.setupHint,
     if (this.serverSetup != null) "serverSetup": this.serverSetup,
     if (this.serverSetupUrl != null) "serverSetupUrl": this.serverSetupUrl,

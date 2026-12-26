@@ -24,6 +24,7 @@ String _jobLabel(String type) => switch (type) {
   'import_listings' => 'Import listings',
   'check_sales' => 'Check for sales',
   'delist' => 'Take a listing down',
+  'renew_listings' => 'Renew listings',
   'read_details' => 'Copy listing details',
   'post_listing' => 'List an item',
   'fetch_photo' => 'Download a photo',

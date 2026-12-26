@@ -23,6 +23,7 @@ beforeAll(async () => {
       jobTypes: ['import_listings', 'delist', 'post_listing'],
       salesPollMinutes: 0,
       importPollMinutes: 0,
+      renew: null,
       auth: 'oauth',
       text: { titleMax: 80, advice: '' },
     },

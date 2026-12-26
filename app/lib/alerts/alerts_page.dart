@@ -21,6 +21,7 @@ enum _Urgency { now, soon, info }
   'checkpoint' => ('A marketplace wants to check on you', Icons.gpp_maybe_outlined, _Urgency.soon),
   'posting_setup' => ('Finish the marketplace settings', Icons.tune, _Urgency.soon),
   'post_failed' => ("Couldn't list an item", Icons.error_outline, _Urgency.soon),
+  'renew_failed' => ("Couldn't renew listings", Icons.autorenew, _Urgency.info),
   'unmatched_sale' => ("A sale OpenVend can't place", Icons.help_outline, _Urgency.soon),
   'sale_cancelled' => ('Order cancelled', Icons.undo, _Urgency.soon),
   'import_review' => ('Listings to review', Icons.rule, _Urgency.info),

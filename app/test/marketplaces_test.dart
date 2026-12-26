@@ -14,6 +14,7 @@ final swapshop = marketJson('swapshop', {
   'wholePrices': true,
   'minPriceCents': 500,
   'asks': 'Color and condition.',
+  'canRenew': true,
 });
 
 void main() {
@@ -37,6 +38,38 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Swapshop settings'), findsOneWidget);
     expect(find.text('List items on Swapshop'), findsOneWidget);
+  });
+
+  testWidgets('old listings renew by themselves where that is possible, once switched on', (t) async {
+    await t.pumpApp(server, size: const Size(1200, 2000));
+    await t.tap(find.text('Marketplaces'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Settings').first);
+    await t.pumpAndSettle();
+    expect(find.text('Renew old listings'), findsNothing);
+
+    final account = accountJson({
+      'marketplace': 'swapshop',
+      'renew': {'automatic': false, 'perDay': 50, 'waiting': 0},
+    });
+    server
+      ..on('GET /api/accounts', [account])
+      ..on('PATCH /api/accounts/$accountId', account);
+    await t.pumpApp(server, size: const Size(1200, 2000));
+    await t.tap(find.text('Marketplaces'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Settings').first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Renew old listings'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Up to 20 a day').last);
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Save'));
+    await t.pumpAndSettle();
+    expect(
+      (server.sent('PATCH /api/accounts/$accountId')! as Map)['settings'],
+      allOf(containsPair('autoRenew', true), containsPair('renewsPerDay', 20)),
+    );
   });
 
   testWidgets('one the server is not ready for says what it needs', (t) async {

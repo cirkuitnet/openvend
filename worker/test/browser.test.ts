@@ -9,7 +9,7 @@ import { Browsers } from '../src/browsers.js';
 import type { BrowserAdapter, PageContext } from '../src/marketplaces/adapter.js';
 import { FacebookAdapter } from '../src/marketplaces/facebook/index.js';
 import { LiveSignIn } from '../src/sign-in.js';
-import { type FakeFacebook, fakeFacebook, newForm } from '../src/stand-in.js';
+import { type FakeFacebook, fakeFacebook, newForm, renewal } from '../src/stand-in.js';
 
 let fb: FakeFacebook;
 let adapter: FacebookAdapter;
@@ -33,7 +33,8 @@ beforeEach(() => {
   fb.emptyText = true;
   fb.user = '1000123';
   fb.onMore = null;
-  fb.onSold = null;
+  fb.onSold = fb.onRenew = null;
+  fb.renewed.length = fb.relisted.length = 0;
   fb.sellingPage = null;
   fb.details = {};
   fb.opened.length = fb.published.length = 0;
@@ -246,6 +247,108 @@ describe('an account with many listings', () => {
       };
       await expect(delist('5', { acting })).rejects.toThrow('called off');
       expect(fb.clicked).toEqual([]);
+    });
+  });
+
+  describe('renewing', () => {
+    const renew = async (o: { wanted?: string[]; others?: string[]; max?: number }, extra: Partial<PageContext> = {}) =>
+      run((ctx) => adapter.renewListings({ ...ctx, ...extra }, { accountId: account, wanted: [], others: [], max: 10, ...o }));
+    /** Makes the first `n` old enough. */
+    const old = (n: number) => {
+      for (const l of fb.listings.slice(0, n)) l.marketplace_bump_info = renewal(0);
+    };
+    const numbers = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => String(from + i));
+
+    it('renews what was asked for first, then others Facebook offers, and nothing else', async () => {
+      old(6);
+      fb.listings[1]!.marketplace_bump_info = renewal(0, 5);
+      const result = await renew({ wanted: ['5'], others: ['1', '2', '4', '300'], max: 10 });
+      expect(fb.renewed).toEqual(['5', '1', '4']);
+      expect(result.renewed).toEqual(['5', '1', '4'].map((externalId) => ({ externalId, renewal: { inDays: 7, left: 4 } })));
+      // It showed all it has, so the rest can't be renewed.
+      expect(result).toMatchObject({ refused: [], more: false });
+      // Too often already: Facebook would delete it and post it again.
+      expect(fb.relisted).toEqual([]);
+    });
+
+    it('goes on with the next 20, up to the limit, and saves one by one', async () => {
+      old(60);
+      const saved: string[] = [];
+      const result = await renew({ others: numbers(1, 60), max: 25 }, {
+        reportRenewed: async (renewed, refused) => {
+          expect(refused).toEqual([]);
+          saved.push(...renewed.map((r) => r.externalId));
+          return true;
+        },
+      });
+      expect(fb.renewed).toEqual(numbers(1, 25));
+      expect(saved).toEqual(fb.renewed);
+      expect(result.renewed).toEqual([]);
+      expect(result.more).not.toBe(false);
+    });
+
+    it('finds one that is further down in the list', async () => {
+      old(60);
+      fb.listings[44]!.marketplace_listing_title = 'Vase (blue) 5" + lid?';
+      fb.listings[49]!.marketplace_listing_title = 'Thing 50';
+      fb.listings[50]!.marketplace_listing_title = 'Thing  50';
+      const result = await renew({ wanted: ['45', '50', '390'] });
+      expect(fb.renewed).toEqual(['45']);
+      expect(result).toMatchObject({ renewed: [{ externalId: '45' }], refused: ['50', '390'] });
+      expect(result.more).not.toBe(false);
+    });
+
+    it('takes only what is up for renewal, and says when there is nothing', async () => {
+      expect(await renew({ others: ['1'] })).toMatchObject({ renewed: [], more: false });
+      expect(fb.renewed).toEqual([]);
+    });
+
+    it("doesn't take the click for proof, and gives up when it goes wrong twice", async () => {
+      old(8);
+      const refused: string[] = [];
+      const reportRenewed = async (_: unknown, ids: string[]) => !!refused.push(...ids);
+      fb.onRenew = (id) => id !== '2';
+      expect(await renew({ others: numbers(1, 3) }, { reportRenewed })).toMatchObject({ more: false });
+      expect(refused).toEqual(['2']);
+      expect(fb.renewed).toEqual(['1', '2', '3']);
+      fb.onRenew = () => false;
+      await expect(renew({ others: numbers(4, 8) })).rejects.toMatchObject({ code: 'error' });
+      expect(fb.renewed).toEqual(['1', '2', '3', '4', '5']);
+    });
+
+    it('stops when called off', async () => {
+      old(5);
+      const stop = new AbortController();
+      const reportRenewed = async () => {
+        stop.abort(new Error('called off'));
+        return true;
+      };
+      await expect(renew({ others: numbers(1, 5) }, { reportRenewed, signal: stop.signal })).rejects.toThrow('called off');
+      expect(fb.renewed).toEqual(['1']);
+    });
+
+    it('saves what it did when it is called off during a click, or saving failed before', async () => {
+      old(5);
+      const stop = new AbortController();
+      const saved: string[][] = [];
+      const reportRenewed = async (renewed: { externalId: string }[]) => saved.push(renewed.map((r) => r.externalId)) > 1;
+      fb.onRenew = (id) => {
+        if (id === '2') stop.abort(new Error('called off'));
+        return true;
+      };
+      await expect(renew({ others: numbers(1, 5) }, { reportRenewed, signal: stop.signal })).rejects.toThrow('called off');
+      expect(saved).toEqual([['1'], ['1', '2']]);
+    });
+
+    it('is not put off by one the window leaves out, or by a title that reads like a warning', async () => {
+      old(30);
+      delete fb.listings[4]!.primary_listing_photo;
+      fb.listings[4]!.listing_price = { formatted_amount: null };
+      fb.listings[7]!.marketplace_listing_title = 'Unusual Activity, a novel';
+      const result = await renew({ others: numbers(1, 30), max: 28 });
+      expect(fb.renewed).not.toContain('5');
+      expect(fb.renewed).toHaveLength(28);
+      expect(result.more).not.toBe(false);
     });
   });
 

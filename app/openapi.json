@@ -783,6 +783,22 @@
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
           },
+          "renewRequestedAt": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "renewedAt": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "renewError": {
+            "nullable": true,
+            "type": "string"
+          },
           "listedAt": {
             "nullable": true,
             "type": "string",
@@ -824,6 +840,9 @@
           "sku",
           "photoUrl",
           "delistRequestedAt",
+          "renewRequestedAt",
+          "renewedAt",
+          "renewError",
           "listedAt",
           "lastSeenAt",
           "endedAt",
@@ -1406,6 +1425,30 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "renew": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "automatic": {
+                "type": "boolean"
+              },
+              "perDay": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "waiting": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "automatic",
+              "perDay",
+              "waiting"
+            ]
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -1428,6 +1471,7 @@
           "posting",
           "takeDown",
           "detailsPerDay",
+          "renew",
           "createdAt"
         ]
       },
@@ -2431,6 +2475,20 @@
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
+          },
+          "canRenew": {
+            "type": "boolean"
+          },
+          "toRenew": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "renewNext": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
           }
         },
         "required": [
@@ -2446,7 +2504,10 @@
           "mayBeUp",
           "toTakeDown",
           "staysUp",
-          "inLine"
+          "inLine",
+          "canRenew",
+          "toRenew",
+          "renewNext"
         ]
       },
       "SelectionTag": {
@@ -2546,6 +2607,9 @@
           "listingsUrl": {
             "type": "string"
           },
+          "canRenew": {
+            "type": "boolean"
+          },
           "setupHint": {
             "type": "string"
           },
@@ -2565,7 +2629,8 @@
           "jobTypes",
           "salesPollMinutes",
           "importPollMinutes",
-          "wholePrices"
+          "wholePrices",
+          "canRenew"
         ]
       },
       "ListingOption": {
@@ -2881,6 +2946,22 @@
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
           },
+          "renewRequestedAt": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "renewedAt": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "renewError": {
+            "nullable": true,
+            "type": "string"
+          },
           "listedAt": {
             "nullable": true,
             "type": "string",
@@ -2928,6 +3009,9 @@
           "sku",
           "photoUrl",
           "delistRequestedAt",
+          "renewRequestedAt",
+          "renewedAt",
+          "renewError",
           "listedAt",
           "lastSeenAt",
           "endedAt",
@@ -3636,6 +3720,19 @@
           "listings",
           "calledOff",
           "skipped"
+        ]
+      },
+      "BulkRenewResult": {
+        "type": "object",
+        "properties": {
+          "listings": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "listings"
         ]
       },
       "BulkTagResult": {
@@ -5791,6 +5888,14 @@
                         "minimum": 0,
                         "maximum": 300
                       },
+                      "autoRenew": {
+                        "type": "boolean"
+                      },
+                      "renewsPerDay": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 500
+                      },
                       "postHours": {
                         "type": "object",
                         "properties": {
@@ -6395,7 +6500,8 @@
                               "check_sales",
                               "delist",
                               "post_listing",
-                              "read_details"
+                              "read_details",
+                              "renew_listings"
                             ]
                           }
                         }
@@ -6440,7 +6546,8 @@
                         "check_sales",
                         "delist",
                         "post_listing",
-                        "read_details"
+                        "read_details",
+                        "renew_listings"
                       ]
                     },
                     "marketplace": {
@@ -6665,6 +6772,24 @@
                               "format": "date-time",
                               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
                             },
+                            "renewal": {
+                              "type": "object",
+                              "properties": {
+                                "inDays": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "left": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "inDays"
+                              ]
+                            },
                             "itemId": {
                               "type": "string",
                               "format": "uuid",
@@ -6759,6 +6884,53 @@
                     },
                     "required": [
                       "details"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "renewed": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "externalId": {
+                              "type": "string"
+                            },
+                            "renewal": {
+                              "type": "object",
+                              "properties": {
+                                "inDays": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "left": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "inDays"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "externalId"
+                          ]
+                        }
+                      },
+                      "refused": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "renewed",
+                      "refused"
                     ]
                   },
                   {
@@ -7754,7 +7926,7 @@
         "tags": [
           "bulk"
         ],
-        "description": "What listing or taking down these items would do on each account, and their tags. Changes nothing.",
+        "description": "What listing, taking down or renewing these items would do on each account, and their tags. Changes nothing.",
         "requestBody": {
           "required": true,
           "content": {
@@ -7869,6 +8041,54 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BulkTakeDownResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/items/bulk/renew": {
+      "post": {
+        "operationId": "renewItems",
+        "tags": [
+          "bulk"
+        ],
+        "description": "Put the live listings of these items in line to be renewed, where the marketplace has that and they are old enough. They go at the pace of the account. With listingIds: only those of them.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "selection": {
+                    "$ref": "#/components/schemas/ItemSelection"
+                  },
+                  "listingIds": {
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  }
+                },
+                "required": [
+                  "selection"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkRenewResult"
                 }
               }
             }

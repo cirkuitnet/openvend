@@ -16,7 +16,8 @@ const swapshop = {
   name: 'Swapshop',
   displayName: 'Swapshop Online',
   executor: 'worker',
-  jobTypes: ['import_listings', 'post_listing'],
+  jobTypes: ['import_listings', 'post_listing', 'renew_listings'],
+  renew: { afterDays: 1, perDay: 3, perVisit: 3 },
   salesPollMinutes: 60,
   importPollMinutes: 0,
   auth: 'browser_session',
@@ -78,6 +79,7 @@ it('describes every marketplace to the app, also one this server lacks keys for'
   expect(all.map((m: { id: string }) => m.id)).toEqual(['facebook', 'swapshop', 'ebay']);
   expect(all[1]).toMatchObject({ name: 'Swapshop', titleMax: 20, wholePrices: true, minPriceCents: 500, asks: 'Color and condition.' });
   expect(all[1]).not.toHaveProperty('serverSetup');
+  expect(all.map((m: { canRenew: boolean }) => m.canRenew)).toEqual([true, true, false]);
   expect(all[2]).toMatchObject({ name: 'eBay', serverSetup: expect.stringMatching(/API keys/), setupHint: expect.any(String) });
 });
 
@@ -121,6 +123,20 @@ it('takes a new marketplace from its description to a listing', async () => {
   await request('POST', `/worker/jobs/${job.id}/progress`, { publishing: true }, 'ovw_worker');
   expect((await request('POST', `/worker/jobs/${job.id}/complete`, { result: { externalId: '5' } }, 'ovw_worker')).statusCode).toBe(200);
   expect((await call('GET', `/items/${id}`)).marketplaces[0].state).toBe('listed');
+
+  // Its rules for renewing are all it takes, and a worker that says it can.
+  await t.db.updateTable('worker').set({ capabilities: JSON.stringify([{ marketplace: 'swapshop', jobTypes: swapshop.jobTypes }]) }).execute();
+  const renew = () => call('POST', '/items/bulk/renew', { selection: { ids: [id] } });
+  expect(await renew()).toEqual({ listings: 0 });
+  await t.db.updateTable('listing').set({ first_seen_at: new Date(Date.now() - 25 * 3600_000), listed_at: null } as object).execute();
+  expect(await renew()).toEqual({ listings: 1 });
+  await scheduler.tick(new Date());
+  const renewal = await request('POST', '/worker/jobs/claim', { capabilities: [{ marketplace: 'swapshop', jobTypes: ['renew_listings'] }] }, 'ovw_worker');
+  expect(renewal.json().payload).toMatchObject({ wanted: ['5'], others: [], max: 3 });
+  await request('POST', `/worker/jobs/${renewal.json().id}/complete`, { result: { renewed: [{ externalId: '5' }] } }, 'ovw_worker');
+  const { listings } = await call('GET', `/items/${id}`);
+  expect(listings[0]).toMatchObject({ renewRequestedAt: null, renewedAt: expect.any(String), renewError: null });
+  expect(await renew()).toEqual({ listings: 0 });
 
   // What is missing is said in its own words.
   const other = await add({});

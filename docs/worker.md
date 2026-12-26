@@ -27,6 +27,7 @@ On a phone you can switch to another app for a login code. The sign-in stays ope
 | Copy descriptions, photos and condition | Yes, slowly. Opens each listing once (below). Clicks nothing. |
 | Mark a listing sold when its item sells elsewhere | Yes, unless you switch it off (below). Then an alert asks you to do it. |
 | List items | Off until you switch it on (below). |
+| Renew old listings | When you ask, or by itself once you switch it on (below). |
 | Delete listings, mark them pending | No. |
 
 Marketplaces may restrict accounts that use automation, and Facebook's terms don't allow it. The
@@ -97,6 +98,21 @@ account than reading does.
 - If you mark it sold on Facebook yourself after an alert, OpenVend doesn't count that as another sale.
 - If the sale falls through, OpenVend tells you where to put the item back up. It doesn't do that itself.
 
+## Renewing listings
+
+Facebook lets you renew a listing after a while, which moves it back up. It keeps its views and saves.
+OpenVend can click **Renew** for you: select items and choose **Renew**, or use the menu of a listing on
+the item's page.
+
+To have it done by itself, choose how many a day under **Marketplaces → Settings → Renew old listings**.
+It is off by default.
+
+- Facebook says when each listing can be renewed. On the account we looked at, that was after 7 days.
+- The worker uses Facebook's own "Renew listings" window, and counts a listing as renewed only when
+  Facebook says so.
+- It never uses **Relist**, which deletes a listing and posts it again.
+- So far this has only been tested against a stand-in for Facebook.
+
 ## Going easy on Facebook
 
 | | Default |
@@ -107,6 +123,7 @@ account than reading does.
 | Copying details | Up to 300 listings a day (100 on the first day, 200 on the second), 10 per visit, 15 to 45 seconds between them. Listings put up or marked sold that day count too. |
 | New listings | At most 10 a day, evenly between 9 AM and 9 PM |
 | Marking sold | At most 20 in 24 hours, 10 minutes apart |
+| Renewing | At most 50 in 24 hours, up to 10 per visit. To find one you asked for, it may read the whole list. |
 | Photos | One every 15 seconds, one at a time |
 | Quiet hours | 11 PM to 7 AM (time zone: `TZ` in `.env`). What you ask for yourself still runs. |
 

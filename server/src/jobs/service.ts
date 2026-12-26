@@ -7,6 +7,8 @@ import {
   type MarketplaceJobType,
   PostListingResult,
   ReadDetailsResult,
+  RenewListingsResult,
+  type RenewListingsPayload,
   type ProgressRequest,
   MarketplaceJobType as JobTypeSchema,
 } from '@openvend/contract';
@@ -17,6 +19,7 @@ import { raiseAlert } from '../inventory/alerts.js';
 import { type DetailsService, NOTHING_TO_READ } from '../inventory/details.js';
 import type { Importer } from '../inventory/importer.js';
 import type { PostingService } from '../inventory/posting.js';
+import { NOTHING_TO_RENEW, type RenewService } from '../inventory/renew.js';
 import type { InventoryService } from '../inventory/service.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { nextBatchAt, pacingOf } from './pacing.js';
@@ -50,6 +53,7 @@ export class JobService {
     private readonly importer: Importer,
     private readonly posting: PostingService,
     private readonly details: DetailsService,
+    private readonly renew: RenewService,
   ) {}
 
   /**
@@ -112,6 +116,8 @@ export class JobService {
       payload = prepared ? { ...post, details: prepared.details } : post;
     } else if (job.type === 'read_details') {
       payload = await this.details.payload(account);
+    } else if (job.type === 'renew_listings') {
+      payload = await this.renew.payload(account);
     } else if (job.type === 'delist' && pacing) {
       const listing = await this.db.selectFrom('listing').select('status').where('id', '=', job.listing_id).executeTakeFirst();
       if (!listing || listing.status === 'ended' || listing.status === 'sold') throw new AdapterError('not_found', ALREADY_DOWN);
@@ -130,7 +136,7 @@ export class JobService {
         .selectFrom('job')
         .selectAll()
         .where('id', '=', job.id)
-        .where('type', '=', 'details' in part ? 'read_details' : 'import_listings')
+        .where('type', '=', 'details' in part ? 'read_details' : 'renewed' in part ? 'renew_listings' : 'import_listings')
         .where('status', '=', 'running')
         .where('lease_owner', '=', owner)
         .forUpdate()
@@ -138,6 +144,10 @@ export class JobService {
       if (!held?.account_id) return false;
       if ('details' in part) {
         await this.details.apply(trx, held.account_id, part);
+        return true;
+      }
+      if ('renewed' in part) {
+        await this.renew.apply(trx, { id: held.account_id, marketplace: held.marketplace! }, part);
         return true;
       }
       const stats = await this.importer.apply(
@@ -265,6 +275,12 @@ export class JobService {
         // The rest is with the listings.
         return {};
       }
+      case 'renew_listings': {
+        const result = parse(RenewListingsResult, raw);
+        const { payload } = await trx.selectFrom('job').select('payload').where('id', '=', job.id).executeTakeFirstOrThrow();
+        await this.renew.apply(trx, { id: accountId, marketplace: job.marketplace! }, result, payload as Partial<RenewListingsPayload>);
+        return {};
+      }
     }
   }
 
@@ -313,8 +329,9 @@ export class JobService {
       // Nobody needs to do anything, but nothing goes up for a while.
       await raiseAlert(trx, { kind: 'post_limit', message: `${error.message} OpenVend tries again later.`, accountId: job.account_id });
     }
-    if (!final || error.message === NOTHING_TO_READ) return;
+    if (!final || error.message === NOTHING_TO_READ || error.message === NOTHING_TO_RENEW) return;
     if (job.type === 'read_details') await this.details.failed(trx, job);
+    if (job.type === 'renew_listings') return this.renew.failed(trx, job, error.message);
     if (job.type === 'delist') {
       if (error.message === ALREADY_DOWN) return;
       await raiseAlert(trx, {

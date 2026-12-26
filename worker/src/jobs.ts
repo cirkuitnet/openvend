@@ -89,6 +89,7 @@ export class JobLoop {
     };
     const report: PageContext['report'] = (listings, scanned) => save({ listings, scanned });
     const reportDetails: PageContext['reportDetails'] = (details, unread) => save({ details, unread });
+    const reportRenewed: PageContext['reportRenewed'] = (renewed, refused) => save({ renewed, refused });
     let acted = false;
     const acting = () => {
       visit.signal.throwIfAborted();
@@ -122,7 +123,7 @@ export class JobLoop {
       const result = await this.browsers.use(job.accountId, async (context) => {
         visit.signal.throwIfAborted();
         const page = context.pages()[0] ?? (await context.newPage());
-        return perform(adapter, job, { context, page, signal: visit.signal, report, reportDetails, acting, publishing, photo });
+        return perform(adapter, job, { context, page, signal: visit.signal, report, reportDetails, reportRenewed, acting, publishing, photo });
       });
       await this.deliver(`/${job.id}/complete`, { result });
       log(`${job.type} on ${job.marketplace} done in ${Math.round((Date.now() - started) / 1000)}s`);
@@ -205,6 +206,9 @@ async function perform(adapter: BrowserAdapter, job: ClaimedJob, ctx: PageContex
       break;
     case 'read_details':
       if (adapter.readDetails) return adapter.readDetails(ctx, JobPayloads.read_details.parse(job.payload));
+      break;
+    case 'renew_listings':
+      if (adapter.renewListings) return adapter.renewListings(ctx, JobPayloads.renew_listings.parse(job.payload));
   }
   throw new AdapterError('unsupported', `This worker can't do ${job.type} on ${job.marketplace}`);
 }

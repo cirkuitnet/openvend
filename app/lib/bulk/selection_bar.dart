@@ -5,6 +5,7 @@ import '../core/data.dart';
 import '../core/format.dart';
 import '../theme.dart';
 import 'list_on.dart';
+import 'renew.dart';
 import 'selection.dart';
 import 'tags_dialog.dart';
 import 'take_down.dart';
@@ -64,6 +65,14 @@ class SelectionBar extends ConsumerWidget {
               icon: const Icon(Icons.arrow_downward, size: 18),
               label: const Text('Take down'),
             ),
+            if (ref.watch(canRenewProvider)) ...[
+              const SizedBox(width: 10),
+              OutlinedButton.icon(
+                onPressed: () => renewSelected(context),
+                icon: const Icon(Icons.autorenew, size: 18),
+                label: const Text('Renew'),
+              ),
+            ],
             const SizedBox(width: 10),
             OutlinedButton.icon(
               onPressed: () => showBulkTags(context),
@@ -106,11 +115,11 @@ class _ListButton extends ConsumerWidget {
 }
 
 /// The same actions in place of the navigation on a phone.
-class SelectionActions extends StatelessWidget {
+class SelectionActions extends ConsumerWidget {
   const SelectionActions({super.key});
 
   @override
-  Widget build(BuildContext context) => Material(
+  Widget build(BuildContext context, WidgetRef ref) => Material(
     color: context.colors.surfaceContainerLowest,
     child: SafeArea(
       top: false,
@@ -120,6 +129,7 @@ class SelectionActions extends StatelessWidget {
           children: [
             _Action(Icons.arrow_upward, 'List', () => showListOn(context)),
             _Action(Icons.arrow_downward, 'Take down', () => takeDown(context)),
+            if (ref.watch(canRenewProvider)) _Action(Icons.autorenew, 'Renew', () => renewSelected(context)),
             _Action(Icons.label_outline, 'Tags', () => showBulkTags(context)),
           ],
         ),
