@@ -77,6 +77,9 @@ export class FacebookAdapter implements BrowserAdapter {
       await save();
       throw err;
     });
+    if (collector.unclear) {
+      throw new AdapterError('error', "Couldn't tell which of your listings are sold: Facebook's page looks different than expected.");
+    }
     return {
       listings: collector.take(),
       scanned: collector.size,

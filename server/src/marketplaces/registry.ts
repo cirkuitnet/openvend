@@ -85,9 +85,9 @@ export const facebookDescriptor = {
       'before "See more", so start with what it is, its size and its condition.',
   },
   pacing: {
-    listingsPerDay: 500,
+    listingsPerDay: 0,
     salesCheckListings: 250,
-    detailsPerDay: 100,
+    detailsPerDay: 300,
     detailsPerVisit: 10,
     photoSeconds: 15,
     delistsPerDay: 20,

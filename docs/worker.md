@@ -35,13 +35,14 @@ risk is yours to weigh.
 
 ## Copying the details
 
-"Your listings" shows only titles, prices and covers. Once the first import has reached the end of
+"Your listings" shows only titles, prices and covers. Once the first import has read
 that list, OpenVend opens each unsold listing once and copies its description, all its photos, its
 condition, and its category, brand and size where Facebook has them.
 
 - It fills in what is empty on the item. What someone wrote stays. Photos are added only while
   the item has none, or just the cover from the import.
-- It opens 10 listings per visit, spread over the day, up to 100 a day. 3,000 listings take a month.
+- It opens 10 listings per visit, spread over the day, up to 300 a day. It starts
+  with 100 on the first day and 200 on the second. 3,000 listings take about 11 days.
   The account shows how far it is and when it should be done. Later on, new listings go first.
 - Change the pace or switch it off under **Marketplaces → Settings → Copy descriptions and photos**.
   That choice appears once the account's worker is new enough.
@@ -100,10 +101,10 @@ account than reading does.
 
 | | Default |
 |---|---|
-| First import | 500 more listings a day, until the end of the list. Each visit is saved as it goes. |
+| First import | The whole list in one visit, saved as it goes |
 | Sales check | Every hour, the first 250 listings of the list |
 | Import after that | Once a day, the whole list. This also finds sales further down. |
-| Copying details | Up to 100 listings a day, 10 per visit, 15 to 45 seconds between them. Listings put up or marked sold that day count too. |
+| Copying details | Up to 300 listings a day (100 on the first day, 200 on the second), 10 per visit, 15 to 45 seconds between them. Listings put up or marked sold that day count too. |
 | New listings | At most 10 a day, evenly between 9 AM and 9 PM |
 | Marking sold | At most 20 in 24 hours, 10 minutes apart |
 | Photos | One every 15 seconds, one at a time |
@@ -112,9 +113,15 @@ account than reading does.
 Change the pace per account under **Settings**.
 
 **The first import** shows its progress under the account. Facebook doesn't tell OpenVend how many
-listings there are, so enter a rough number to get a finish date. The page can only be read from
-the top: each day's visit scrolls past what it read before, and then goes further. Asking for
-another import the same day is refused.
+listings there are, so enter a rough number to see how far along it is. The page can only be read
+from the top, so reading it in daily parts means scrolling past the same listings again and again.
+You can still choose that under **Settings → First import** while it is under way. A visit ends after
+90 minutes at the latest. If that wasn't enough, the next one is a day later, and asking for another
+before that is refused.
+
+**Only what is for sale comes in.** Listings that are sold, expired or taken down when OpenVend first
+sees them are left out, and so is one that doesn't say whether it is sold. Deleted listings aren't in
+the list at all. Delete one after it came in, and OpenVend doesn't notice: archive the item yourself.
 
 **A sale** of something below the first 250 listings is found by the daily import, so up to a day
 later. If you make imports rarer, those sales take longer to notice.

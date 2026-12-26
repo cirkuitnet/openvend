@@ -21,13 +21,13 @@ export type AdapterExecutor = 'server' | 'worker';
 
 /** Limits for marketplaces used through a browser, to keep the load on them small. */
 export interface Pacing {
-  /** The first import reads this many more listings each day until it has them all. */
+  /** The first import reads this many more listings each day until it has them all. 0: all in one visit. */
   listingsPerDay: number;
   /** A sales check reads this many listings from the top. The regular import reads them all. */
   salesCheckListings: number;
   /**
    * Open at most this many listings a day to read their details, this many per visit. Listings
-   * taken down or put up the same day count too.
+   * taken down or put up the same day count too. It starts lower and works up to this.
    */
   detailsPerDay: number;
   detailsPerVisit: number;

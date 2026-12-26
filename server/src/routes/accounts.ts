@@ -9,9 +9,7 @@ import { resolveAlerts } from '../inventory/alerts.js';
 import { NotFoundError } from '../inventory/service.js';
 import { EbayPostingSettings } from '../marketplaces/ebay/listing.js';
 import { canChooseTakeDown, takeDownOn } from '../inventory/take-down.js';
-import { ASKED_FOR, afterQuiet, finishDate, nextBatchAt, pacingOf } from '../jobs/pacing.js';
-
-const HOUR_MS = 3600_000;
+import { ASKED_FOR, afterQuiet, detailsDoneAt, finishDate, nextBatchAt, pacingOf } from '../jobs/pacing.js';
 
 const MarketplaceDto = z.object({
   id: z.string(),
@@ -36,8 +34,8 @@ const ImportRunDto = z.object({
 const AccountSettings = z.object({
   salesPollMinutes: z.number().int().min(5).max(10_080).optional(),
   importPollMinutes: z.number().int().min(0).max(10_080).optional(),
-  /** Browser marketplaces: how many more listings the first import reads each day. */
-  listingsPerDay: z.number().int().min(50).max(2000).optional(),
+  /** Browser marketplaces: how many more listings the first import reads each day. 0: all in one visit. */
+  listingsPerDay: z.number().int().min(0).max(2000).optional(),
   /** Browser marketplaces: hours, server time, without visits. Null: none. */
   quietHours: HoursDto.nullable().optional(),
   /** Put items up here. Off until someone switches it on. */
@@ -82,8 +80,8 @@ export const accountRoutes =
         .executeTakeFirstOrThrow();
       const photosLeft = Number(left);
       const importing = !a.import_finished_at;
-      // Opening listings starts after the first import.
-      const detailsLeft = !importing && details?.perDay ? details.left : 0;
+      // Opening listings starts after the first visit that imports.
+      const detailsLeft = a.last_import_at && details?.perDay ? details.left : 0;
       if (!importing && !photosLeft && !detailsLeft) return null;
       const connected = a.status === 'connected';
       const progress: ImportProgress = {
@@ -98,7 +96,7 @@ export const accountRoutes =
           photosLeft && connected ? new Date(now.getTime() + photosLeft * pacing.photoSeconds * 1000).toISOString() : null,
         detailsLeft,
         detailsRead: details?.read ?? 0,
-        detailsDoneAt: detailsLeft && connected ? new Date(now.getTime() + (detailsLeft / details!.perDay) * 24 * HOUR_MS).toISOString() : null,
+        detailsDoneAt: detailsLeft && connected ? detailsDoneAt(detailsLeft, details!.perDay, details!.first, now).toISOString() : null,
         detailsRunning: details?.running ?? false,
       };
       if (!importing || !connected) return progress;

@@ -151,7 +151,22 @@ describe('taking listings down', () => {
 });
 
 describe('the first import', () => {
-  it('goes a batch further each day, shows when it will be done, and then reads everything', async () => {
+  it('reads everything in one visit, and takes in only what is for sale', async () => {
+    await scheduler.tick();
+    const job = (await claim()).body;
+    expect(job.payload.maxListings).toBeUndefined();
+    expect((await shown()).importProgress).toMatchObject({ importing: true, running: true, listingsPerDay: 0, finishAt: null });
+    const [up, ...others] = listings(0, 4);
+    const gone = others.map((l, i) => ({ ...l, status: ['sold', 'ended', 'unknown'][i] }));
+    await post(`/worker/jobs/${job.id}/complete`, { result: { listings: [up, ...gone], scanned: 4, reachedEnd: true, complete: false } });
+    expect(await t.db.selectFrom('listing').select('external_id').execute()).toEqual([{ external_id: 'L0' }]);
+    expect(await t.db.selectFrom('item').select('id').execute()).toHaveLength(1);
+    expect(await t.db.selectFrom('sale_event').select('id').where('account_id', '=', accountId).execute()).toEqual([]);
+    expect((await account()).import_finished_at).not.toBeNull();
+  });
+
+  it('can go a batch further each day, shows when it will be done, and then reads everything', async () => {
+    await set({ settings: JSON.stringify({ quietHours: null, listingsPerDay: 500 }) });
     await scheduler.tick();
     await app.inject({ method: 'PATCH', url: `/api/accounts/${accountId}`, headers: user, payload: { listingEstimate: 1200 } });
     const job = (await claim()).body;
@@ -176,7 +191,7 @@ describe('the first import', () => {
     expect((await claim()).status).toBe(204);
 
     // Tomorrow, even if regular imports are off.
-    await set({ last_import_at: new Date(Date.now() - 21 * HOUR), settings: JSON.stringify({ quietHours: null, importPollMinutes: 0 }) });
+    await set({ last_import_at: new Date(Date.now() - 21 * HOUR), settings: JSON.stringify({ quietHours: null, listingsPerDay: 500, importPollMinutes: 0 }) });
     await t.db.updateTable('job').set({ created_at: new Date(Date.now() - 21 * HOUR) } as object).where('type', '=', 'import_listings').execute();
     await scheduler.tick();
     const second = (await claim()).body;
@@ -193,6 +208,7 @@ describe('the first import', () => {
   });
 
   it('keeps what it has when Facebook objects, and finishes the same batch after someone resumes', async () => {
+    await set({ settings: JSON.stringify({ quietHours: null, listingsPerDay: 500 }) });
     await scheduler.tick();
     const job = (await claim()).body;
     await post(`/worker/jobs/${job.id}/progress`, { listings: listings(0, 50), scanned: 300 });

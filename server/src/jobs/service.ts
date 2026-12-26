@@ -75,8 +75,10 @@ export class JobService {
         .execute();
       payload = { ...payload, accountId: job.account_id, knownExternalIds: known.map((k) => k.external_id) };
       if (pacing && !account.import_finished_at) {
-        // A retry keeps its limit: it finishes today's batch rather than starting another.
-        payload = { ...payload, maxListings: job.payload.maxListings ?? account.import_scanned + pacing.listingsPerDay };
+        if (pacing.listingsPerDay) {
+          // A retry keeps its limit: it finishes today's batch rather than starting another.
+          payload = { ...payload, maxListings: job.payload.maxListings ?? account.import_scanned + pacing.listingsPerDay };
+        }
         if (!account.import_started_at) {
           await this.db.updateTable('marketplace_account').set({ import_started_at: new Date() }).where('id', '=', account.id).execute();
         }

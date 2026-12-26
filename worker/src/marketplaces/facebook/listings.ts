@@ -4,6 +4,8 @@ import { type Json, PageData, imageOf, isObject } from './page-data.js';
 /** Collects the seller's listings, as summed up on "Your listings". */
 export class ListingCollector extends PageData {
   private readonly found = new Map<string, ExternalListingInput>();
+  /** What the pieces of each listing said about its state. One that leaves something out doesn't take it back. */
+  private readonly states = new Map<string, Json>();
   /** Listings that changed since they were last taken, and when. */
   private readonly changed = new Map<string, number>();
 
@@ -25,13 +27,25 @@ export class ListingCollector extends PageData {
 
   /**
    * Listings found or changed since the last call. Leaves out those from the last `settleMs`:
-   * a listing arrives in pieces, and the rest may be on its way.
+   * a listing arrives in pieces, and the rest may be on its way. Also leaves out those that
+   * didn't say whether they are sold, so that a sold one never passes for one that is up.
    */
   take(settleMs = 0): ExternalListingInput[] {
     const before = Date.now() - settleMs;
-    const ids = [...this.changed].filter(([, at]) => at <= before).map(([id]) => id);
+    const ids = [...this.changed].filter(([id, at]) => at <= before && this.saysIfSold(id)).map(([id]) => id);
     for (const id of ids) this.changed.delete(id);
     return ids.map((id) => this.found.get(id)!);
+  }
+
+  /** Whether a listing said if it is sold, or is a draft. */
+  private saysIfSold(id: string): boolean {
+    const { is_sold: sold, is_draft: draft } = this.states.get(id) ?? {};
+    return typeof sold === 'boolean' || draft === true;
+  }
+
+  /** There are listings, but none says whether it is sold: Facebook changed its data. */
+  get unclear(): boolean {
+    return this.found.size > 0 && ![...this.found.keys()].some((id) => this.saysIfSold(id));
   }
 
   /** `take` again what couldn't be saved. */
@@ -47,10 +61,13 @@ export class ListingCollector extends PageData {
     if (typeof o.id !== 'string' || !/^\d+$/.test(o.id)) return;
     if (!('marketplace_listing_title' in o || 'is_sold' in o || 'listing_price' in o)) return;
     const prev = this.found.get(o.id);
+    const state = this.states.get(o.id) ?? {};
+    for (const key of STATE) if (typeof o[key] === 'boolean') state[key] = o[key];
+    this.states.set(o.id, state);
     const title = typeof o.marketplace_listing_title === 'string' ? o.marketplace_listing_title : prev?.title;
     // The same listing shows up in pieces; a piece without a title is no use on its own.
     if (!title) return;
-    const status = statusOf(o);
+    const status = statusOf(state);
     const price = priceOf(o) ?? prev?.price;
     const photo = imageOf(o.primary_listing_photo);
     const next: ExternalListingInput = {
@@ -66,6 +83,8 @@ export class ListingCollector extends PageData {
     this.changed.set(o.id, Date.now());
   }
 }
+
+const STATE = ['is_sold', 'is_draft', 'is_pending', 'is_live'] as const;
 
 function statusOf(o: Json): ListingStatus {
   if (o.is_sold === true) return 'sold';

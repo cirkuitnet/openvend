@@ -1620,7 +1620,7 @@ void main() {
     expect(find.text('Import listings'), findsNothing);
     expect(find.byType(LinearProgressIndicator), findsNothing);
 
-    await t.tap(find.text('Add a total for a time estimate'));
+    await t.tap(find.text('Add a total to see how far it is'));
     await t.pumpAndSettle();
     await enter(t, 'Listings on Facebook', '3,000');
     server

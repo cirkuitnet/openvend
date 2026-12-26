@@ -47,6 +47,27 @@ export function afterQuiet(quiet: Pacing['quietHours'] | null, at: Date): Date {
   return end;
 }
 
+/** The first day of opening listings goes up to this many, the second twice that, and so on up to the account's limit. */
+const FIRST_DETAILS = 100;
+
+/** How many listings may be opened on the day `now` is in, given when the first one was. */
+export function detailsToday(perDay: number, first: Date | null, now = new Date()): number {
+  const day = first ? Math.floor((now.getTime() - first.getTime()) / DAY_MS) : 0;
+  return Math.min(perDay, FIRST_DETAILS * (day + 1));
+}
+
+/** When `left` more listings should have been opened. */
+export function detailsDoneAt(left: number, perDay: number, first: Date | null, now = new Date()): Date {
+  let days = 0;
+  for (let at = now; left > 0; at = new Date(at.getTime() + DAY_MS)) {
+    const today = detailsToday(perDay, first ?? now, at);
+    if (today === perDay) return new Date(now.getTime() + (days + left / perDay) * DAY_MS);
+    days += Math.min(1, left / today);
+    left -= today;
+  }
+  return new Date(now.getTime() + days * DAY_MS);
+}
+
 /** Time from one visit that reads details to the next, to spread them over the hours that aren't quiet. */
 export function detailsEveryMs(p: Pick<Pacing, 'detailsPerDay' | 'detailsPerVisit'> & { quietHours: Pacing['quietHours'] | null }): number {
   const quiet = p.quietHours ? (p.quietHours.to - p.quietHours.from + 24) % 24 : 0;
@@ -66,7 +87,8 @@ export function nextBatchAt(account: PacedAccount, now = new Date()): Date | nul
  */
 export function finishDate(account: PacedAccount, perDay: number, next: Date, target: number): Date | null {
   const total = account.listing_estimate;
-  if (total === null || total <= account.import_scanned) return null;
+  // In one visit it takes less than an hour, too short to foretell from here.
+  if (!perDay || total === null || total <= account.import_scanned) return null;
   const batchesAfter = Math.max(0, Math.ceil((total - target) / perDay));
   return new Date(next.getTime() + batchesAfter * DAY_MS);
 }

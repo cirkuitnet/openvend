@@ -2,7 +2,7 @@ import { AdapterError, type ExternalListing, type ListingDetails, type ReadDetai
 import { sql } from 'kysely';
 import { type Database, json } from '../db/index.js';
 import type { Account, Job } from '../db/schema.js';
-import { detailsEveryMs, pacingOf } from '../jobs/pacing.js';
+import { detailsEveryMs, detailsToday, pacingOf } from '../jobs/pacing.js';
 import type { JobQueue } from '../jobs/queue.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import type { InventoryService } from './service.js';
@@ -39,11 +39,12 @@ export class DetailsService {
   }
 
   /** How far along it is. Null where the marketplace or the account's worker can't do it. */
-  async progress(account: Account): Promise<{ perDay: number; left: number; read: number; running: boolean } | null> {
+  async progress(account: Account): Promise<{ perDay: number; first: Date | null; left: number; read: number; running: boolean } | null> {
     const pacing = pacingOf(this.registry.get(account.marketplace), account);
     if (!pacing || !this.registry.supports(account.marketplace, 'read_details')) return null;
     if (!(await workerCan(this.db, account, 'read_details'))) return null;
-    const [left, read, running] = await Promise.all([
+    const [first, left, read, running] = await Promise.all([
+      this.firstOpened(account.id),
       this.wanted(account.id).select((eb) => eb.fn.countAll<string>().as('n')).executeTakeFirstOrThrow(),
       this.db
         .selectFrom('listing')
@@ -61,7 +62,7 @@ export class DetailsService {
         .where('status', '=', 'running')
         .executeTakeFirst(),
     ]);
-    return { perDay: pacing.detailsPerDay, left: Number(left.n), read: Number(read.n), running: !!running };
+    return { perDay: pacing.detailsPerDay, first, left: Number(left.n), read: Number(read.n), running: !!running };
   }
 
   /** Accounts whose listings are being opened one after the other, so what an item still lacks may come. */
@@ -76,10 +77,24 @@ export class DetailsService {
     return out;
   }
 
+  /** When the account's first listing was opened. */
+  private async firstOpened(accountId: string): Promise<Date | null> {
+    const row = await this.db
+      .selectFrom('listing')
+      .select('details_read_at')
+      .where('account_id', '=', accountId)
+      .where('details_read_at', 'is not', null)
+      .orderBy('details_read_at')
+      .limit(1)
+      .executeTakeFirst();
+    return row?.details_read_at ?? null;
+  }
+
   /** The listings to open now, within what is left of the day's limit. */
   private async batch(account: Account, now: Date): Promise<string[]> {
     const pacing = pacingOf(this.registry.get(account.marketplace), account);
     if (!pacing) return [];
+    const today = detailsToday(pacing.detailsPerDay, await this.firstOpened(account.id), now);
     const since = new Date(now.getTime() - 24 * 3600_000);
     // Other visits to single listings use up the same allowance. Not the other way round: taking
     // down what sold can't wait.
@@ -88,7 +103,7 @@ export class DetailsService {
         + (SELECT count(*) FROM job WHERE account_id = ${account.id} AND type IN ('delist', 'post_listing')
             AND attempts > 0 AND updated_at > ${since}) AS n
     `.execute(this.db);
-    const limit = Math.min(pacing.detailsPerVisit, pacing.detailsPerDay - Number(rows[0]!.n));
+    const limit = Math.min(pacing.detailsPerVisit, today - Number(rows[0]!.n));
     if (limit <= 0) return [];
     // New ones first, so that they don't wait for a long backlog.
     const listings = await this.wanted(account.id)
@@ -102,10 +117,11 @@ export class DetailsService {
     return listings.map((l) => l.external_id);
   }
 
-  /** Queue the next visit if its time has come. After the first import: one long read at a time. */
+  /** Queue the next visit if its time has come. Not before a first visit has read the list. */
   async visitNext(account: Account, now = new Date()): Promise<boolean> {
     const pacing = pacingOf(this.registry.get(account.marketplace), account);
-    if (!pacing?.detailsPerDay || !account.import_finished_at || !this.registry.supports(account.marketplace, 'read_details')) return false;
+    if (!pacing?.detailsPerDay || !account.last_import_at || !this.registry.supports(account.marketplace, 'read_details')) return false;
+    const today = detailsToday(pacing.detailsPerDay, await this.firstOpened(account.id), now);
     const last = await this.db
       .selectFrom('job')
       .select(['created_at', 'status', 'error'])
@@ -117,7 +133,7 @@ export class DetailsService {
     if (last) {
       // When it went wrong, more of the same won't help soon.
       const failed = last.status === 'failed' && last.error?.code === 'error';
-      if (now.getTime() - last.created_at.getTime() < (failed ? RETRY_MS : detailsEveryMs(pacing))) return false;
+      if (now.getTime() - last.created_at.getTime() < (failed ? RETRY_MS : detailsEveryMs({ ...pacing, detailsPerDay: today }))) return false;
     }
     if (!(await this.batch(account, now)).length || !(await workerCan(this.db, account, 'read_details'))) return false;
     const { created } = await this.queue.enqueue({

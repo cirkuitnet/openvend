@@ -11,8 +11,8 @@ import '../widgets/info_tip.dart';
 
 String _count(int n) => NumberFormat.decimalPattern().format(n);
 
-/// How far along the first import of an account is. It takes days when there are thousands of
-/// listings, because OpenVend goes easy on marketplaces without an API.
+/// How far along the first import of an account is. Copying the details takes days when there are
+/// thousands of listings, because OpenVend goes easy on marketplaces without an API.
 class ImportProgressView extends StatelessWidget {
   const ImportProgressView(this.account, this.progress, {super.key});
   final Account account;
@@ -45,7 +45,7 @@ class ImportProgressView extends StatelessWidget {
             TextButton(
               style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
               onPressed: () => showDialog<void>(context: context, builder: (_) => _EstimateDialog(account)),
-              child: Text(total == null ? 'Add a total for a time estimate' : 'Change the total'),
+              child: Text(total == null ? 'Add a total to see how far it is' : 'Change the total'),
             ),
           ],
           if (p.detailsLeft > 0) ...[
@@ -75,12 +75,13 @@ class ImportProgressView extends StatelessWidget {
   static String _when(AccountImportProgress p, bool paused) {
     if (paused) return 'Stopped with the account. It goes on from here once the account is back.';
     final done = p.finishAt == null ? null : 'Done ${dayFromNow(p.finishAt!)}';
-    final pace = 'up to ${_count(p.listingsPerDay)} more a day';
-    if (p.running) return ['Reading now', ?done, pace].join(', ');
+    // 0: all in one visit.
+    final pace = p.listingsPerDay == 0 ? null : 'up to ${_count(p.listingsPerDay)} more a day';
+    if (p.running) return ['Reading now', ?done, ?pace].join(', ');
     final next = p.nextAt;
     return [
       ?done,
-      pace,
+      ?pace,
       if (next != null) 'next ${_soon(next) ? 'any minute' : dateTime(next)}',
     ].join(', ').replaceFirstMapped(RegExp('^[a-z]'), (m) => m[0]!.toUpperCase());
   }

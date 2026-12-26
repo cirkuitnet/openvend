@@ -16,6 +16,21 @@ describe('Facebook page data', () => {
     ]);
   });
 
+  it('never passes a sold listing for one that is up, whatever order the pieces come in', () => {
+    const c = new ListingCollector();
+    c.addJson('{"id":"1","marketplace_listing_title":"Lamp","is_live":true}');
+    // It didn't say yet whether it is sold.
+    expect(c.take()).toEqual([]);
+    expect(c.unclear).toBe(true);
+    c.addJson('{"id":"1","is_sold":true}');
+    c.addJson('{"id":"1","marketplace_listing_title":"Lamp","is_live":true}');
+    expect(c.take()).toMatchObject([{ externalId: '1', status: 'sold' }]);
+    expect(c.unclear).toBe(false);
+    // Put up again.
+    c.addJson('{"id":"1","is_sold":false}');
+    expect(c.take()).toMatchObject([{ status: 'active' }]);
+  });
+
   it('reads prices only when sure of them', () => {
     expect(parseDollars('Free')?.amountCents).toBe(0);
     expect(parseDollars('$1,234.50')?.amountCents).toBe(123_450);

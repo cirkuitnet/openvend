@@ -84,7 +84,7 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
   int get _salesBefore => _setting('salesPollMinutes') ?? widget.marketplace?.salesPollMinutes.toInt() ?? 10;
   late int _sales = _salesBefore;
   late int _import = _setting('importPollMinutes') ?? widget.marketplace?.importPollMinutes.toInt() ?? 360;
-  late int _importPerDay = _setting('listingsPerDay') ?? 500;
+  late int _importPerDay = _setting('listingsPerDay') ?? 0;
   bool get _wasQuiet =>
       !widget.account.settings.containsKey('quietHours') || widget.account.settings['quietHours'] != null;
   late bool _quiet = _wasQuiet;
@@ -265,6 +265,8 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
     void Function(int) set, {
     String? help,
   }) => _choice(label, value, {...options, value}.toList()..sort(), describe, set, help: help);
+
+  static String _firstImport(int n) => n == 0 ? 'All at once' : _upTo(n);
 
   static String _upTo(int n) => n == 0 ? 'Off' : 'Up to $n a day';
 
@@ -502,12 +504,12 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                 _number('Import listings', _import, [0, 360, 720, 1440, 10080], _every, (v) => _import = v),
                 if (!_api) ...[
                   if (widget.account.importProgress?.importing ?? false)
-                    _number('First import', _importPerDay, [250, 500, 1000], _upTo, (v) => _importPerDay = v),
+                    _number('First import', _importPerDay, [0, 250, 500, 1000], _firstImport, (v) => _importPerDay = v),
                   if (_detailsPerDay case final perDay?)
                     _number(
                       'Copy descriptions and photos',
                       perDay,
-                      [0, 50, 100, 200],
+                      [0, 50, 100, 200, 300],
                       _upTo,
                       (v) => _detailsPerDay = v,
                     ),

@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import type { Services } from '../src/app.js';
 import { hashToken } from '../src/lib/crypto.js';
-import { detailsEveryMs } from '../src/jobs/pacing.js';
+import { detailsDoneAt, detailsEveryMs, detailsToday } from '../src/jobs/pacing.js';
 import type { Scheduler } from '../src/jobs/scheduler.js';
 import { FetchMock, type TestDb, createTestDb, seedFacebookAccount, testApp, testServices } from './helpers.js';
 
@@ -76,6 +76,19 @@ it('spreads visits over the day', () => {
   expect(detailsEveryMs({ ...p, quietHours: null })).toBe(2.4 * HOUR);
 });
 
+it('starts with 100 a day and works up to the limit', () => {
+  const now = new Date();
+  const ago = (days: number) => new Date(now.getTime() - days * 24 * HOUR);
+  expect([null, ago(0.5), ago(1), ago(2), ago(9)].map((first) => detailsToday(300, first, now))).toEqual([100, 100, 200, 300, 300]);
+  expect(detailsToday(50, null, now)).toBe(50);
+  const days = (left: number, perDay: number, first: Date | null) => (detailsDoneAt(left, perDay, first, now).getTime() - now.getTime()) / (24 * HOUR);
+  // 100 + 200 + 9 × 300
+  expect(days(3000, 300, null)).toBeCloseTo(11);
+  expect(days(150, 300, null)).toBeCloseTo(1.25);
+  expect(days(3000, 300, ago(5))).toBeCloseTo(10);
+  expect(days(25, 50, null)).toBeCloseTo(0.5);
+});
+
 it('does nothing with a worker that is too old for it', async () => {
   await list(['A']);
   await claim('import_listings', 'check_sales');
@@ -84,13 +97,14 @@ it('does nothing with a worker that is too old for it', async () => {
   expect(await shown()).toMatchObject({ detailsPerDay: null, importProgress: { detailsLeft: 0 } });
 });
 
-it('waits for the first import, then opens a few at a time up to the day’s limit, and shows how far it is', async () => {
+it('waits for the first visit to read the list, then opens a few at a time up to the day’s limit, and shows how far it is', async () => {
   await visit();
   await set({ settings: JSON.stringify({ quietHours: null, detailsPerDay: 25 }) });
-  await list(ids(0, 40), false);
   await scheduler.tick();
   expect(await visit()).toBeNull();
-  await list([]);
+  // Not at the end of the list yet, but there is enough to begin with.
+  await list(ids(0, 40), false);
+  expect((await shown()).importProgress).toMatchObject({ importing: true, detailsLeft: 40 });
   const seen: string[] = [];
   const round = async () => {
     await scheduler.tick();
@@ -102,6 +116,7 @@ it('waits for the first import, then opens a few at a time up to the day’s lim
   };
   expect(await round()).toBe(10);
   expect((await shown()).detailsPerDay).toBe(25);
+  await list([]);
   const { importProgress } = await shown();
   expect(importProgress).toMatchObject({ importing: false, detailsLeft: 30, detailsRead: 10, detailsRunning: false });
   expect(Math.round((Date.parse(importProgress.detailsDoneAt) - Date.now()) / HOUR)).toBe(29);
