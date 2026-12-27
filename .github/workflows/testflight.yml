@@ -4,6 +4,12 @@ name: testflight
 # The secrets are described in app/README.md, under "iPhone".
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Kind of Mac. Pick another when GitHub is short of one.
+        type: choice
+        options: [macos-26, macos-26-intel]
+        default: macos-26
 
 permissions:
   contents: read
@@ -13,7 +19,7 @@ concurrency: testflight
 jobs:
   upload:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
     environment: testflight
     steps:
