@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/open_vend_api.dart';
@@ -58,7 +59,7 @@ Future<String> findServer(Ref ref, String url) async {
   const notOpenVend = UserError('Something answered at that address, but it is not OpenVend. Check the port too.');
   final dio = _newDio(ref, url);
   try {
-    final res = await dio.get<Object?>('/api/auth/status');
+    final res = await _whenAllowed(() => dio.get<Object?>('/api/auth/status'));
     if (res.data case {'setupRequired': bool _}) return res.realUri.origin;
     throw notOpenVend;
   } on DioException catch (e) {
@@ -66,6 +67,20 @@ Future<String> findServer(Ref ref, String url) async {
     rethrow;
   } finally {
     dio.close();
+  }
+}
+
+/// The first time the app connects to something at home, iOS asks whether it may, and fails the
+/// connection without waiting for the answer. So keep trying while the question is on the screen.
+Future<T> _whenAllowed<T>(Future<T> Function() request) async {
+  for (var tries = 0; ; tries++) {
+    try {
+      return await request();
+    } on DioException catch (e) {
+      final maybeAsking = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS && isNoRoute(e);
+      if (!maybeAsking || tries == 15) rethrow;
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
   }
 }
 

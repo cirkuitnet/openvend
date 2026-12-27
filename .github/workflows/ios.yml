@@ -1,0 +1,50 @@
+name: ios
+
+# Keeps the iPhone app building and starting. Unsigned, so not for installing: see testflight.yml.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'app/**'
+      - '!app/android/**'
+      - '!**/*.md'
+      - '.github/workflows/ios.yml'
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.4 # Keep in step with server/Dockerfile.
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+        working-directory: app
+      - run: flutter build ios --release --no-codesign
+        working-directory: app
+      - run: flutter build ios --simulator --debug
+        working-directory: app
+      - name: It starts
+        run: |
+          phone=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl boot "$phone"
+          xcrun simctl bootstatus "$phone"
+          xcrun simctl install "$phone" build/ios/iphonesimulator/Runner.app
+          pid=$(xcrun simctl launch "$phone" io.github.cirkuitnet.openvend | awk '{print $2}')
+          sleep 30
+          xcrun simctl io "$phone" screenshot start.png
+          kill -0 "$pid"
+        working-directory: app
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: start
+          path: app/start.png
+          retention-days: 7

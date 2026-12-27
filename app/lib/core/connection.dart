@@ -10,7 +10,9 @@ typedef Connection = ({String url, String? token});
 
 const _configuredUrl = String.fromEnvironment('OPENVEND_URL');
 const _key = 'connection';
-const _storage = FlutterSecureStorage();
+
+/// Not in backups that go to another phone. (Android's key never leaves the phone.)
+const _storage = FlutterSecureStorage(iOptions: IOSOptions(accessibility: KeychainAccessibility.unlocked_this_device));
 
 /// In the browser, the server that served this page. On a phone, what was saved last time.
 Future<Connection?> loadConnection() async {

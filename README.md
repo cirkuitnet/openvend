@@ -23,7 +23,7 @@ List an item once and track it across eBay, Facebook Marketplace, Poshmark, Vint
 | Finding dark or blurry photos and likely duplicate items | Working |
 | Optional AI features: listings from photos, text for each marketplace, search in your own words, with OpenAI, Claude or your own model | Working with a self-hosted model. OpenAI and Claude tested against a stand-in only. Setup: [docs/ai.md](docs/ai.md) |
 | Android app (same code) | First test build, home network only |
-| iPhone app (same code) | Not started |
+| iPhone app (same code) | In testing |
 | Poshmark, Vinted, ... | Not started |
 
 ## Repository

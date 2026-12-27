@@ -1,7 +1,7 @@
 # OpenVend app
 
-The Flutter app. The server serves its web build at `/`. The iPhone and Android apps will
-come from the same code. The web and Android apps work; iOS isn't set up yet.
+The Flutter app. The server serves its web build at `/`. The iPhone and Android
+apps come from the same code.
 
 ## Develop
 
@@ -43,8 +43,30 @@ keyPassword=...
 
 Without that file the build uses the machine's debug key.
 
+## iPhone
+
+Needs a Mac with Xcode 26 or later. To try it in the simulator: `flutter run`.
+
+`.github/workflows/testflight.yml` builds a signed app on GitHub's Macs and sends it to TestFlight,
+so no Mac is needed for that. Start it by hand under Actions. It reads these secrets from the
+`testflight` environment, which should allow the `main` branch only:
+
+| Secret | What |
+| --- | --- |
+| `IOS_CERTIFICATE` | Apple Distribution certificate with its private key, a `.p12` file in base64 |
+| `IOS_CERTIFICATE_PASSWORD` | The password of that file |
+| `IOS_PROFILE` | App Store provisioning profile, a `.mobileprovision` file in base64 |
+| `APP_STORE_CONNECT_KEY` | App Store Connect API key (App Manager), the text of the `.p8` file |
+| `APP_STORE_CONNECT_KEY_ID` | Its key ID |
+| `APP_STORE_CONNECT_ISSUER_ID` | The issuer ID above the list of keys |
+
+The certificate and the profile last a year. To sign on your own Mac instead, put the build
+settings in `ios/Flutter/Signing.xcconfig` (ignored by git).
+
+## Server address
+
 On first start the app asks for the server's address. It keeps the address and the session token
-in encrypted storage. An address without `http://` or `https://` means HTTP on a home network
+in encrypted storage. iOS also asks whether the app may use your home network. An address without `http://` or `https://` means HTTP on a home network
 (like `192.168.1.20:2290`) and HTTPS anywhere else.
 
 ## Layout

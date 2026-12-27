@@ -1,0 +1,3 @@
+#include "Generated.xcconfig"
+// How to sign a release. See "iPhone" in app/README.md.
+#include? "Signing.xcconfig"

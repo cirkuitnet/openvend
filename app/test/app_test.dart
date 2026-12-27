@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show OSError, SocketException;
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:crypto/crypto.dart';
@@ -1692,6 +1693,33 @@ void main() {
       expect(find.textContaining('it is not OpenVend'), findsOneWidget);
       expect(await loadConnection(), null);
     });
+
+    testWidgets('waits on an iPhone while iOS asks whether the app may use the home network', (t) async {
+      var refused = 3;
+      server.routes['GET /api/auth/status'] = (_) => refused-- > 0
+          ? throw const SocketException('Connection failed', osError: OSError('No route to host', 65))
+          : (200, {'setupRequired': true});
+      await t.pumpApp(server, size: phone, connection: null);
+      await enter(t, 'Server address', '192.168.1.20:2290');
+      await t.tap(find.text('Connect'));
+      for (var second = 0; second < 5; second++) {
+        await t.pump(const Duration(seconds: 1));
+      }
+      await t.pumpAndSettle();
+      expect(await loadConnection(), (url: 'http://192.168.1.20:2290', token: null));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    testWidgets('says where to allow the home network on an iPhone', (t) async {
+      server.routes['GET /api/auth/status'] = (_) =>
+          throw const SocketException('Connection failed', osError: OSError('No route to host', 65));
+      await t.pumpApp(server, size: phone, connection: null);
+      await enter(t, 'Server address', '192.168.1.20:2290');
+      await t.tap(find.text('Connect'));
+      await t.pump(const Duration(seconds: 20));
+      await t.pumpAndSettle(const Duration(seconds: 1));
+      expect(find.textContaining('Local Network'), findsOneWidget);
+      expect(await loadConnection(), null);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
     testWidgets("never sends one server's token to another", (t) async {
       server.on('GET /api/auth/status', {'message': 'down'}, status: 502);
