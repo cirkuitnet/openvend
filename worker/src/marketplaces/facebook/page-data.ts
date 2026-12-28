@@ -16,8 +16,8 @@ export abstract class PageData {
   /** Set when Facebook refuses to go on. */
   objection: string | null = null;
 
-  /** Called for every object in the data. */
-  protected abstract add(o: Json): void;
+  /** Called for every object in the data, with the name of the field it is in. */
+  protected abstract add(o: Json, field: string): void;
 
   /** Returns a function that stops listening. */
   listen(page: Page): () => void {
@@ -52,15 +52,15 @@ export abstract class PageData {
     }
   }
 
-  private walk(node: unknown): void {
+  private walk(node: unknown, field = ''): void {
     if (Array.isArray(node)) {
-      for (const n of node) this.walk(n);
+      for (const n of node) this.walk(n, field);
       return;
     }
     if (!isObject(node)) return;
     if (node.code === RATE_LIMITED || node.error === RATE_LIMITED) this.objection = 'too many requests';
-    this.add(node);
-    for (const v of Object.values(node)) this.walk(v);
+    this.add(node, field);
+    for (const [k, v] of Object.entries(node)) this.walk(v, k);
   }
 }
 

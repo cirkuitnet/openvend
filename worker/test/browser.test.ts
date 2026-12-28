@@ -33,6 +33,7 @@ beforeEach(() => {
   fb.emptyText = true;
   fb.user = '1000123';
   fb.onMore = null;
+  fb.scrollsInside = fb.saysMore = false;
   fb.onSold = fb.onRenew = null;
   fb.renewed.length = fb.relisted.length = 0;
   fb.sellingPage = null;
@@ -178,6 +179,31 @@ describe('an account with many listings', () => {
 
     const all = await importing({});
     expect(all).toMatchObject({ scanned: 400, reachedEnd: true, complete: false });
+  });
+
+  it('reads a list that scrolls inside the page', async () => {
+    fb.scrollsInside = true;
+    expect(await importing({})).toMatchObject({ scanned: 400, reachedEnd: true });
+  });
+
+  it.each([false, true])('never takes a list that stopped loading for all of it (inside the page: %s)', async (inside) => {
+    fb.scrollsInside = inside;
+    fb.saysMore = true;
+    expect(await importing({})).toMatchObject({ scanned: 400, reachedEnd: true });
+    fb.onMore = (from) => (from >= 60 ? '{}' : undefined);
+    const saved = new Set<string>();
+    const report: PageContext['report'] = async (part) => {
+      for (const l of part) saved.add(l.externalId);
+      return true;
+    };
+    await expect(importing({ report })).rejects.toMatchObject({ code: 'error', message: expect.stringContaining('after the first 60') });
+    expect(saved.size).toBe(60);
+    // Nor for a check of everything, unless it found a sale.
+    const check = (ids: string[]) =>
+      run((ctx) => adapter.checkSales(ctx, { accountId: account, since: new Date().toISOString(), activeExternalIds: ids }));
+    await expect(check(['390'])).rejects.toMatchObject({ code: 'transient' });
+    fb.listings[4]!.is_sold = true;
+    expect((await check(['5', '390'])).statusUpdates).toEqual([{ externalId: '5', status: 'sold' }]);
   });
 
   it('reads no further than a sales check needs', async () => {

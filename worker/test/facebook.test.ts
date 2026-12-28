@@ -48,6 +48,20 @@ describe('Facebook page data', () => {
     expect(c.listings.map((l) => l.renewal)).toEqual([{ inDays: 3, left: 4 }, { inDays: 0, left: 0 }, { inDays: 0 }, undefined]);
   });
 
+  it('knows whether there are more, going by the longest list', () => {
+    const c = new ListingCollector();
+    const node = (id: number) => ({ node: { first_listing: { id: `${id}`, marketplace_listing_title: 'x', is_sold: false } } });
+    const list = (from: number, n: number, page_info?: object) => ({ edges: Array.from({ length: n }, (_, i) => node(from + i)), page_info });
+    c.addJson(JSON.stringify({ friends: { edges: [{ node: { id: '1' } }], page_info: { has_next_page: true } } }));
+    expect(c.more).toBe(null);
+    c.addJson(JSON.stringify({ viewer: { sets: list(1, 10), hints: list(1, 3, { has_next_page: false }) } }));
+    expect(c.more).toBe(null);
+    c.addGraphql(JSON.stringify({ label: 'x$defer$page_info', path: ['viewer', 'sets'], data: { page_info: { has_next_page: true } } }));
+    expect(c.more).toBe(true);
+    c.addJson(JSON.stringify({ viewer: { sets: { edges: [], page_info: { has_next_page: false } } } }));
+    expect(c.more).toBe(false);
+  });
+
   it('reads prices only when sure of them', () => {
     expect(parseDollars('Free')?.amountCents).toBe(0);
     expect(parseDollars('$1,234.50')?.amountCents).toBe(123_450);

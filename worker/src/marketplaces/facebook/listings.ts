@@ -8,6 +8,8 @@ export class ListingCollector extends PageData {
   private readonly states = new Map<string, Json>();
   /** Listings that changed since they were last taken, and when. */
   private readonly changed = new Map<string, number>();
+  /** Lists that listings came in, by field name: how many entries so far, and whether there are more. */
+  private readonly lists = new Map<string, { entries: number; more: boolean | null }>();
 
   constructor(private readonly linkOrigin = 'https://www.facebook.com') {
     super();
@@ -15,6 +17,11 @@ export class ListingCollector extends PageData {
 
   get size(): number {
     return this.found.size;
+  }
+
+  /** Whether Facebook says there are more to load. Null if it doesn't say. The longest list counts: others may show a few of them. */
+  get more(): boolean | null {
+    return [...this.lists.values()].sort((a, b) => b.entries - a.entries)[0]?.more ?? null;
   }
 
   has(externalId: string): boolean {
@@ -57,9 +64,10 @@ export class ListingCollector extends PageData {
     return [...this.found.values()];
   }
 
-  protected add(o: Json): void {
+  protected add(o: Json, field: string): void {
+    this.addList(o, field);
     if (typeof o.id !== 'string' || !/^\d+$/.test(o.id)) return;
-    if (!('marketplace_listing_title' in o || 'is_sold' in o || 'listing_price' in o)) return;
+    if (!isListing(o)) return;
     const prev = this.found.get(o.id);
     const state = this.states.get(o.id) ?? {};
     for (const key of STATE) if (typeof o[key] === 'boolean') state[key] = o[key];
@@ -83,7 +91,33 @@ export class ListingCollector extends PageData {
     this.found.set(o.id, next);
     this.changed.set(o.id, Date.now());
   }
+
+  private addList(o: Json, field: string): void {
+    // Sent on its own after the entries: `path` leads to the list.
+    if (Array.isArray(o.path) && isObject(o.data)) {
+      const more = nextPage(o.data);
+      const list = this.lists.get(String(o.path.findLast((p) => typeof p === 'string')));
+      if (list && more !== null) list.more = more;
+      return;
+    }
+    const entries = [o.edges, o.nodes].find(Array.isArray);
+    if (!entries) return;
+    const list = this.lists.get(field);
+    const more = nextPage(o);
+    // The last page may be empty.
+    if (!list && !holdsListing(entries)) return;
+    this.lists.set(field, { entries: (list?.entries ?? 0) + entries.length, more: more ?? list?.more ?? null });
+  }
 }
+
+function nextPage(o: Json): boolean | null {
+  return isObject(o.page_info) && typeof o.page_info.has_next_page === 'boolean' ? o.page_info.has_next_page : null;
+}
+
+const isListing = (o: Json) => 'marketplace_listing_title' in o || 'is_sold' in o || 'listing_price' in o;
+
+const holdsListing = (v: unknown): boolean =>
+  Array.isArray(v) ? v.some(holdsListing) : isObject(v) && (isListing(v) || Object.values(v).some(holdsListing));
 
 const STATE = ['is_sold', 'is_draft', 'is_pending', 'is_live'] as const;
 

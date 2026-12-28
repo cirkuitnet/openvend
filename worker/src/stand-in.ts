@@ -20,6 +20,10 @@ export interface FakeFacebook {
   user: string;
   /** Listings per page: the first come with the page, the rest on scrolling down. */
   pageSize: number;
+  /** The list scrolls in a part of the page, not the page itself. */
+  scrollsInside: boolean;
+  /** Say with each page whether there are more. */
+  saysMore: boolean;
   /** Called for each further page. A string replaces the answer; a number is a status. */
   onMore: ((offset: number) => string | number | undefined) | null;
   /** What the "Mark as sold" button does, given the listing's id. By default it does that. */
@@ -191,7 +195,11 @@ const renewPage = (listings: Record<string, unknown>[]) => {
 
 /** Stands in for Facebook: password, then a code, then "Your listings" with its data in JSON. */
 export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFacebook> {
-  const fb: Omit<FakeFacebook, 'origin' | 'close'> = { posted: [], listings: [], emptyText: true, user: '1000123', pageSize: 20, onMore: null, onSold: null, onRenew: null, renewed: [], relisted: [], clicked: [], answers: [], sellingPage: null, details: {}, opened: [], published: [], form: newForm(), asked: [], onChange: null, onReset: null };
+  const part = (from: number) => ({
+    nodes: fb.listings.slice(from, from + fb.pageSize),
+    ...(fb.saysMore ? { page_info: { has_next_page: from + fb.pageSize < fb.listings.length } } : {}),
+  });
+  const fb: Omit<FakeFacebook, 'origin' | 'close'> = { posted: [], listings: [], emptyText: true, user: '1000123', pageSize: 20, scrollsInside: false, saysMore: false, onMore: null, onSold: null, onRenew: null, renewed: [], relisted: [], clicked: [], answers: [], sellingPage: null, details: {}, opened: [], published: [], form: newForm(), asked: [], onChange: null, onReset: null };
   const server: Server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://x');
     const signedIn = /xs=/.test(req.headers.cookie ?? '');
@@ -259,7 +267,7 @@ export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFa
       fb.asked.push(from);
       const instead = fb.onMore?.(from);
       if (typeof instead === 'number') return res.writeHead(instead).end();
-      return res.end(instead ?? JSON.stringify({ data: { nodes: fb.listings.slice(from, from + fb.pageSize) } }));
+      return res.end(instead ?? JSON.stringify({ data: { listings: part(from) } }));
     }
     const item = /^\/marketplace\/item\/(\d+)\/$/.exec(url.pathname)?.[1];
     if (item) {
@@ -282,8 +290,8 @@ export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFa
     if (url.pathname === '/marketplace/you/selling' && fb.sellingPage) return go(fb.sellingPage);
     if (url.pathname === '/marketplace/you/selling' || url.pathname === fb.sellingPage) {
       return page(
-        `<h1>Your listings</h1><script type="application/json">${JSON.stringify({ data: { nodes: fb.listings.slice(0, fb.pageSize) } })}</script>
-         <main></main><script>
+        `<h1>Your listings</h1><script type="application/json">${JSON.stringify({ data: { listings: part(0) } })}</script>
+         ${fb.scrollsInside ? '<style>body{height:100vh;box-sizing:border-box;overflow:hidden}main{position:fixed;inset:80px 0 0 360px;overflow-y:auto}</style>' : ''}<main></main><script>
            const main = document.querySelector('main');
            const post = (q) => fetch('/api/graphql/?' + new URLSearchParams(q), { method: 'POST' });
            const ask = () => {
@@ -320,18 +328,19 @@ export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFa
              main.append(div);
            };
            let shown = Math.min(${fb.pageSize}, ${fb.listings.length}), busy = false;
-           JSON.parse(document.querySelector('script[type="application/json"]').textContent).data.nodes.forEach(card);
-           addEventListener('scroll', async () => {
-             if (busy || shown >= ${fb.listings.length} || scrollY + innerHeight < document.body.scrollHeight - 1200) return;
+           JSON.parse(document.querySelector('script[type="application/json"]').textContent).data.listings.nodes.forEach(card);
+           const area = ${fb.scrollsInside} ? main : document.scrollingElement;
+           (${fb.scrollsInside} ? main : window).addEventListener('scroll', async () => {
+             if (busy || shown >= ${fb.listings.length} || area.scrollTop + area.clientHeight < area.scrollHeight - 1200) return;
              busy = true;
              const r = await fetch('/api/graphql/?from=' + shown, { method: 'POST' });
-             const nodes = r.ok ? (await r.json()).data?.nodes ?? [] : [];
+             const nodes = r.ok ? (await r.json()).data?.listings?.nodes ?? [] : [];
              nodes.forEach(card);
              shown += nodes.length;
              busy = false;
            });
          </script>
-         ${fb.emptyText && !fb.listings.length ? '<p>When you start selling, your listings will appear here.</p>' : ''}<div style="height:1500px"></div>`,
+         ${fb.emptyText && !fb.listings.length ? '<p>When you start selling, your listings will appear here.</p>' : ''}${fb.scrollsInside ? '' : '<div style="height:1500px"></div>'}`,
       );
     }
     if (url.pathname === '/start-over' && req.method === 'POST' && fb.onReset) {

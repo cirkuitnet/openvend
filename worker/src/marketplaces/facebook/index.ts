@@ -16,6 +16,7 @@ import {
   type RenewListingsPayload,
   type RenewListingsResultInput,
 } from '@openvend/contract';
+import { log } from '../../log.js';
 import type { BrowserAdapter, PageContext } from '../adapter.js';
 import { CREATE_ITEM, CreateForm } from './create.js';
 import { DetailsCollector } from './details.js';
@@ -38,6 +39,9 @@ const LOOKS = 3;
 
 /** After this many in a row that wouldn't renew, leave the rest for another day. */
 const MISSES = 2;
+
+/** How often to look again when nothing new shows up: at the end of the list, while there may be more, and when the page won't scroll. */
+const LOOKS_AT_END = { sure: 4, unsure: 8, stuck: 20 };
 
 const YOUR_LISTINGS = '/marketplace/you/selling';
 
@@ -69,16 +73,20 @@ export class FacebookAdapter implements BrowserAdapter {
   async importListings(ctx: PageContext, payload: ImportListingsPayload): Promise<ImportListingsResultInput> {
     const collector = new ListingCollector(this.linkOrigin);
     const save = async () => {
-      if (!ctx.report) return;
+      if (!ctx.report) return true;
       const fresh = collector.take(SETTLE_MS * this.pace);
       while (fresh.length) {
         const part = fresh.splice(0, MAX_PART);
-        if (!(await ctx.report(part, collector.size))) return collector.putBack([...part, ...fresh]);
+        if (!(await ctx.report(part, collector.size))) {
+          collector.putBack([...part, ...fresh]);
+          return false;
+        }
       }
+      return true;
     };
     const end = await this.read(ctx, collector, {
       enough: () => collector.size >= (payload.maxListings ?? Infinity),
-      everySoOften: save,
+      everySoOften: async () => void (await save()),
     }).catch(async (err: unknown) => {
       // Keep what was read before Facebook objected or someone needed the browser.
       await save();
@@ -86,6 +94,10 @@ export class FacebookAdapter implements BrowserAdapter {
     });
     if (collector.unclear) {
       throw new AdapterError('error', "Couldn't tell which of your listings are sold: Facebook's page looks different than expected.");
+    }
+    if (end === 'stuck') {
+      for (let i = 0; i < 3 && !(await save()); i++) await this.pause(5, 10, ctx.signal);
+      throw new AdapterError('error', `Facebook stopped loading your listings after the first ${collector.size}. There are more.`);
     }
     return {
       listings: collector.take(),
@@ -103,18 +115,18 @@ export class FacebookAdapter implements BrowserAdapter {
     const collector = new ListingCollector(this.linkOrigin);
     const active = new Set(payload.activeExternalIds);
     const unseen = new Set(active);
-    await this.read(ctx, collector, {
+    const end = await this.read(ctx, collector, {
       enough: () => {
         for (const id of unseen) if (collector.has(id)) unseen.delete(id);
         return !unseen.size || collector.size >= (payload.maxListings ?? Infinity);
       },
     });
-    return {
-      statusUpdates: collector.listings
-        .filter((l) => active.has(l.externalId) && l.status === 'sold')
-        .map((l) => ({ externalId: l.externalId, status: l.status })),
-      checkedUntil,
-    };
+    const statusUpdates = collector.listings
+      .filter((l) => active.has(l.externalId) && l.status === 'sold')
+      .map((l) => ({ externalId: l.externalId, status: l.status }));
+    // A sale that was found goes first. Without one, don't pass for a check of the whole list.
+    if (end === 'stuck' && !statusUpdates.length) throw stalled(collector);
+    return { statusUpdates, checkedUntil };
   }
 
   /**
@@ -128,6 +140,7 @@ export class FacebookAdapter implements BrowserAdapter {
     const end = await this.read(ctx, before, until(before));
     if (end === 'no listings') return { outcome: 'already_ended', message: 'There are no listings on Facebook' };
     const listing = before.get(externalId);
+    if (!listing && end === 'stuck') throw stalled(before);
     if (!listing) throw new AdapterError('not_found', `It isn't among the ${before.size} listings OpenVend looked through`);
     if (listing.status === 'sold') return { outcome: 'sold', message: 'It was already marked sold on Facebook' };
 
@@ -353,11 +366,12 @@ export class FacebookAdapter implements BrowserAdapter {
       const missing = wanted.some((id) => left.has(id)) ? wanted.filter((id) => left.has(id)) : done ? [] : others.slice(0, max);
       if (!missing.length) return result;
       const list = new ListingCollector(this.linkOrigin);
-      await this.read(ctx, list, { enough: () => missing.every((id) => list.has(id)) }, { fromHome: false });
+      const end = await this.read(ctx, list, { enough: () => missing.every((id) => list.has(id)) }, { fromHome: false });
       const titles = list.listings.map((l) => l.title).join('\n');
       for (const id of missing) {
         if (done >= max) break;
         const l = list.get(id);
+        if (!l && end === 'stuck') continue;
         const same = l ? list.listings.filter((o) => squash(o.title) === squash(l.title) && o.status !== 'sold') : [];
         // As with "Mark as sold", the button names the title.
         const button = page.getByRole('button', { name: new RegExp(`^Renew( listing)? ${escape(squash(l?.title ?? ''))}$`) });
@@ -371,6 +385,8 @@ export class FacebookAdapter implements BrowserAdapter {
           return answers.saysRenewed(id, Math.max(15_000 * this.pace, 1500));
         });
       }
+      // Not again by itself: some may have been renewed.
+      if (end === 'stuck' && missing.some((id) => !list.has(id))) throw stalled(list, 'error');
       return result;
     } catch (e) {
       // What was done counts, whatever came after.
@@ -397,7 +413,7 @@ export class FacebookAdapter implements BrowserAdapter {
     collector: ListingCollector,
     until: { enough(): boolean; everySoOften?(): Promise<void> },
     { fromHome = true } = {},
-  ): Promise<'end' | 'stopped' | 'no listings'> {
+  ): Promise<'end' | 'stopped' | 'stuck' | 'no listings'> {
     const { page, signal } = ctx;
     collector.listen(page);
     const check = () => this.check(ctx, collector);
@@ -417,25 +433,44 @@ export class FacebookAdapter implements BrowserAdapter {
     }
     await collector.addPage(page);
 
+    // The wheel scrolls what is under the mouse, and the list may scroll inside the page.
+    const { x, y } = await page.evaluate(() => ({ x: Math.round(innerWidth * 0.6), y: Math.round(innerHeight * 0.6) }));
+    await page.mouse.move(x, y);
+
     // At the end, the page stops growing. Look a few times: the next listings may be slow to load.
     const deadline = Date.now() + MAX_VISIT_MS;
-    let height = 0;
-    let known = 0;
+    let last = '';
     let quiet = 0;
-    for (let i = 1; quiet < 4; i++) {
+    let end: 'end' | 'stopped' | 'stuck' = 'stopped';
+    let place = await placeAt(page, x, y);
+    for (let i = 1; ; i++) {
       if (collector.size && until.enough()) break;
       if (Date.now() > deadline) break;
-      const now = await page.evaluate(() => document.body.scrollHeight);
-      quiet = now === height && collector.size === known && (await atBottom(page)) ? quiet + 1 : 0;
-      height = now;
-      known = collector.size;
-      await page.mouse.wheel(0, 500 + Math.random() * 500);
+      place = await placeAt(page, x, y);
+      const now = `${place.height} ${place.top} ${collector.size}`;
+      quiet = now === last ? quiet + 1 : 0;
+      last = now;
+      const looks = collector.more === false ? LOOKS_AT_END.sure : place.atBottom ? LOOKS_AT_END.unsure : LOOKS_AT_END.stuck;
+      if (quiet >= looks) {
+        end = collector.more === false || (collector.more === null && place.atBottom && !place.covered) ? 'end' : 'stuck';
+        break;
+      }
+      const step = 500 + Math.random() * 500;
+      if (quiet > 1) {
+        // Up a little and down again: some pages only load more when they are scrolled.
+        await page.mouse.wheel(0, -step);
+        await this.pause(0.5, 1, signal);
+        await page.mouse.wheel(0, step);
+      }
+      await page.mouse.wheel(0, step);
       await (quiet ? this.pause(3, 6, signal) : this.pause(1.5, 3.5, signal));
       if (collector.objection || isInterrupted(page.url())) await check();
       if (i % 5 === 0) await until.everySoOften?.();
       // Reads the whole page's text, so not after every step.
       if (i % 15 === 0) await check();
     }
+    const more = collector.more === null ? 'unknown' : collector.more ? 'yes' : 'no';
+    log(`facebook list: ${end} after ${collector.size}, more: ${more}, ${place.height}px${place.inside ? ' inside the page' : ''}${place.covered ? ', covered by a window' : ''}`);
     await check();
 
     if (!collector.size) {
@@ -445,7 +480,7 @@ export class FacebookAdapter implements BrowserAdapter {
       if (!empty) throw new AdapterError('error', "Couldn't read your listings: Facebook's page looks different than expected.");
       return 'no listings';
     }
-    return quiet >= 4 ? 'end' : 'stopped';
+    return end;
   }
 
   private async open(page: PageContext['page'], path: string): Promise<void> {
@@ -467,5 +502,30 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Spaces as the browser reads them out in a button's name. */
 const squash = (title: string) => title.replace(/\s+/g, ' ').trim();
 
-const atBottom = (page: PageContext['page']) =>
-  page.evaluate(() => window.scrollY + window.innerHeight >= document.body.scrollHeight - 2);
+const stalled = (c: ListingCollector, code: 'transient' | 'error' = 'transient') =>
+  new AdapterError(code, `Facebook stopped loading your listings after the first ${c.size}.`);
+
+/** How far down the page is, and any part of it that scrolls by itself, at a point in the window. */
+const placeAt = (page: PageContext['page'], x: number, y: number) =>
+  page.evaluate(
+    ([x, y]) => {
+      const root = document.scrollingElement ?? document.documentElement;
+      const under = document.elementFromPoint(x!, y!);
+      const place = { height: 0, top: 0, atBottom: true, inside: false, covered: !!under?.closest('[role="dialog"]') };
+      const add = (e: Element) => {
+        place.height += e.scrollHeight;
+        place.top += Math.round(e.scrollTop);
+        if (e.scrollTop + e.clientHeight < e.scrollHeight - 2) place.atBottom = false;
+      };
+      // A page that can't scroll is where it has to be.
+      const fixed = [root, document.body].some((e) => /hidden|clip/.test(getComputedStyle(e).overflowY));
+      if (!fixed) add(root);
+      for (let e = under; e && e !== root; e = e.parentElement) {
+        if (e.scrollHeight <= e.clientHeight + 2 || !/auto|scroll/.test(getComputedStyle(e).overflowY)) continue;
+        place.inside = true;
+        add(e);
+      }
+      return place;
+    },
+    [x, y],
+  );

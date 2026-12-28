@@ -138,7 +138,8 @@ listings there are, so enter a rough number to see how far along it is. The page
 from the top, so reading it in daily parts means scrolling past the same listings again and again.
 You can still choose that under **Settings → First import** while it is under way. A visit ends after
 90 minutes at the latest. If that wasn't enough, the next one is a day later, and asking for another
-before that is refused.
+before that is refused. If Facebook says there are more listings but stops loading them, the import
+fails and says so, and what was read is kept.
 
 **Only what is for sale comes in.** Listings that are sold, expired or taken down when OpenVend first
 sees them are left out, and so is one that doesn't say whether it is sold. Deleted listings aren't in
