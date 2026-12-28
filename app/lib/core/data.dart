@@ -85,6 +85,23 @@ final alertsProvider = FutureProvider.autoDispose.family<List<Alert>, bool>(
   (ref, includeResolved) => ref.watch(apiProvider).alerts.listAlerts(includeResolved: '$includeResolved'),
 );
 
+/// For the Alerts screen: all of them, page by page. The argument includes finished ones.
+class AlertListNotifier extends RecentNotifier<Alert> {
+  AlertListNotifier(this.includeResolved);
+  final bool includeResolved;
+  @override
+  Future<List<Alert>> fetchRows(int offset, int limit) =>
+      ref.read(apiProvider).alerts.listAlerts(includeResolved: '$includeResolved', offset: offset, limit: limit);
+  @override
+  String idOf(Alert row) => row.id;
+  @override
+  DateTime createdOf(Alert row) => row.createdAt;
+}
+
+final alertListProvider = AsyncNotifierProvider.autoDispose.family<AlertListNotifier, Recent<Alert>, bool>(
+  AlertListNotifier.new,
+);
+
 final marketplacesProvider = FutureProvider<List<Marketplace>>(
   (ref) => ref.watch(apiProvider).marketplaces.listMarketplaces(),
 );
@@ -125,9 +142,19 @@ final importsProvider = FutureProvider.autoDispose.family<List<ImportRun>, Strin
   (ref, accountId) => ref.watch(apiProvider).accounts.listImports(id: accountId),
 );
 
-final jobsProvider = FutureProvider.autoDispose.family<List<Job>, JobStatus?>(
-  (ref, status) => ref.watch(apiProvider).jobs.listJobs(status: status, limit: 100),
-);
+class JobsNotifier extends RecentNotifier<Job> {
+  JobsNotifier(this.status);
+  final JobStatus? status;
+  @override
+  Future<List<Job>> fetchRows(int offset, int limit) =>
+      ref.read(apiProvider).jobs.listJobs(status: status, offset: offset, limit: limit);
+  @override
+  String idOf(Job row) => row.id;
+  @override
+  DateTime createdOf(Job row) => row.createdAt;
+}
+
+final jobsProvider = AsyncNotifierProvider.autoDispose.family<JobsNotifier, Recent<Job>, JobStatus?>(JobsNotifier.new);
 
 final workersProvider = FutureProvider.autoDispose<List<Worker>>((ref) => ref.watch(apiProvider).workers.listWorkers());
 
@@ -345,6 +372,7 @@ void refreshInventory(void Function(ProviderOrFamily) invalidate) {
     matchesProvider,
     ignoredListingsProvider,
     alertsProvider,
+    alertListProvider,
     toHandOverProvider,
   ]) {
     invalidate(p);

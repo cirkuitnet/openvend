@@ -35,6 +35,7 @@ Future<bool> showBrowserSignIn(BuildContext context, WidgetRef ref, Account acco
   ref
     ..invalidate(accountsProvider)
     ..invalidate(alertsProvider)
+    ..invalidate(alertListProvider)
     ..invalidate(jobsProvider)
     ..invalidate(statsProvider);
   if (connected) showMessage(context, '${account.label} is connected. Importing its listings.');

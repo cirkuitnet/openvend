@@ -34,7 +34,7 @@ export const jobRoutes =
         if (type) q = q.where('type', '=', type);
         if (accountId) q = q.where('account_id', '=', accountId);
         if (itemId) q = q.where('item_id', '=', itemId);
-        return (await q.orderBy('created_at', 'desc').limit(limit).offset(offset).execute()).map(toJobDto);
+        return (await q.orderBy('created_at', 'desc').orderBy('id').limit(limit).offset(offset).execute()).map(toJobDto);
       },
     );
 
@@ -82,14 +82,15 @@ export const jobRoutes =
         schema: {
           operationId: 'listAlerts',
           tags: ['alerts'],
-          querystring: z.object({ includeResolved: z.stringbool().default(false) }),
+          querystring: Paging.extend({ limit: Paging.shape.limit.default(200), includeResolved: z.stringbool().default(false) }),
           response: { 200: z.array(AlertDto) },
         },
       },
       async (req) => {
         let q = db.selectFrom('alert').selectAll().where(STILL_AN_ALERT);
         if (!req.query.includeResolved) q = q.where('resolved_at', 'is', null);
-        return (await q.orderBy('created_at', 'desc').limit(200).execute()).map(toAlertDto);
+        const { limit, offset } = req.query;
+        return (await q.orderBy('created_at', 'desc').orderBy('id').limit(limit).offset(offset).execute()).map(toAlertDto);
       },
     );
 

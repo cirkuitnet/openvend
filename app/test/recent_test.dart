@@ -1,0 +1,109 @@
+import 'package:flutter/gestures.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'fake_server.dart';
+
+const phone = Size(390, 844);
+
+String _id(int n) => '00000000-0000-4000-8000-${'$n'.padLeft(12, '0')}';
+String _at(int n) => DateTime.utc(2026, 12).add(Duration(minutes: n)).toIso8601String();
+
+Map<String, Object?> _job(int n) => {
+  'id': _id(n),
+  'type': 'made_up_$n',
+  'executor': 'server',
+  'marketplace': null,
+  'accountId': null,
+  'itemId': null,
+  'listingId': null,
+  'status': 'succeeded',
+  'priority': 0,
+  'attempts': 1,
+  'maxAttempts': 5,
+  'payload': <String, Object?>{},
+  'result': null,
+  'error': null,
+  'runAfter': _at(n),
+  'createdAt': _at(n),
+  'startedAt': null,
+  'finishedAt': null,
+};
+
+Map<String, Object?> _alert(int n) => {
+  'id': _id(n),
+  'kind': 'job_failed',
+  'message': 'Number $n.',
+  'accountId': null,
+  'itemId': null,
+  'listingId': null,
+  'jobId': null,
+  'createdAt': _at(n),
+  'resolvedAt': null,
+};
+
+void main() {
+  late FakeServer server;
+  late int newest;
+  late List<(int, int)> asked;
+  setUp(() {
+    server = FakeServer();
+    newest = 200;
+    asked = [];
+    FlutterSecureStorage.setMockInitialValues({});
+    for (final (path, make) in [('jobs', _job), ('alerts', _alert)]) {
+      server.routes['GET /api/$path'] = (r) {
+        final limit = int.parse('${r.queryParameters['limit'] ?? 200}');
+        final offset = int.parse('${r.queryParameters['offset'] ?? 0}');
+        if (r.queryParameters.containsKey('offset')) asked.add((offset, limit));
+        return (200, [for (var n = newest - offset; n > 0 && n > newest - offset - limit; n--) make(n)]);
+      };
+    }
+  });
+
+  Future<void> toEnd(WidgetTester t, Finder last) => t.scrollUntilVisible(
+    last,
+    2000,
+    maxScrolls: 60,
+    scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first,
+  );
+
+  testWidgets('activity goes on as far as you scroll, and news only reloads the top', (t) async {
+    await t.pumpApp(server, size: phone, at: '/activity');
+    expect(asked, [(0, 60)]);
+    await toEnd(t, find.text('made up 1'));
+    expect(asked, [(0, 60), (60, 60), (120, 60), (180, 60)]);
+    asked.clear();
+    newest = 201;
+    await t.pump(const Duration(seconds: 6));
+    await t.pump();
+    expect(asked, [(0, 60)]);
+    // Still there, without a gap or a double.
+    expect(find.text('made up 1'), findsOneWidget);
+    expect(find.text('made up 2'), findsOneWidget);
+    await t.sendEventToBinding(const PointerScrollEvent(position: Offset(100, 400), scrollDelta: Offset(0, -99999)));
+    await t.pump();
+    expect(find.text('made up 201'), findsOneWidget);
+  });
+
+  testWidgets('alerts go on as far as you scroll', (t) async {
+    await t.pumpApp(server, size: phone, at: '/alerts');
+    asked.clear();
+    await toEnd(t, find.text('Number 1.'));
+    expect(asked, [(60, 60), (120, 60), (180, 60)]);
+  });
+
+  testWidgets('says what went wrong at the end of the list, and tries again', (t) async {
+    await t.pumpApp(server, size: phone, at: '/alerts');
+    final works = server.routes['GET /api/alerts']!;
+    server.on('GET /api/alerts', {'message': 'down'}, status: 502);
+    await toEnd(t, find.text('Try again'));
+    server.routes['GET /api/alerts'] = works;
+    await t.tap(find.text('Try again'));
+    await t.pump();
+    await t.pump();
+    await toEnd(t, find.text('Number 100.'));
+    expect(find.text('Number 100.'), findsOneWidget);
+  });
+}

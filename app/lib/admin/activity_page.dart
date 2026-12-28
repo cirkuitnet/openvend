@@ -10,6 +10,7 @@ import '../theme.dart';
 import '../widgets/buttons.dart';
 import '../widgets/page.dart';
 import '../widgets/poll.dart';
+import '../widgets/recent_list.dart';
 import '../widgets/states.dart';
 import '../widgets/stickers.dart';
 
@@ -46,9 +47,22 @@ class _ActivityPageState extends ConsumerState<ActivityPage> {
   @override
   Widget build(BuildContext context) => Poll(
     every: const Duration(seconds: 5),
-    onTick: () => ref.invalidate(jobsProvider(_status)),
+    onTick: () => ref.read(jobsProvider(_status).notifier).poll(),
     child: AppPage(
       title: 'Activity',
+      slivers: [
+        RecentList(
+          value: ref.watch(jobsProvider(_status)),
+          onRetry: () => ref.invalidate(jobsProvider(_status)),
+          onMore: () => ref.read(jobsProvider(_status).notifier).loadMore(),
+          empty: const EmptyState(
+            icon: Icons.history,
+            title: 'Nothing here',
+            message: 'Imports, sales checks and takedowns show up here as they run.',
+          ),
+          row: (j) => _JobRow(key: ValueKey(j.id), job: j),
+        ),
+      ],
       children: [
         Wrap(
           spacing: 8,
@@ -63,19 +77,6 @@ class _ActivityPageState extends ConsumerState<ActivityPage> {
           ],
         ),
         const SizedBox(height: 16),
-        AsyncView(
-          value: ref.watch(jobsProvider(_status)),
-          onRetry: () => ref.invalidate(jobsProvider(_status)),
-          builder: (jobs) => jobs.isEmpty
-              ? const EmptyState(
-                  icon: Icons.history,
-                  title: 'Nothing here',
-                  message: 'Imports, sales checks and takedowns show up here as they run.',
-                )
-              : RowsCard(
-                  children: [for (final j in jobs) _JobRow(key: ValueKey(j.id), job: j)],
-                ),
-        ),
       ],
     ),
   );

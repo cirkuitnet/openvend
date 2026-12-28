@@ -8,6 +8,8 @@ import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { BATCH_RETRY_MS, nextBatchAt } from './pacing.js';
 import type { JobService } from './service.js';
 
+const DAY_MS = 24 * 3600_000;
+
 /**
  * Periodic work: sale checks, imports, listing details, renewals and new listings per connected account at its own
  * pace, lease reaping, and cleanup. Every enqueue is deduplicated, so running this in more
@@ -15,6 +17,7 @@ import type { JobService } from './service.js';
  */
 export class Scheduler {
   private timer: NodeJS.Timeout | null = null;
+  private photosForgottenAt = 0;
 
   constructor(
     private readonly db: Database,
@@ -80,9 +83,22 @@ export class Scheduler {
         }
       }
     }
+    await this.forgetPhotoJobs(now);
     await this.db.deleteFrom('oauth_state').where('expires_at', '<', now).execute();
     await this.db.deleteFrom('session').where('expires_at', '<', now).execute();
     return { enqueued, reaped };
+  }
+
+  /** There is a job for every photo, thousands of them. Once a day, those that are done and a week old go. */
+  private async forgetPhotoJobs(now: Date): Promise<void> {
+    if (now.getTime() - this.photosForgottenAt < DAY_MS) return;
+    this.photosForgottenAt = now.getTime();
+    await this.db
+      .deleteFrom('job')
+      .where('type', '=', 'fetch_photo')
+      .where('status', 'in', ['succeeded', 'cancelled'])
+      .where('updated_at', '<', new Date(now.getTime() - 7 * DAY_MS))
+      .execute();
   }
 
   private async lastJobs(accountId: string): Promise<Record<string, Date | undefined>> {

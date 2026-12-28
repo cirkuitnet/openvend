@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'api.dart';
 import 'connection.dart';
 import 'errors.dart';
+import 'photo_files.dart';
 import 'provider_login.dart';
 
 sealed class SessionState {
@@ -128,6 +131,7 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
   Future<void> logout() async {
     await _auth.logout();
     await _connection.setToken(null);
+    unawaited(forgetPhotos());
     state = const AsyncData(SignedOut());
   }
 

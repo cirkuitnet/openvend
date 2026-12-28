@@ -76,6 +76,7 @@ class _AppShellState extends ConsumerState<AppShell> {
           ..invalidate(itemProvider)
           ..invalidate(matchesProvider)
           ..invalidate(alertsProvider)
+          ..invalidate(alertListProvider)
           ..invalidate(toHandOverProvider);
       }
     });

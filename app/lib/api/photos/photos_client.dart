@@ -117,7 +117,7 @@ class PhotosClient {
     return models.Ok.fromJson(response.data as Map<String, Object?>);
   }
 
-  /// The photo as it was stored, or with `size=small` a version for lists.
+  /// The photo as it was stored, or a smaller version: `small` for lists, `medium` to fill a screen.
   Future<void> getPhotoFile({
     Map<String, Object?> extra = const {},
     CancelToken? cancelToken,

@@ -13,6 +13,8 @@ class AlertsClient {
     Map<String, Object?> extra = const {},
     CancelToken? cancelToken,
     Options? options,
+    int? limit,
+    int? offset,
     String? includeResolved,
   }) async {
     final _options = (options ?? Options()).copyWith(
@@ -25,7 +27,11 @@ class AlertsClient {
     final response = await _transport.request<dynamic>(
       "/api/alerts",
       options: _options,
-      queryParameters: <String, Object?>{if (includeResolved != null) "includeResolved": includeResolved},
+      queryParameters: <String, Object?>{
+        if (limit != null) "limit": limit,
+        if (offset != null) "offset": offset,
+        if (includeResolved != null) "includeResolved": includeResolved,
+      },
       cancelToken: cancelToken,
     );
     return (response.data as List<Object?>).map((item) => models.Alert.fromJson(item as Map<String, Object?>)).toList();

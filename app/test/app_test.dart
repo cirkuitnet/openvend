@@ -13,6 +13,7 @@ import 'package:openvend/admin/live_sign_in.dart';
 import 'package:openvend/core/api.dart' hide ItemCard;
 import 'package:openvend/core/connection.dart';
 import 'package:openvend/core/data.dart';
+import 'package:openvend/core/photo_files_io.dart';
 import 'package:openvend/items/item_tiles.dart';
 import 'package:openvend/widgets/dialogs.dart';
 import 'package:openvend/widgets/info_tip.dart';
@@ -1308,8 +1309,8 @@ void main() {
     await t.pumpApp(server);
     // The same address on every platform; only phones shrink it further.
     final image = t.widget<Image>(find.byType(Image).first).image;
-    final photo = (image is ResizeImage ? image.imageProvider : image) as NetworkImage;
-    expect(photo.url, endsWith('/api/photos/p1/file?size=small'));
+    final photo = (image is ResizeImage ? image.imageProvider : image) as StoredPhoto;
+    expect('${photo.uri}', endsWith('/api/photos/p1/file?size=small'));
   });
 
   group('a long list', () {

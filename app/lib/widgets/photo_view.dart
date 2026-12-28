@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
+import '../core/photo_files.dart';
 import '../theme.dart';
 
 /// A photo from the server, or from a marketplace (review screens). Marketplace hosts don't
@@ -14,7 +15,8 @@ class PhotoView extends ConsumerWidget {
   final String? label;
 
   /// About how large the photo is shown, in logical pixels, where that is small. Our own photos
-  /// then come as a small version, and phones don't keep a larger one in memory.
+  /// then come as a small version, and phones don't keep a larger one in memory. Without it they
+  /// come large enough to fill the screen.
   final double? thumbnail;
 
   @override
@@ -25,12 +27,12 @@ class PhotoView extends ConsumerWidget {
     );
     if (url == null) return placeholder;
     final own = url!.startsWith('/');
-    final (:uri, :headers) = ref.watch(resourceProvider(own && thumbnail != null ? '$url?size=small' : url!));
-    ImageProvider image = NetworkImage(
-      '$uri',
-      headers: headers,
-      webHtmlElementStrategy: own ? WebHtmlElementStrategy.never : WebHtmlElementStrategy.prefer,
+    final (:uri, :headers) = ref.watch(
+      resourceProvider(own ? '$url?size=${thumbnail == null ? 'medium' : 'small'}' : url!),
     );
+    ImageProvider image = own
+        ? ownPhoto(uri, headers)
+        : NetworkImage('$uri', headers: headers, webHtmlElementStrategy: WebHtmlElementStrategy.prefer);
     if (thumbnail != null && !kIsWeb) {
       // Twice the size, so a long photo cropped to a square stays sharp.
       final pixels = (thumbnail! * MediaQuery.devicePixelRatioOf(context) * 2).round();

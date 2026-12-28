@@ -26,10 +26,16 @@ export async function photoForListing(file: Buffer, side = LISTING_SIDE): Promis
   }
 }
 
-/** The short side of a thumbnail: sharp in a list on a phone, at a fraction of the download. */
-const THUMBNAIL_SIDE = 480;
+/** Smaller versions of a stored photo, for the app. */
+export const PHOTO_SIZES = {
+  /** The short side: sharp in a list on a phone, at a fraction of the download. */
+  small: { side: 480, fit: 'outside', quality: 78 },
+  /** The long side: fills a phone, or an item's page on a computer. */
+  medium: { side: 1600, fit: 'inside', quality: 82 },
+} as const;
+export type PhotoSize = keyof typeof PHOTO_SIZES;
 
-const thumbnailKey = (storageKey: string) => `${storageKey.replace(/\.\w+$/, '')}.small.jpg`;
+const sizedKey = (storageKey: string, size: PhotoSize) => `${storageKey.replace(/\.\w+$/, '')}.${size}.jpg`;
 
 const coverKey = (listingId: string) => join('covers', `${listingId}.jpg`);
 
@@ -68,7 +74,7 @@ export async function coversOf(db: Database, itemIds: readonly string[]): Promis
  */
 export class PhotoStore {
   private readonly root: string;
-  /** The thumbnail being made. The next one waits for it, so a long list can't use up the memory. */
+  /** The version being made. The next one waits for it, so a long list can't use up the memory. */
   private making: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -93,7 +99,7 @@ export class PhotoStore {
     const path = this.path(key);
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, body);
-    await this.thumbnail(key);
+    await this.sized(key, 'small');
     await this.db
       .updateTable('photo')
       .set({ storage_key: key, content_type: contentType, bytes: body.length, sha256: sha256Hex(body), ...(await checkPhoto(body)) })
@@ -102,17 +108,18 @@ export class PhotoStore {
   }
 
   /**
-   * The file with a small version of a stored photo, made the first time someone asks for it.
-   * Null: the photo can't be read, or its format isn't supported.
+   * The file with a smaller version of a stored photo, made the first time someone asks for it.
+   * Null: show the photo itself. It is no larger than that, or it can't be read.
    */
-  async thumbnail(storageKey: string): Promise<string | null> {
-    const path = this.path(thumbnailKey(storageKey));
+  async sized(storageKey: string, size: PhotoSize): Promise<string | null> {
+    const path = this.path(sizedKey(storageKey, size));
     const exists = () => access(path).then(() => true, () => false);
     if (await exists()) return path;
     const made = this.making.then(async () => {
       if (await exists()) return path;
       try {
-        await writeSmall(this.path(storageKey), path);
+        if (size === 'medium' && (await fitsAsItIs(this.path(storageKey)))) return null;
+        await writeSmall(this.path(storageKey), path, size);
         return path;
       } catch {
         return null;
@@ -145,7 +152,7 @@ export class PhotoStore {
 
   async remove(storageKey: string | null): Promise<void> {
     if (!storageKey) return;
-    await Promise.all([storageKey, thumbnailKey(storageKey)].map((key) => rm(this.path(key), { force: true })));
+    await Promise.all([storageKey, sizedKey(storageKey, 'small'), sizedKey(storageKey, 'medium')].map((key) => rm(this.path(key), { force: true })));
   }
 
   /** Download an imported photo (job `fetch_photo`). */
@@ -263,15 +270,22 @@ export class PhotoStore {
   }
 }
 
+/** Marketplace photos often are: another copy would only take room. */
+async function fitsAsItIs(path: string): Promise<boolean> {
+  const { width, height, format } = await sharp(path).metadata();
+  return ['jpeg', 'webp'].includes(format) && Math.max(width, height) <= PHOTO_SIZES.medium.side;
+}
+
 /** Written next to its place first, so nobody gets half a file. */
-async function writeSmall(from: string | Buffer, to: string): Promise<void> {
+async function writeSmall(from: string | Buffer, to: string, size: PhotoSize = 'small'): Promise<void> {
+  const { side, fit, quality } = PHOTO_SIZES[size];
   const part = `${to}.${randomUUID()}.part`;
   try {
     await sharp(from)
       .rotate()
-      .resize(THUMBNAIL_SIDE, THUMBNAIL_SIDE, { fit: 'outside', withoutEnlargement: true })
+      .resize(side, side, { fit, withoutEnlargement: true })
       .flatten({ background: '#ffffff' })
-      .jpeg({ quality: 78 })
+      .jpeg({ quality })
       .toFile(part);
     await rename(part, to);
   } catch (cause) {

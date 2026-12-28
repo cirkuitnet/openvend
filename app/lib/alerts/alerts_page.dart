@@ -8,6 +8,7 @@ import '../core/format.dart';
 import '../theme.dart';
 import '../widgets/buttons.dart';
 import '../widgets/page.dart';
+import '../widgets/recent_list.dart';
 import '../widgets/states.dart';
 import 'alert_kinds.dart';
 
@@ -30,20 +31,19 @@ class _AlertsPageState extends ConsumerState<AlertsPage> {
         child: Text(_resolved ? 'Only open alerts' : 'Show finished'),
       ),
     ],
-    children: [
-      AsyncView(
-        value: ref.watch(alertsProvider(_resolved)),
-        onRetry: () => ref.invalidate(alertsProvider),
-        builder: (alerts) => alerts.isEmpty
-            ? const EmptyState(
-                icon: Icons.notifications_none,
-                title: 'Nothing needs you',
-                message: 'OpenVend tells you here when it needs a hand: a sign-in that expired, or a listing it can\'t take down.',
-              )
-            : Column(
-                spacing: 12,
-                children: [for (final a in alerts) _AlertCard(key: ValueKey(a.id), alert: a)],
-              ),
+    slivers: [
+      RecentList(
+        value: ref.watch(alertListProvider(_resolved)),
+        onRetry: () => ref.invalidate(alertListProvider(_resolved)),
+        onMore: () => ref.read(alertListProvider(_resolved).notifier).loadMore(),
+        gap: 12,
+        empty: const EmptyState(
+          icon: Icons.notifications_none,
+          title: 'Nothing needs you',
+          message:
+              'OpenVend tells you here when it needs a hand: a sign-in that expired, or a listing it can\'t take down.',
+        ),
+        row: (a) => _AlertCard(key: ValueKey(a.id), alert: a),
       ),
     ],
   );
@@ -103,6 +103,7 @@ class _AlertCard extends ConsumerWidget {
                               await ref.read(apiProvider).alerts.resolveAlert(id: alert.id);
                               ref
                                 ..invalidate(alertsProvider)
+                                ..invalidate(alertListProvider)
                                 ..invalidate(statsProvider);
                             },
                           ),
