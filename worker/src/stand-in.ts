@@ -48,6 +48,8 @@ export interface FakeFacebook {
   sellingPage: string | null;
   /** Listing pages by id: the data in them, or a path to go to instead. */
   details: Record<string, Record<string, unknown> | string>;
+  /** Whether those pages have the button to mark the listing sold, or available again. */
+  itemButton: boolean;
   /** Ids of the listing pages that were opened. */
   opened: string[];
   /** The form for a new listing. */
@@ -69,6 +71,23 @@ export interface FakeFacebook {
   onReset: (() => void) | null;
   close(): Promise<void>;
 }
+
+/** For a page's script: the question that follows "Mark as sold". */
+const ASK_WHERE_IT_SOLD = `
+const post = (q) => fetch('/api/graphql/?' + new URLSearchParams(q), { method: 'POST' });
+const ask = () => {
+  const d = document.createElement('div');
+  d.setAttribute('role', 'dialog');
+  d.style = 'position:fixed;top:100px;left:100px;background:#fff;padding:40px';
+  d.innerHTML = '<p>Did you sell this item?</p><label><input type="radio" name="a" value="here">Yes, sold on Facebook</label>' +
+    '<label><input type="radio" name="a" value="elsewhere">Yes, sold elsewhere</label><button type="button">Next</button>';
+  document.body.append(d);
+  d.querySelector('button').onclick = () => {
+    post({ answer: d.querySelector('input:checked').value });
+    d.innerHTML = '<button type="button">Done</button>';
+    d.querySelector('button').onclick = () => d.remove();
+  };
+};`;
 
 const html = (body: string) =>
   `<!doctype html><meta charset="utf-8"><title>Stand-in</title>
@@ -210,7 +229,7 @@ export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFa
     const all = kept(status);
     return { nodes: all.slice(from, from + fb.pageSize), ...(fb.saysMore ? { page_info: { has_next_page: from + fb.pageSize < all.length || (!!status && status === fb.stuck) } } : {}) };
   };
-  const fb: Omit<FakeFacebook, 'origin' | 'close'> = { posted: [], listings: [], emptyText: true, user: '1000123', pageSize: 20, scrollsInside: false, saysMore: false, active: undefined, inactive: [], stuck: null, filters: true, onMore: null, onSold: null, onRenew: null, renewed: [], relisted: [], clicked: [], answers: [], sellingPage: null, details: {}, opened: [], published: [], form: newForm(), asked: [], onChange: null, onReset: null };
+  const fb: Omit<FakeFacebook, 'origin' | 'close'> = { posted: [], listings: [], emptyText: true, user: '1000123', pageSize: 20, scrollsInside: false, saysMore: false, active: undefined, inactive: [], stuck: null, filters: true, onMore: null, onSold: null, onRenew: null, renewed: [], relisted: [], clicked: [], answers: [], sellingPage: null, details: {}, itemButton: true, opened: [], published: [], form: newForm(), asked: [], onChange: null, onReset: null };
   const server: Server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://x');
     const signedIn = /xs=/.test(req.headers.cookie ?? '');
@@ -289,9 +308,16 @@ export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFa
       // The photos come later than the rest, and other people's listings with them.
       const { listing_photos, ...rest } = d;
       const other = { id: '999', redacted_description: { text: 'Someone else’s' }, listing_photos: [{ image: { uri: 'https://photos.example/other.jpg' } }] };
+      const isSold = fb.listings.find((l) => l.id === item)?.is_sold;
+      const button = fb.itemButton === false ? '' : isSold ? '<button>Mark as available</button>' : '<button id="sell">Mark as sold</button>';
       const late = JSON.stringify({ data: { target: { id: item, listing_photos }, related: [other] } });
       return page(
-        `<h1>${String(rest.marketplace_listing_title ?? 'Listing')}</h1><p>${(rest.redacted_description as { text?: string } | undefined)?.text ?? ''}</p><button>Mark as sold</button>
+        `<h1>${String(rest.marketplace_listing_title ?? 'Listing')}</h1><p>${(rest.redacted_description as { text?: string } | undefined)?.text ?? ''}</p>${button}
+         <script>
+           ${ASK_WHERE_IT_SOLD}
+           const sell = document.getElementById('sell');
+           if (sell) sell.onclick = async () => { await post({ sold: '${item}' }); ask(); };
+         </script>
          <script type="application/json">${JSON.stringify({ data: { target: { id: item, ...rest }, related: [other] } })}</script>
          <script>fetch('/api/graphql/?data=' + encodeURIComponent(${JSON.stringify(late)}), { method: 'POST' })</script><div style="height:1500px"></div>`,
       );
@@ -312,20 +338,7 @@ export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFa
         `<h1>Your listings</h1><script type="application/json">${JSON.stringify({ data: { listings: part(0, status), ...(fb.inactive.length ? { inactive_listing_sets: { nodes: fb.inactive, page_info: { has_next_page: true } } } : {}) } })}</script>
          ${fb.scrollsInside ? '<style>body{height:100vh;box-sizing:border-box;overflow:hidden}main{position:fixed;inset:80px 0 0 360px;overflow-y:auto}</style>' : ''}<main></main><script>
            const main = document.querySelector('main');
-           const post = (q) => fetch('/api/graphql/?' + new URLSearchParams(q), { method: 'POST' });
-           const ask = () => {
-             const d = document.createElement('div');
-             d.setAttribute('role', 'dialog');
-             d.style = 'position:fixed;top:100px;left:100px;background:#fff;padding:40px';
-             d.innerHTML = '<p>Did you sell this item?</p><label><input type="radio" name="a" value="here">Yes, sold on Facebook</label>' +
-               '<label><input type="radio" name="a" value="elsewhere">Yes, sold elsewhere</label><button type="button">Next</button>';
-             document.body.append(d);
-             d.querySelector('button').onclick = () => {
-               post({ answer: d.querySelector('input:checked').value });
-               d.innerHTML = '<button type="button">Done</button>';
-               d.querySelector('button').onclick = () => d.remove();
-             };
-           };
+           ${ASK_WHERE_IT_SOLD}
            const card = (l) => {
              const div = document.createElement('div');
              div.style.height = '120px';

@@ -90,13 +90,14 @@ When an item sells on another marketplace, OpenVend can click **Mark as sold** o
 That hides the listing from buyers. You can undo it on Facebook with **Mark as available**.
 
 This is on by default. Switch it off per account: **Marketplaces → Settings → When an item sells
-elsewhere**. It works, and the switch appears, once the account's worker is new enough. So far this
-has only been tested against a stand-in for Facebook, and clicking may draw more attention to an
-account than reading does.
+elsewhere**. It works, and the switch appears, once the account's worker is new enough. It has
+worked on real listings from the list, but from a listing's own page it has only been tested against a
+stand-in for Facebook. Clicking may draw more attention to an account than reading does.
 
-- The worker finds the listing by its id, clicks, and opens the list again to check.
-- It leaves the click to you, with an alert, when two unsold listings have the same title, when the
-  listing isn't among the first 250, or when it can't confirm that it worked.
+- The worker opens the listing's own page, clicks, and opens the page again to check.
+- If that page has no such button, it looks for the listing among the first 250 of your list. There it
+  leaves the click to you, with an alert, when two unsold listings have the same title.
+- You also get an alert when it can't find the listing, or can't confirm that it worked.
 - Archiving an item, or choosing **Take down** for one that didn't sell, still raises an alert: the
   listing would wrongly say "sold".
 - If you mark it sold on Facebook yourself after an alert, OpenVend doesn't count that as another sale.

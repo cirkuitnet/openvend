@@ -16,6 +16,7 @@ import {
   type RenewListingsPayload,
   type RenewListingsResultInput,
 } from '@openvend/contract';
+import type { Locator } from 'playwright';
 import { log } from '../../log.js';
 import type { BrowserAdapter, PageContext } from '../adapter.js';
 import { CoverKeeper } from './covers.js';
@@ -46,6 +47,10 @@ const MISSES = 2;
 
 /** How often to look again when nothing new shows up: at the end of the list, while there may be more, and when the page won't scroll. */
 const LOOKS_AT_END = { sure: 4, unsure: 8, stuck: 20 };
+
+const ALREADY_SOLD: DelistResult = { outcome: 'sold', message: 'It was already marked sold on Facebook' };
+const MARKED_SOLD: DelistResult = { outcome: 'ended', message: 'Marked as sold' };
+const NOT_SHOWN_SOLD = () => new AdapterError('transient', "Clicked \"Mark as sold\", but Facebook doesn't show it as sold");
 
 const YOUR_LISTINGS = '/marketplace/you/selling';
 /** Facebook's own filters for what is for sale. It has one at a time. */
@@ -216,20 +221,73 @@ export class FacebookAdapter implements BrowserAdapter {
   }
 
   /**
-   * Mark the listing sold, which hides it from buyers and can be undone. Buttons only name the
-   * title, so with two listings of the same title a person has to do it.
+   * Mark the listing sold, which hides it from buyers and can be undone. Its own page has a button
+   * for that, wherever it is in the list. Without one, look for it among "Your listings".
    */
-  async delist(ctx: PageContext, { externalId, maxListings }: DelistPayload): Promise<DelistResult> {
+  async delist(ctx: PageContext, payload: DelistPayload): Promise<DelistResult> {
+    const { page, signal } = ctx;
+    const { externalId } = payload;
+    await this.open(page, '/');
+    await this.pause(3, 7, signal);
+    await this.check(ctx);
+    const { state, button } = await this.ownPage(ctx, externalId);
+    if (state === 'sold') return ALREADY_SOLD;
+    if (state !== 'unsold') return this.delistFromList(ctx, payload);
+
+    await button.scrollIntoViewIfNeeded({ timeout: 10_000 });
+    await this.pause(1.5, 3.5, signal);
+    ctx.acting?.();
+    await button.click({ timeout: 10_000 });
+    await this.pause(2, 4);
+    await this.answerQuestions(page);
+    await this.pause(2, 4);
+    const now = await this.ownPage(ctx, externalId);
+    if (now.state === 'sold') return MARKED_SOLD;
+    // Its page may not say. The list does, if it's near the top.
+    if (now.state === 'unclear') {
+      const list = new ListingCollector(this.linkOrigin);
+      await this.read(ctx, list, { enough: () => list.has(externalId) || list.size >= (payload.maxListings ?? Infinity) }, { fromHome: false });
+      if (list.get(externalId)?.status === 'sold') return MARKED_SOLD;
+    }
+    throw NOT_SHOWN_SOLD();
+  }
+
+  /** Opens a listing's own page, to see whether it is sold. Another page, or one that has changed, is unclear. */
+  private async ownPage(ctx: PageContext, externalId: string): Promise<{ state: 'sold' | 'unsold' | 'unclear'; button: Locator }> {
+    const { page, signal } = ctx;
+    const button = page.getByRole('button', { name: /^Mark as sold/ });
+    const details = new DetailsCollector(externalId);
+    const listing = new ListingCollector(this.linkOrigin);
+    const stops = [details.listen(page), listing.listen(page)];
+    try {
+      await this.open(page, `/marketplace/item/${externalId}/`);
+      await this.pause(4, 8, signal);
+      await details.addPage(page);
+      await listing.addPage(page);
+      await this.check(ctx, listing, details.details?.description);
+      if (!new URL(page.url()).pathname.includes(`/${externalId}`)) return { state: 'unclear', button };
+      const [unsold, sold] = await Promise.all([button.count(), page.getByRole('button', { name: /^Mark as available/ }).count()]);
+      // With several, there is no telling whose they are.
+      if (unsold === 1 && !sold) return { state: 'unsold', button };
+      if (!unsold && (sold === 1 || listing.get(externalId)?.status === 'sold')) return { state: 'sold', button };
+      return { state: 'unclear', button };
+    } finally {
+      for (const stop of stops) stop();
+    }
+  }
+
+  /** Buttons there only name the title, so with two listings of the same title a person has to do it. */
+  private async delistFromList(ctx: PageContext, { externalId, maxListings }: DelistPayload): Promise<DelistResult> {
     const { page, signal } = ctx;
     const until = (c: ListingCollector) => ({ enough: () => c.has(externalId) || c.size >= (maxListings ?? Infinity) });
     const before = new ListingCollector(this.linkOrigin);
-    const end = await this.read(ctx, before, until(before));
+    const end = await this.read(ctx, before, until(before), { fromHome: false });
     // It was up a moment ago. Believing that it's gone could sell it twice, so a person has a look.
     if (end === 'no listings') throw new AdapterError('not_found', 'Facebook shows no listings at all');
     const listing = before.get(externalId);
     if (!listing && end === 'stuck') throw stalled(before);
     if (!listing) throw new AdapterError('not_found', `It isn't among the ${before.size} listings OpenVend looked through`);
-    if (listing.status === 'sold') return { outcome: 'sold', message: 'It was already marked sold on Facebook' };
+    if (listing.status === 'sold') return ALREADY_SOLD;
 
     const sameTitle = before.listings.filter((l) => squash(l.title) === squash(listing.title) && l.status !== 'sold');
     const button = page.getByRole('button', { name: `Mark as sold ${squash(listing.title)}`, exact: true });
@@ -250,8 +308,8 @@ export class FacebookAdapter implements BrowserAdapter {
     const after = new ListingCollector(this.linkOrigin);
     await this.read(ctx, after, until(after), { fromHome: false });
     const now = after.get(externalId)?.status;
-    if (now === 'sold' || (now === undefined && saidSold)) return { outcome: 'ended', message: 'Marked as sold' };
-    throw new AdapterError('transient', "Clicked \"Mark as sold\", but Facebook doesn't show it as sold");
+    if (now === 'sold' || (now === undefined && saidSold)) return MARKED_SOLD;
+    throw NOT_SHOWN_SOLD();
   }
 
   /** "Did you sell this item?" The listing is sold by now, so not getting through this is fine. */

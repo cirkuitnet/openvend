@@ -41,6 +41,7 @@ beforeEach(() => {
   fb.stuck = null;
   fb.filters = true;
   fb.onSold = fb.onRenew = null;
+  fb.itemButton = true;
   fb.renewed.length = fb.relisted.length = 0;
   fb.sellingPage = null;
   fb.details = {};
@@ -380,6 +381,50 @@ describe('an account with many listings', () => {
       expect(fb.answers).toEqual(['elsewhere']);
       expect(acted).toBe(1);
       expect(fb.listings.filter((l) => l.is_sold).map((l) => l.id)).toEqual(['57', '390']);
+    });
+
+    describe("from the listing's own page", () => {
+      const own = (id: string, o: Record<string, unknown> = {}) =>
+        (fb.details[id] = { redacted_description: { text: 'Works' }, listing_photos: [{ image: { uri: 'https://photos.example/1.jpg' } }], ...o });
+
+      it('finds it however far down it is, and whatever else has its title', async () => {
+        own('300');
+        fb.listings[7]!.marketplace_listing_title = 'Thing 300';
+        let acted = 0;
+        expect(await delist('300', { acting: () => void acted++ }, 100)).toMatchObject({ outcome: 'ended' });
+        expect([fb.clicked, fb.answers, acted]).toEqual([['300'], ['elsewhere'], 1]);
+        expect(fb.opened).toEqual(['300', '300']);
+        expect(fb.asked).toEqual([]);
+      });
+
+      it('leaves one that sold already alone', async () => {
+        own('390');
+        expect(await delist('390')).toMatchObject({ outcome: 'sold' });
+        expect(fb.clicked).toEqual([]);
+      });
+
+      it("goes to the list when the page has no button, or isn't that listing's", async () => {
+        own('5');
+        fb.itemButton = false;
+        expect(await delist('5')).toMatchObject({ outcome: 'ended' });
+        fb.itemButton = true;
+        own('8');
+        fb.details['9'] = '/marketplace/item/8/';
+        expect(await delist('9')).toMatchObject({ outcome: 'ended' });
+        expect(fb.clicked).toEqual(['5', '9']);
+      });
+
+      it("doesn't take the click for proof, and looks at the list when the page won't say", async () => {
+        own('5');
+        fb.onSold = () => {};
+        await expect(delist('5')).rejects.toMatchObject({ code: 'transient' });
+        fb.onSold = (id) => {
+          fb.listings.find((l) => l.id === id)!.is_sold = true;
+          fb.itemButton = false;
+        };
+        expect(await delist('5')).toMatchObject({ outcome: 'ended' });
+        expect(fb.clicked).toEqual(['5', '5']);
+      });
     });
 
     it('leaves one that sold already alone', async () => {
