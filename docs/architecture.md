@@ -74,7 +74,7 @@ lease. Marketplace job types, identical for every adapter:
 
 | Type | Payload | Result |
 |---|---|---|
-| `import_listings` | `accountId`, `knownExternalIds`, `maxListings?` | `listings: ExternalListing[]`, `complete`, `scanned?`, `reachedEnd` |
+| `import_listings` | `accountId`, `knownExternalIds`, `maxListings?`, `unsoldOnly?` | `listings: ExternalListing[]`, `complete`, `scanned?`, `reachedEnd`, `confirmed?` |
 | `check_sales` | `accountId`, `since`, `activeExternalIds`, `maxListings?` | `sales: ExternalSale[]`, `statusUpdates[]`, `checkedUntil` |
 | `delist` | `accountId`, `listingId`, `externalId`, `url`, `reason`, `extra` | `outcome: ended / already_ended / sold` |
 | `post_listing` | `accountId`, `itemId`, `title`, `description`, `price`, `quantity`, `photoIds`, item fields, `details`, `knownExternalIds?` | `externalId`, `url?`, `extra?` |
@@ -100,7 +100,11 @@ A descriptor with `pacing` (Facebook) gets limits. `server/src/jobs/pacing.ts` h
 
 - Until `import_finished_at` is set, an import may read `import_scanned + listingsPerDay` listings
   from the top, and there is one a day whoever asks. A retry keeps its limit. The first visit that
-  reaches the end sets `import_finished_at`; later imports have no limit.
+  reaches the end sets `import_finished_at`; later imports have no limit. Until then the import asks for
+  unsold listings only (`unsoldOnly`).
+- A worker that can't be sure it saw everything leaves out `confirmed` or sets it to false. The import
+  then stays unfinished, `import_unconfirmed` holds how many it found, and an alert asks a person to read
+  again or to say that this is all.
 - `/progress` applies part of a visit at once, so an interrupted one loses nothing.
 - After the first import, `read_details` opens linked, active listings one by one
   (`server/src/inventory/details.ts`): `detailsPerVisit` at a time, `detailsPerDay` in 24 hours.

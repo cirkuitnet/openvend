@@ -31,6 +31,8 @@ it("doesn't flood a server that answers right away with no work", async () => {
   expect(claims).toBeLessThanOrEqual(3);
 });
 
+const page = { on() {}, off() {}, evaluate: async () => 1 };
+
 it('drops a job the server took back, and hands one back when a sign-in needs the browser', async () => {
   const job = (id: string) => ({
     id,
@@ -62,7 +64,7 @@ it('drops a job the server took back, and hands one back when a sign-in needs th
     serverUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     token: async () => 'ovw_test',
   } as unknown as Config;
-  const browsers = { use: (_: string, task: (c: unknown) => unknown) => task({ pages: () => [{}] }) } as unknown as Browsers;
+  const browsers = { use: (_: string, task: (c: unknown) => unknown) => task({ pages: () => [page] }) } as unknown as Browsers;
   let visits = 0;
   const adapter: BrowserAdapter = {
     id: 'stub',
@@ -121,7 +123,7 @@ it('publishes only after a yes, and keeps trying to say what came of it', async 
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const config = { serverUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, token: async () => 'ovw_test' } as unknown as Config;
-  const browsers = { use: (_: string, task: (c: unknown) => unknown) => task({ pages: () => [{}] }) } as unknown as Browsers;
+  const browsers = { use: (_: string, task: (c: unknown) => unknown) => task({ pages: () => [page] }) } as unknown as Browsers;
   const clicked: string[] = [];
   const adapter: BrowserAdapter = {
     id: 'stub',

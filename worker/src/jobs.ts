@@ -1,14 +1,24 @@
 import { AdapterError, ClaimedJob, type JobError, JobPayloads } from '@openvend/contract';
-import { errors } from 'playwright';
+import { type Page, errors } from 'playwright';
 import type { Browsers } from './browsers.js';
 import { type Config, serverHeaders } from './config.js';
 import { errorText, log } from './log.js';
 import type { BrowserAdapter, PageContext } from './marketplaces/adapter.js';
 
+/** The browser is what broke, not anything on the page. */
+class PageLost extends AdapterError {}
+
 /** The server took the job back: it was cancelled, or its account paused. */
 class CalledOff extends Error {}
 
 const HEARTBEAT_MS = 60_000;
+/** Ask the page for a sign of life this often, and give up on it after this long without one. */
+const PULSE = { everyMs: 15_000, givesUpMs: 120_000 };
+/** How long a visit gets to end once it was told to. Longer when a click of ours may still be going through. */
+const LEAVE_MS = 20_000;
+const LEAVE_AFTER_ACTING_MS = 120_000;
+/** Reading thousands of listings from the top again: not more often than this. */
+const IMPORT_TRIES = 3;
 /** A result is worth a few tries: without it, nobody knows what became of the visit. */
 const RESULT_TRIES = 5;
 /** The server normally holds an idle claim open; if it doesn't, still ask no more often than this. */
@@ -25,6 +35,7 @@ export class JobLoop {
     private readonly adapters: ReadonlyMap<string, BrowserAdapter>,
     /** Don't take work while someone is signing in: it would only wait for the browser. */
     private readonly paused: () => boolean,
+    private readonly pulse = PULSE,
   ) {}
 
   stop(): void {
@@ -87,7 +98,8 @@ export class JobLoop {
         return false;
       }
     };
-    const report: PageContext['report'] = (listings, scanned) => save({ listings, scanned });
+    const report: PageContext['report'] = (listings, scanned, expected) =>
+      save({ listings, scanned, ...(expected === undefined ? {} : { expected }) });
     const reportDetails: PageContext['reportDetails'] = (details, unread) => save({ details, unread });
     const reportRenewed: PageContext['reportRenewed'] = (renewed, refused) => save({ renewed, refused });
     let acted = false;
@@ -123,7 +135,8 @@ export class JobLoop {
       const result = await this.browsers.use(job.accountId, async (context) => {
         visit.signal.throwIfAborted();
         const page = context.pages()[0] ?? (await context.newPage());
-        return perform(adapter, job, { context, page, signal: visit.signal, report, reportDetails, reportRenewed, acting, publishing, photo });
+        const work = perform(adapter, job, { lastTry: job.attempt >= IMPORT_TRIES, context, page, signal: visit.signal, report, reportDetails, reportRenewed, acting, publishing, photo });
+        return this.watched(work, page, visit, () => acted);
       });
       await this.deliver(`/${job.id}/complete`, { result });
       log(`${job.type} on ${job.marketplace} done in ${Math.round((Date.now() - started) / 1000)}s`);
@@ -132,12 +145,52 @@ export class JobLoop {
       const err: unknown = visit.signal.aborted ? visit.signal.reason : thrown;
       if (err instanceof CalledOff) return log(`${job.type} on ${job.marketplace} was called off`);
       const error: JobError = { ...toJobError(err), ...(acted ? { acted } : {}) };
+      const ourDoing = err instanceof AdapterError && err === visit.signal.reason && !(err instanceof PageLost);
+      if (job.type === 'import_listings' && error.code === 'transient' && !ourDoing && job.attempt >= IMPORT_TRIES) error.retryable = false;
       log(`${job.type} on ${job.marketplace} failed: ${error.code}: ${error.message}`);
       await this.post(`/${job.id}/fail`, { error });
     } finally {
       clearInterval(heartbeat);
       this.visit = null;
     }
+  }
+
+  /**
+   * The work, unless its page crashes or freezes, or it doesn't end when it is told to. Playwright waits
+   * for a frozen page for ever, and everything else waits for this browser.
+   */
+  private watched<T>(work: Promise<T>, page: Page, visit: AbortController, acted: () => boolean): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const { signal } = visit;
+      let leaving: NodeJS.Timeout | undefined;
+      const lost = (message: string) => {
+        visit.abort(new PageLost('transient', message, { retryAfterSeconds: 300 }));
+        reject(signal.reason);
+      };
+      const crashed = () => lost('The marketplace page crashed.');
+      const leave = () => {
+        leaving ??= setTimeout(() => reject(signal.reason), acted() ? LEAVE_AFTER_ACTING_MS : LEAVE_MS);
+      };
+      let asked = 0;
+      const pulse = setInterval(() => {
+        if (asked) {
+          if (Date.now() - asked > this.pulse.givesUpMs) lost('The marketplace page stopped responding.');
+          return;
+        }
+        asked = Date.now();
+        // An error is a sign of life too: the page may be on its way to the next.
+        void page.evaluate(() => 1).catch(() => {}).then(() => (asked = 0));
+      }, this.pulse.everyMs);
+      page.on('crash', crashed);
+      signal.addEventListener('abort', leave);
+      if (signal.aborted) leave();
+      void work.then(resolve, reject).finally(() => {
+        clearInterval(pulse);
+        clearTimeout(leaving);
+        page.off('crash', crashed);
+        signal.removeEventListener('abort', leave);
+      });
+    });
   }
 
   /** `post`, again if the server can't be reached for a moment. */
@@ -215,5 +268,8 @@ async function perform(adapter: BrowserAdapter, job: ClaimedJob, ctx: PageContex
 
 function toJobError(err: unknown): JobError {
   if (err instanceof AdapterError) return err.toJobError();
+  // Playwright has no class for these.
+  const gone = err instanceof Error && /Target (page, context or browser has been )?(closed|crashed)/.test(err.message);
+  if (gone) return { code: 'transient', message: 'The browser closed unexpectedly.', retryAfterSeconds: 300 };
   return { code: err instanceof errors.TimeoutError ? 'transient' : 'error', message: errorText(err).slice(0, 1000) };
 }

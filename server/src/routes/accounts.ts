@@ -9,7 +9,7 @@ import { resolveAlerts } from '../inventory/alerts.js';
 import { NotFoundError } from '../inventory/service.js';
 import { EbayPostingSettings } from '../marketplaces/ebay/listing.js';
 import { canChooseTakeDown, takeDownOn } from '../inventory/take-down.js';
-import { ASKED_FOR, afterQuiet, detailsDoneAt, finishDate, nextBatchAt, pacingOf } from '../jobs/pacing.js';
+import { ASKED_FOR, BATCH_RETRY_MS, afterQuiet, detailsDoneAt, finishDate, nextBatchAt, pacingOf } from '../jobs/pacing.js';
 
 const ImportRunDto = z.object({
   id: z.uuid(),
@@ -77,6 +77,8 @@ export const accountRoutes =
       const connected = a.status === 'connected';
       const progress: ImportProgress = {
         importing,
+        unconfirmed: importing && a.import_unconfirmed !== null,
+        canImport: false,
         running: false,
         scanned: a.import_scanned,
         listingsPerDay: pacing.listingsPerDay,
@@ -99,7 +101,16 @@ export const accountRoutes =
         .where('status', 'in', ['queued', 'running'])
         .executeTakeFirst();
       progress.running = job?.status === 'running';
-      const due = job ? new Date(Math.max(job.run_after.getTime(), now.getTime())) : (nextBatchAt(a, now) ?? now);
+      progress.canImport = !progress.running && !(await jobs.importWaitsUntil(a.id));
+      const { tried } = await db
+        .selectFrom('job')
+        .select((eb) => eb.fn.max('created_at').as('tried'))
+        .where('account_id', '=', a.id)
+        .where('type', '=', 'import_listings')
+        .executeTakeFirstOrThrow();
+      // One that failed waits as long as one that worked.
+      const later = Math.max(nextBatchAt(a, now)?.getTime() ?? 0, tried ? tried.getTime() + BATCH_RETRY_MS : 0, now.getTime());
+      const due = job ? new Date(Math.max(job.run_after.getTime(), now.getTime())) : new Date(later);
       const next = progress.running ? now : job && job.priority >= ASKED_FOR ? due : afterQuiet(pacing.quietHours, due);
       const target = Number(job?.payload.maxListings ?? a.import_scanned + pacing.listingsPerDay);
       if (!progress.running) progress.nextAt = next.toISOString();
@@ -163,7 +174,10 @@ export const accountRoutes =
             label: z.string().min(1).max(100).optional(),
             status: z.enum(['connected', 'paused']).optional(),
             settings: AccountSettings.optional(),
+            /** From apps that still ask for it. Goes unused: the marketplace knows better. */
             listingEstimate: z.number().int().positive().max(1_000_000).nullable().optional(),
+            /** The import wasn't sure that it read all listings. It did. */
+            allListingsRead: z.boolean().optional(),
           }),
           response: { 200: AccountDto },
         },
@@ -179,7 +193,9 @@ export const accountRoutes =
           .set({
             ...(req.body.label ? { label: req.body.label } : {}),
             ...(req.body.status ? { status: req.body.status, status_reason: null } : {}),
-            ...(req.body.listingEstimate !== undefined ? { listing_estimate: req.body.listingEstimate } : {}),
+            ...(req.body.allListingsRead && current.import_unconfirmed !== null
+              ? { import_finished_at: current.import_finished_at ?? new Date(), import_unconfirmed: null }
+              : {}),
             ...(req.body.settings ? { settings: json({
                     ...current.settings,
                     ...req.body.settings,

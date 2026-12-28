@@ -5,6 +5,9 @@ const DAY_MS = 24 * 3600_000;
 /** Less than a day, so that a daily batch doesn't drift later and later. */
 const BETWEEN_BATCHES_MS = 20 * 3600_000;
 
+/** A first import whose batch failed for good tries again after this long. */
+export const BATCH_RETRY_MS = 20 * 3600_000;
+
 /** Jobs with at least this priority were asked for by a person, or are urgent. They ignore quiet hours. */
 export const ASKED_FOR = 5;
 

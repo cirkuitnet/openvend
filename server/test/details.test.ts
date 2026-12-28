@@ -56,7 +56,7 @@ const list = (ids: string[], finished = true) =>
     s.importer.apply(
       trx,
       accountId,
-      { listings: ids.map((id) => ({ externalId: id, status: 'active' as const, title: `Thing ${id}`, photoUrls: [photo(id)] })), complete: false, reachedEnd: finished },
+      { listings: ids.map((id) => ({ externalId: id, status: 'active' as const, title: `Thing ${id}`, photoUrls: [photo(id)] })), complete: false, reachedEnd: finished, confirmed: true },
       { source: 'worker' },
     ),
   );

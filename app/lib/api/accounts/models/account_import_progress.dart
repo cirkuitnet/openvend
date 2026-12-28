@@ -3,6 +3,8 @@
 class AccountImportProgress {
   const AccountImportProgress({
     required this.importing,
+    required this.unconfirmed,
+    required this.canImport,
     required this.running,
     required this.scanned,
     required this.listingsPerDay,
@@ -32,6 +34,8 @@ class AccountImportProgress {
     }
     return AccountImportProgress(
       importing: json["importing"] as bool,
+      unconfirmed: json["unconfirmed"] as bool,
+      canImport: json["canImport"] as bool,
       running: json["running"] as bool,
       scanned: json["scanned"] as int,
       listingsPerDay: json["listingsPerDay"] as int,
@@ -51,6 +55,10 @@ class AccountImportProgress {
   }
 
   final bool importing;
+
+  final bool unconfirmed;
+
+  final bool canImport;
 
   final bool running;
 
@@ -76,6 +84,8 @@ class AccountImportProgress {
 
   static const _knownKeys = <String>{
     "importing",
+    "unconfirmed",
+    "canImport",
     "running",
     "scanned",
     "listingsPerDay",
@@ -95,6 +105,8 @@ class AccountImportProgress {
     for (final entry in additionalProperties.entries)
       if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
     "importing": this.importing,
+    "unconfirmed": this.unconfirmed,
+    "canImport": this.canImport,
     "running": this.running,
     "scanned": this.scanned,
     "listingsPerDay": this.listingsPerDay,

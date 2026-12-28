@@ -75,6 +75,7 @@ describe('import', () => {
     );
     await workerCompletes('import_listings', fb.id, {
       complete: true,
+      confirmed: true,
       listings: [
         fbListing({ externalId: 'fb1', title: 'Mid-century teak side table', photoUrls: ['https://scontent.example/1.jpg', 'https://scontent.example/2.jpg'] }),
       ],
@@ -106,6 +107,7 @@ describe('import', () => {
       .execute();
     await workerCompletes('import_listings', fb.id, {
       complete: true,
+      confirmed: true,
       listings: [
         fbListing({ externalId: 'fb1', title: 'Dutch oven', sku: 'ov-7' }),
         fbListing({ externalId: 'fb2', title: 'Vintage Pyrex 403 Butterprint Mixing Bowl', brand: 'Pyrex' }),
@@ -133,6 +135,7 @@ describe('import', () => {
       .executeTakeFirstOrThrow();
     await workerCompletes('import_listings', fb.id, {
       complete: true,
+      confirmed: true,
       listings: [
         fbListing({
           externalId: 'fb1',
@@ -154,6 +157,7 @@ describe('import', () => {
     // An item that already has photos keeps only its own.
     await workerCompletes('import_listings', fb.id, {
       complete: true,
+      confirmed: true,
       listings: [fbListing({ externalId: 'fb2', title: 'Again', sku: 'OV-9', photoUrls: ['https://scontent.example/10.jpg'] })],
     });
     expect(await t.db.selectFrom('photo').select('id').where('item_id', '=', item.id).execute()).toHaveLength(1);
@@ -161,7 +165,7 @@ describe('import', () => {
 
   it('can turn a reviewed listing into a new item instead', async () => {
     await t.db.insertInto('item').values({ title: 'Red wool coat' }).execute();
-    await workerCompletes('import_listings', fb.id, { complete: true, listings: [fbListing({ externalId: 'fb1', title: 'Red wool coat size L' })] });
+    await workerCompletes('import_listings', fb.id, { complete: true, confirmed: true, listings: [fbListing({ externalId: 'fb1', title: 'Red wool coat size L' })] });
     const l = await t.db.selectFrom('listing').selectAll().executeTakeFirstOrThrow();
     expect(l.link_state).toBe('review');
     const { item } = await s.inventory.createItemFromListing(l.id);
@@ -172,10 +176,12 @@ describe('import', () => {
   it('refreshes known listings and ends the ones that disappeared from a complete import', async () => {
     await workerCompletes('import_listings', fb.id, {
       complete: true,
+      confirmed: true,
       listings: [fbListing({ externalId: 'fb1', title: 'Lamp' }), fbListing({ externalId: 'fb2', title: 'Vase' })],
     });
     await workerCompletes('import_listings', fb.id, {
       complete: true,
+      confirmed: true,
       listings: [fbListing({ externalId: 'fb1', title: 'Brass lamp', price: { amountCents: 1800, currency: 'USD' } })],
     });
     const ls = await t.db.selectFrom('listing').selectAll().orderBy('external_id').execute();
@@ -188,7 +194,7 @@ describe('import', () => {
   });
 
   it('leaves missing listings alone when the import was partial', async () => {
-    await workerCompletes('import_listings', fb.id, { complete: true, listings: [fbListing({ externalId: 'fb1', title: 'Lamp' })] });
+    await workerCompletes('import_listings', fb.id, { complete: true, confirmed: true, listings: [fbListing({ externalId: 'fb1', title: 'Lamp' })] });
     await workerCompletes('import_listings', fb.id, { complete: false, listings: [] });
     expect((await t.db.selectFrom('listing').select('status').executeTakeFirstOrThrow()).status).toBe('active');
   });
@@ -386,7 +392,7 @@ describe('sales and delisting', () => {
 
   describe('a listing marked sold because its item sold elsewhere', () => {
     const facebookSays = (status: string) =>
-      workerCompletes('import_listings', fb.id, { listings: [{ externalId: 'fb9', status, title: 'Wool coat' }], complete: false });
+      workerCompletes('import_listings', fb.id, { listings: [{ externalId: 'fb9', status, title: 'Wool coat' }], complete: false, confirmed: true });
     const claimDelist = () => s.queue.claim({ executor: 'worker', owner: 'w', capabilities: [{ marketplace: 'facebook', jobTypes: ['delist'] }] });
     const alerts = async () =>
       (await t.db.selectFrom('alert').select('kind').where('resolved_at', 'is', null).orderBy('kind').execute()).map((a) => a.kind);

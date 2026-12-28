@@ -1,10 +1,14 @@
-import { mkdir, readdir, rm } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { type BrowserContext, type LaunchOptions, chromium } from 'playwright';
 import { startDisplay } from './display.js';
 
 /** Which browser. The image has Google Chrome; tests use Playwright's Chromium. */
 export type LaunchChoice = Pick<LaunchOptions, 'channel' | 'executablePath' | 'chromiumSandbox'>;
+
+/** How long a browser may take to close. */
+const CLOSE_MS = 15_000;
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
@@ -47,7 +51,9 @@ export class Browsers {
         } finally {
           this.current = null;
           // Closing writes the cookies to the profile.
-          await context.close().catch(() => {});
+          await Promise.race([context.close().catch(() => {}), sleep(CLOSE_MS, undefined, { ref: false })]);
+          // A frozen page can keep it from closing, and the next visit needs the profile.
+          await killLeftOvers(profile);
         }
       } finally {
         await display.stop();
@@ -89,5 +95,19 @@ export class Browsers {
     });
     this.tail = run.catch(() => {});
     return run;
+  }
+}
+
+/** End processes that still use this profile (Linux). */
+async function killLeftOvers(profile: string): Promise<void> {
+  for (const pid of await readdir('/proc').catch(() => [])) {
+    if (!/^\d+$/.test(pid)) continue;
+    const command = await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '');
+    if (!command.split('\0').includes(`--user-data-dir=${profile}`)) continue;
+    try {
+      process.kill(Number(pid), 'SIGKILL');
+    } catch {
+      // Gone by itself.
+    }
   }
 }

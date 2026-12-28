@@ -572,6 +572,8 @@ void main() {
         'detailsPerDay': 100,
         'importProgress': {
           'importing': false,
+          'unconfirmed': false,
+          'canImport': false,
           'running': false,
           'scanned': 3000,
           'listingsPerDay': 500,
@@ -1642,13 +1644,16 @@ void main() {
 
   group('a long first import', () {
     final soon = DateTime.now().add(const Duration(minutes: 1)).toUtc();
-    void importing({required bool running}) => server
+    void importing({required bool running, int? total, bool unconfirmed = false}) => server
       ..on('GET /api/accounts', [
         accountJson({
           'marketplace': 'facebook',
           'label': "Robin's Facebook",
+          'listingEstimate': total,
           'importProgress': {
             'importing': true,
+            'unconfirmed': unconfirmed,
+            'canImport': unconfirmed,
             'running': running,
             'scanned': 1240,
             'listingsPerDay': 500,
@@ -1688,6 +1693,35 @@ void main() {
       }
       expect(find.text('Reading now, up to 500 more a day'), findsOneWidget);
       expect(t.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, isNull);
+    });
+
+    testWidgets('shows how much is left where the marketplace says how many there are', (t) async {
+      importing(running: true, total: 3000);
+      await t.pumpApp(server);
+      await t.tap(find.text('Marketplaces'));
+      for (var i = 0; i < 5; i++) {
+        await t.pump(const Duration(milliseconds: 300));
+      }
+      expect(find.text('First import: 1,240 of 3,000 listings read'), findsOneWidget);
+      expect(t.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, closeTo(0.413, 0.001));
+    });
+
+    testWidgets('asks whether that was all when nobody can be sure', (t) async {
+      importing(running: false, unconfirmed: true);
+      await t.pumpApp(server);
+      await t.tap(find.text('Marketplaces'));
+      await t.pumpAndSettle();
+      expect(find.text('Is that all of them?'), findsOneWidget);
+      expect(find.text('Import listings'), findsOneWidget);
+      server
+        ..on('PATCH /api/accounts/$accountId', accountJson({'marketplace': 'facebook'}))
+        ..on('GET /api/accounts', [
+          accountJson({'marketplace': 'facebook'}),
+        ]);
+      await t.tap(find.text("Yes, that's all"));
+      await t.pumpAndSettle();
+      expect(server.sent('PATCH /api/accounts/$accountId'), {'allListingsRead': true});
+      expect(find.text('Is that all of them?'), findsNothing);
     });
   });
 

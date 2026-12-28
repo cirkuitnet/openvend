@@ -72,6 +72,7 @@ export async function wipe({ db, photos }: Services): Promise<void> {
         import_started_at: null,
         import_finished_at: null,
         import_scanned: 0,
+        import_unconfirmed: null,
         listing_estimate: null,
         // Older sales were of items that are gone.
         sales_checked_until: now,

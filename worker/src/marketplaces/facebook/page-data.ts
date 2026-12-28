@@ -15,6 +15,8 @@ export const isObject = (v: unknown): v is Json => typeof v === 'object' && v !=
 export abstract class PageData {
   /** Set when Facebook refuses to go on. */
   objection: string | null = null;
+  /** Of all listings in the data, the seller's and others'. */
+  readonly titlesSeen = new Set<string>();
 
   /** Called for every object in the data, with the name of the field it is in. */
   protected abstract add(o: Json, field: string): void;
@@ -59,6 +61,7 @@ export abstract class PageData {
     }
     if (!isObject(node)) return;
     if (node.code === RATE_LIMITED || node.error === RATE_LIMITED) this.objection = 'too many requests';
+    if (typeof node.marketplace_listing_title === 'string') this.titlesSeen.add(node.marketplace_listing_title);
     this.add(node, field);
     for (const [k, v] of Object.entries(node)) this.walk(v, k);
   }

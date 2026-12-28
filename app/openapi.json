@@ -1327,6 +1327,12 @@
               "importing": {
                 "type": "boolean"
               },
+              "unconfirmed": {
+                "type": "boolean"
+              },
+              "canImport": {
+                "type": "boolean"
+              },
               "running": {
                 "type": "boolean"
               },
@@ -1385,6 +1391,8 @@
             },
             "required": [
               "importing",
+              "unconfirmed",
+              "canImport",
               "running",
               "scanned",
               "listingsPerDay",
@@ -5923,6 +5931,9 @@
                     "minimum": 0,
                     "exclusiveMinimum": true,
                     "maximum": 1000000
+                  },
+                  "allListingsRead": {
+                    "type": "boolean"
                   }
                 }
               }
@@ -6810,6 +6821,13 @@
                       "scanned": {
                         "type": "integer",
                         "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "expected": {
+                        "nullable": true,
+                        "type": "integer",
+                        "minimum": 0,
+                        "exclusiveMinimum": true,
                         "maximum": 9007199254740991
                       }
                     },

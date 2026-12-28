@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { DashboardCollector } from '../src/marketplaces/facebook/dashboard.js';
 import { ListingCollector, parseDollars } from '../src/marketplaces/facebook/listings.js';
-import { isInterrupted } from '../src/marketplaces/facebook/session.js';
+import { isInterrupted, warningIn } from '../src/marketplaces/facebook/session.js';
 
 describe('Facebook page data', () => {
   it('merges the pieces of a listing and reads paged GraphQL responses', () => {
@@ -80,4 +81,25 @@ describe('Facebook page data', () => {
   ])('%s still needs the person: %s', (path, expected) => {
     expect(isInterrupted(`https://www.facebook.com${path}`)).toBe(expected);
   });
+});
+
+it('tells a warning from a title that uses the same words', () => {
+  const titles = ['Poster \u201cSuspicious Activity\u201d  movie, a very long title', 'Unusual activity'];
+  expect(warningIn('Home\nPoster \u201cSuspicious Activity\u201d mov\u2026\nUnusual Activity\n$5', '', titles)).toBeUndefined();
+  expect(warningIn('Poster \u201cSuspicious Activity\u201d\nWe noticed suspicious activity.', '', titles)).toBe('suspicious activity');
+  expect(warningIn('We noticed unusual activity', '', titles)).toBe('unusual activity');
+  expect(warningIn('You can\u2019t use this feature right now')).toBe("you can't use this feature");
+});
+
+it("knows where Facebook's count of listings stops", () => {
+  const of = (n: number) => {
+    const d = new DashboardCollector();
+    d.addJson(JSON.stringify({ data: { viewer: { activeAndPending: { count_up_to: n }, drafts: { count_up_to: 3 } } } }));
+    return [d.active, d.exact];
+  };
+  expect(of(0)).toEqual([0, 0]);
+  expect(of(50)).toEqual([50, 50]);
+  expect(of(100)).toEqual([100, null]);
+  expect(of(1043)).toEqual([1043, 1043]);
+  expect(new DashboardCollector().active).toBeNull();
 });

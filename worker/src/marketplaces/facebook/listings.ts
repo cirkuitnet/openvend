@@ -24,6 +24,20 @@ export class ListingCollector extends PageData {
     return [...this.lists.values()].sort((a, b) => b.entries - a.entries)[0]?.more ?? null;
   }
 
+  /** Another list follows, on a page of its own. */
+  nextList(): void {
+    this.lists.clear();
+  }
+
+  /** Whether the page had a list with listings in it. */
+  get hasList(): boolean {
+    return this.lists.size > 0;
+  }
+
+  count(status: ListingStatus): number {
+    return [...this.found.values()].filter((l) => l.status === status).length;
+  }
+
   has(externalId: string): boolean {
     return this.found.has(externalId);
   }
@@ -93,6 +107,8 @@ export class ListingCollector extends PageData {
   }
 
   private addList(o: Json, field: string): void {
+    // Next to the list there may be one of what isn't up any more, with pages of its own.
+    if (/inactive/.test(Array.isArray(o.path) ? o.path.join('.') : field)) return;
     // Sent on its own after the entries: `path` leads to the list.
     if (Array.isArray(o.path) && isObject(o.data)) {
       const more = nextPage(o.data);

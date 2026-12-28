@@ -9,6 +9,7 @@ class UpdateAccountRequest {
     this.status,
     this.settings,
     this.listingEstimate,
+    this.allListingsRead,
     this.additionalProperties = const {},
   });
 
@@ -19,6 +20,7 @@ class UpdateAccountRequest {
         ? UpdateAccountRequestSettings.fromJson(json["settings"] as Map<String, Object?>)
         : null,
     listingEstimate: json.containsKey("listingEstimate") ? (value: json["listingEstimate"] as int?) : null,
+    allListingsRead: json.containsKey("allListingsRead") ? json["allListingsRead"] as bool : null,
     additionalProperties: {
       for (final entry in json.entries)
         if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -33,7 +35,9 @@ class UpdateAccountRequest {
 
   final ({int? value})? listingEstimate;
 
-  static const _knownKeys = <String>{"label", "status", "settings", "listingEstimate"};
+  final bool? allListingsRead;
+
+  static const _knownKeys = <String>{"label", "status", "settings", "listingEstimate", "allListingsRead"};
 
   final Map<String, Object?> additionalProperties;
 
@@ -44,5 +48,6 @@ class UpdateAccountRequest {
     if (this.status != null) "status": this.status?.toJson(),
     if (this.settings != null) "settings": this.settings?.toJson(),
     if (this.listingEstimate case final record?) "listingEstimate": record.value,
+    if (this.allListingsRead != null) "allListingsRead": this.allListingsRead,
   };
 }

@@ -158,7 +158,7 @@ describe('the first import', () => {
     expect((await shown()).importProgress).toMatchObject({ importing: true, running: true, listingsPerDay: 0, finishAt: null });
     const [up, ...others] = listings(0, 4);
     const gone = others.map((l, i) => ({ ...l, status: ['sold', 'ended', 'unknown'][i] }));
-    await post(`/worker/jobs/${job.id}/complete`, { result: { listings: [up, ...gone], scanned: 4, reachedEnd: true, complete: false } });
+    await post(`/worker/jobs/${job.id}/complete`, { result: { listings: [up, ...gone], scanned: 4, reachedEnd: true, complete: false, confirmed: true } });
     expect(await t.db.selectFrom('listing').select('external_id').execute()).toEqual([{ external_id: 'L0' }]);
     expect(await t.db.selectFrom('item').select('id').execute()).toHaveLength(1);
     expect(await t.db.selectFrom('sale_event').select('id').where('account_id', '=', accountId).execute()).toEqual([]);
@@ -168,12 +168,11 @@ describe('the first import', () => {
   it('can go a batch further each day, shows when it will be done, and then reads everything', async () => {
     await set({ settings: JSON.stringify({ quietHours: null, listingsPerDay: 500 }) });
     await scheduler.tick();
-    await app.inject({ method: 'PATCH', url: `/api/accounts/${accountId}`, headers: user, payload: { listingEstimate: 1200 } });
     const job = (await claim()).body;
     expect(job.payload.maxListings).toBe(500);
 
     // Saved on the way: items exist before the visit is over.
-    expect((await post(`/worker/jobs/${job.id}/progress`, { listings: listings(0, 100), scanned: 120 })).status).toBe(200);
+    expect((await post(`/worker/jobs/${job.id}/progress`, { listings: listings(0, 100), scanned: 120, expected: 1200 })).status).toBe(200);
     expect(await t.db.selectFrom('item').select('id').execute()).toHaveLength(100);
     const progress = (await shown()).importProgress;
     expect(progress).toMatchObject({ importing: true, running: true, scanned: 120, listingsPerDay: 500, nextAt: null, photosLeft: 100 });
@@ -196,15 +195,85 @@ describe('the first import', () => {
     await scheduler.tick();
     const second = (await claim()).body;
     expect(second.payload.maxListings).toBe(1005);
-    await post(`/worker/jobs/${second.id}/complete`, { result: { listings: [], scanned: 700, reachedEnd: true, complete: false } });
+    await post(`/worker/jobs/${second.id}/complete`, { result: { listings: [], scanned: 700, reachedEnd: true, complete: false, confirmed: true } });
     const done = await account();
     expect(done.import_finished_at).not.toBeNull();
-    // A full read is a sales check too.
-    expect(done.sales_checked_until).not.toBeNull();
+    // It left out the sold ones, so it was no sales check.
+    expect(done.sales_checked_until).toBeNull();
     expect((await shown()).importProgress).toMatchObject({ importing: false, photosLeft: 101 });
 
     expect((await post(`/accounts/${accountId}/import`, {}, user)).status).toBe(200);
-    expect((await claim()).body.payload.maxListings).toBeUndefined();
+    const third = (await claim()).body;
+    expect(third.payload).toMatchObject({ unsoldOnly: false });
+    expect(third.payload.maxListings).toBeUndefined();
+    await post(`/worker/jobs/${third.id}/complete`, { result: { listings: [], scanned: 700, reachedEnd: true, complete: false, confirmed: true } });
+    expect((await account()).sales_checked_until).not.toBeNull();
+  });
+
+  it("isn't done until it is sure to have read everything", async () => {
+    await scheduler.tick();
+    const read = async (result: object) => {
+      const job = (await claim()).body;
+      await post(`/worker/jobs/${job.id}/complete`, { result: { scanned: 16, reachedEnd: true, complete: false, confirmed: false, listings: [], ...result } });
+      return job;
+    };
+    expect((await read({ listings: listings(0, 16) })).payload.unsoldOnly).toBe(true);
+    expect((await shown()).importProgress).toMatchObject({ importing: true, unconfirmed: true, canImport: true, running: false });
+    expect(await account()).toMatchObject({ import_finished_at: null, sales_checked_until: null, import_unconfirmed: 16 });
+    // Reading it again needn't wait for tomorrow. The same number is no proof.
+    expect((await post(`/accounts/${accountId}/import`, {}, user)).status).toBe(200);
+    // From a worker that is too old to say, neither.
+    expect((await t.db.selectFrom('alert').select('message').executeTakeFirstOrThrow()).message).toContain('it found 16');
+    await read({ confirmed: undefined });
+    expect((await account()).import_finished_at).toBeNull();
+    // Someone who knows can say so.
+    const patch = await app.inject({ method: 'PATCH', url: `/api/accounts/${accountId}`, headers: user, payload: { allListingsRead: true } });
+    expect(patch.statusCode).toBe(200);
+    expect(await account()).toMatchObject({ import_finished_at: expect.any(Date), import_unconfirmed: null });
+  });
+
+  it("doesn't end every listing over one empty page", async () => {
+    await scheduler.tick();
+    const read = async (result: object) => {
+      const job = (await claim()).body;
+      await post(`/worker/jobs/${job.id}/complete`, { result: { scanned: 0, reachedEnd: true, listings: [], ...result } });
+      await post(`/accounts/${accountId}/import`, {}, user);
+    };
+    const active = async () => (await t.db.selectFrom('listing').select('id').where('status', '=', 'active').execute()).length;
+    await read({ listings: listings(0, 5), scanned: 5, complete: false, confirmed: true });
+    await read({ complete: true, confirmed: false });
+    expect(await active()).toBe(5);
+    // Not empty in between: starts over.
+    await read({ scanned: 5, complete: false });
+    await read({ complete: true, confirmed: false });
+    expect(await active()).toBe(5);
+    await read({ complete: true, confirmed: false });
+    expect(await active()).toBe(0);
+  });
+
+  it('reads right away when someone asks, not after the pause that follows a failure', async () => {
+    await scheduler.tick();
+    const fail = async (code: string) => {
+      const job = (await claim()).body;
+      await post(`/worker/jobs/${job.id}/fail`, { error: { code, message: 'No.', retryAfterSeconds: 1800 } });
+      expect((await claim()).status).toBe(204);
+      await post(`/accounts/${accountId}/import`, {}, user);
+    };
+    await fail('transient');
+    await fail('rate_limited');
+    expect((await claim()).status).toBe(204);
+  });
+
+  it('can be started again after it failed, and says when it does so by itself', async () => {
+    await scheduler.tick();
+    const job = (await claim()).body;
+    await post(`/worker/jobs/${job.id}/fail`, { error: { code: 'error', message: 'The marketplace page crashed.' } });
+    const { importProgress } = await shown();
+    expect(importProgress).toMatchObject({ importing: true, running: false, canImport: true });
+    expect(Math.round((Date.parse(importProgress.nextAt) - Date.now()) / HOUR)).toBe(20);
+    const { message } = await t.db.selectFrom('alert').select('message').executeTakeFirstOrThrow();
+    expect(message).toBe('The import from Facebook Marketplace stopped. The marketplace page crashed. What it read so far is kept. You can start it again under Marketplaces.');
+    expect((await post(`/accounts/${accountId}/import`, {}, user)).status).toBe(200);
   });
 
   it('keeps what it has when Facebook objects, and finishes the same batch after someone resumes', async () => {

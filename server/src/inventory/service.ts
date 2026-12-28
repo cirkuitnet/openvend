@@ -796,6 +796,10 @@ export class InventoryService {
     );
   }
 
+  marketplaceName(id: string): string {
+    return this.registry.get(id)?.displayName ?? id;
+  }
+
   private photoJob(from: ListingSource) {
     // Paced marketplaces: spaced out by the runner, and none while the account is paused.
     const paced = this.registry.get(from.marketplace)?.pacing;

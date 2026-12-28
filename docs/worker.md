@@ -133,13 +133,23 @@ It is off by default.
 
 Change the pace per account under **Settings**.
 
-**The first import** shows under the account how many listings it has read so far. Facebook doesn't say
-how many there are, so there is no percentage. The page can only be read
+**The first import** reads only what is for sale, with Facebook's own filters, and shows under the account
+how far it is. Facebook's seller dashboard says how many listings are up, but seems to stop counting
+at 100, so with more than that there is no percentage. The page can only be read
 from the top, so reading it in daily parts means scrolling past the same listings again and again.
 You can still choose that under **Settings → First import** while it is under way. A visit ends after
 90 minutes at the latest. If that wasn't enough, the next one is a day later, and asking for another
 before that is refused. If Facebook says there are more listings but stops loading them, the import
 fails and says so, and what was read is kept.
+
+**Is that all of them?** An import counts as finished when Facebook says that the list ends there, or
+when it found as many listings as the dashboard says. If the list stops far short of that, the worker tries
+again, twice, half an hour apart. If nobody can tell, the account asks you. Until that's settled, nothing
+new goes up on it: it might be there already. One empty page doesn't end your listings either. It takes a
+dashboard that says zero, or a second import that finds nothing.
+
+**When the page crashes or freezes**, the worker closes the browser and tries again five minutes later. A page
+gets two minutes to answer. After three tries an alert tells you, and **Import listings** starts it again.
 
 **Only what is for sale comes in.** Listings that are sold, expired or taken down when OpenVend first
 sees them are left out, and so is one that doesn't say whether it is sold. Deleted listings aren't in

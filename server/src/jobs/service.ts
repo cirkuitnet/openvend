@@ -12,6 +12,7 @@ import {
   type ProgressRequest,
   MarketplaceJobType as JobTypeSchema,
 } from '@openvend/contract';
+import { sql } from 'kysely';
 import { z } from 'zod';
 import { type Database, json } from '../db/index.js';
 import type { ImportStats, Job } from '../db/schema.js';
@@ -22,7 +23,7 @@ import type { PostingService } from '../inventory/posting.js';
 import { NOTHING_TO_RENEW, type RenewService } from '../inventory/renew.js';
 import type { InventoryService } from '../inventory/service.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
-import { nextBatchAt, pacingOf } from './pacing.js';
+import { ASKED_FOR, nextBatchAt, pacingOf } from './pacing.js';
 import { ALREADY_DOWN, type JobQueue, mayBeUp, mayHaveActed } from './queue.js';
 
 /** Re-read window for sale checks, so a sale reported slightly late isn't skipped. */
@@ -77,7 +78,7 @@ export class JobService {
         .select('external_id')
         .where('account_id', '=', job.account_id)
         .execute();
-      payload = { ...payload, accountId: job.account_id, knownExternalIds: known.map((k) => k.external_id) };
+      payload = { ...payload, accountId: job.account_id, knownExternalIds: known.map((k) => k.external_id), unsoldOnly: !!pacing && !account.import_finished_at };
       if (pacing && !account.import_finished_at) {
         if (pacing.listingsPerDay) {
           // A retry keeps its limit: it finishes today's batch rather than starting another.
@@ -154,7 +155,7 @@ export class JobService {
         trx,
         held.account_id,
         { ...part, complete: false, reachedEnd: false },
-        { jobId: job.id, source: 'worker', partial: true, before: partialStats(held) },
+        { jobId: job.id, source: 'worker', partial: true, before: partialStats(held), expected: part.expected },
       );
       await trx.updateTable('job').set({ result: json({ stats }), updated_at: new Date() }).where('id', '=', job.id).execute();
       return true;
@@ -224,7 +225,14 @@ export class JobService {
     switch (type) {
       case 'import_listings': {
         const result = parse(ImportListingsResult, raw);
-        const stats = await this.importer.apply(trx, accountId, result, { jobId: job.id, source, before: partialStats(job) });
+        // As it was sent, from the claim.
+        const { payload } = await trx.selectFrom('job').select('payload').where('id', '=', job.id).executeTakeFirstOrThrow();
+        const stats = await this.importer.apply(trx, accountId, result, {
+          jobId: job.id,
+          source,
+          before: partialStats(job),
+          unsoldOnly: (payload as { unsoldOnly?: boolean }).unsoldOnly,
+        });
         // Keep the job row small: store the stats, not every listing.
         return { complete: result.complete, reachedEnd: result.reachedEnd, count: result.scanned ?? result.listings.length, stats };
       }
@@ -350,11 +358,20 @@ export class JobService {
     } else if (job.type !== 'fetch_photo') {
       await raiseAlert(trx, {
         kind: 'job_failed',
-        message: `${job.type} on ${job.marketplace ?? 'server'} failed: ${error.message}`,
+        message: this.whatFailed(job, error.message),
         accountId: job.account_id,
         jobId: job.id,
       });
     }
+  }
+
+  private whatFailed(job: Job, reason: string): string {
+    const name = (job.marketplace && this.registry.get(job.marketplace)?.displayName) ?? 'the server';
+    const why = reason.replace(/\.?$/, '.');
+    if (job.type === 'import_listings') return `The import from ${name} stopped. ${why} What it read so far is kept. You can start it again under Marketplaces.`;
+    if (job.type === 'check_sales') return `OpenVend couldn't check ${name} for sales. ${why} It tries again by itself.`;
+    if (job.type === 'read_details') return `OpenVend couldn't copy the details of listings from ${name}. ${why} It tries again by itself.`;
+    return `${job.type} on ${name} failed: ${why}`;
   }
 
   /** Lease expiry: requeue, and alert on jobs that ran out of attempts. */
@@ -374,7 +391,9 @@ export class JobService {
    */
   async importWaitsUntil(accountId: string): Promise<Date | null> {
     const account = await this.db.selectFrom('marketplace_account').selectAll().where('id', '=', accountId).executeTakeFirst();
-    return account && this.registry.get(account.marketplace)?.pacing ? nextBatchAt(account) : null;
+    // Reading it again is how to be sure.
+    if (!account || account.import_unconfirmed !== null) return null;
+    return this.registry.get(account.marketplace)?.pacing ? nextBatchAt(account) : null;
   }
 
   /** Queue a marketplace job for an account, routed to the right executor. */
@@ -391,7 +410,7 @@ export class JobService {
     if (!account) return null;
     const descriptor = this.registry.get(account.marketplace);
     if (!descriptor || !this.registry.supports(account.marketplace, type)) return null;
-    return this.queue.enqueue({
+    const queued = await this.queue.enqueue({
       type,
       executor: descriptor.executor,
       marketplace: account.marketplace,
@@ -400,6 +419,18 @@ export class JobService {
       priority: opts.priority ?? 0,
       dedupeKey: `${type === 'import_listings' ? 'import' : 'sales'}:${accountId}`,
     });
+    // Someone wants it now: don't sit out the pause after a failure, unless the marketplace asked for that.
+    if ((opts.priority ?? 0) >= ASKED_FOR && !queued.created) {
+      await this.db
+        .updateTable('job')
+        .set({ run_after: new Date() })
+        .where('id', '=', queued.job.id)
+        .where('status', '=', 'queued')
+        .where('run_after', '>', new Date())
+        .where((eb) => eb.or([eb('error', 'is', null), sql<boolean>`error->>'code' <> 'rate_limited'`]))
+        .execute();
+    }
+    return queued;
   }
 }
 

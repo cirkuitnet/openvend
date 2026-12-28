@@ -19,6 +19,7 @@ import {
 import { log } from '../../log.js';
 import type { BrowserAdapter, PageContext } from '../adapter.js';
 import { CREATE_ITEM, CreateForm } from './create.js';
+import { DASHBOARD, DashboardCollector } from './dashboard.js';
 import { DetailsCollector } from './details.js';
 import { ListingCollector } from './listings.js';
 import type { PageData } from './page-data.js';
@@ -44,6 +45,11 @@ const MISSES = 2;
 const LOOKS_AT_END = { sure: 4, unsure: 8, stuck: 20 };
 
 const YOUR_LISTINGS = '/marketplace/you/selling';
+/** Facebook's own filters for what is for sale. It has one at a time. */
+const UNSOLD = ['?state=LIVE&status[0]=IN_STOCK', '?state=LIVE&status[0]=PENDING'];
+
+/** How reading the list ended: at its end, by a limit of ours, or because Facebook stopped loading. */
+type ReadEnd = 'end' | 'stopped' | 'stuck' | 'no listings';
 
 /**
  * Facebook Marketplace. It opens "Your listings" or a listing, scrolls, and reads. It clicks "Mark as sold"
@@ -72,41 +78,100 @@ export class FacebookAdapter implements BrowserAdapter {
 
   async importListings(ctx: PageContext, payload: ImportListingsPayload): Promise<ImportListingsResultInput> {
     const collector = new ListingCollector(this.linkOrigin);
+    const dashboard = await this.readDashboard(ctx);
+    // Sold ones are read too unless they are left out, and they aren't in that number.
+    const expected = payload.unsoldOnly ? dashboard.exact || null : null;
     const save = async () => {
       if (!ctx.report) return true;
       const fresh = collector.take(SETTLE_MS * this.pace);
       while (fresh.length) {
         const part = fresh.splice(0, MAX_PART);
-        if (!(await ctx.report(part, collector.size))) {
+        if (!(await ctx.report(part, collector.size, expected))) {
           collector.putBack([...part, ...fresh]);
           return false;
         }
       }
       return true;
     };
-    const end = await this.read(ctx, collector, {
+    const until = {
       enough: () => collector.size >= (payload.maxListings ?? Infinity),
       everySoOften: async () => void (await save()),
-    }).catch(async (err: unknown) => {
+    };
+    let end: ReadEnd = 'no listings';
+    let confirmed = true;
+    try {
+      for (const [i, only] of (payload.unsoldOnly ? UNSOLD : ['']).entries()) {
+        if (i) collector.nextList();
+        const here = await this.read(ctx, collector, until, { fromHome: false, only, listening: i > 0 }).catch((err: unknown) => {
+          // Not worth losing the big list for.
+          if (!i || !(err instanceof AdapterError) || err.code !== 'error') throw err;
+          log(`facebook pending listings: ${err.message}`);
+          return 'unread' as const;
+        });
+        // The big list was read by then.
+        if (here === 'unread' || (here === 'stuck' && i)) {
+          confirmed = false;
+          break;
+        }
+        // An empty list doesn't count its pages: the dashboard has to agree.
+        if (here === 'end' ? collector.more !== false : here === 'no listings' && !i) confirmed = false;
+        if (here !== 'no listings') end = here;
+        if (here === 'stopped' || here === 'stuck') break;
+      }
+    } catch (err) {
       // Keep what was read before Facebook objected or someone needed the browser.
       await save();
       throw err;
-    });
+    }
     if (collector.unclear) {
       throw new AdapterError('error', "Couldn't tell which of your listings are sold: Facebook's page looks different than expected.");
     }
+    const { active, exact } = dashboard;
+    if (end === 'end' || end === 'no listings') {
+      const found = collector.count('active');
+      if (end === 'no listings') confirmed = active === 0;
+      else if (exact !== null && found >= exact) confirmed = true;
+      // A few may have sold since.
+      if (active !== null && active - found - collector.count('unknown') > Math.max(3, active * 0.2)) end = 'stuck';
+    }
     if (end === 'stuck') {
       for (let i = 0; i < 3 && !(await save()); i++) await this.pause(5, 10, ctx.signal);
-      throw new AdapterError('error', `Facebook stopped loading your listings after the first ${collector.size}. There are more.`);
+      // After that, a person has to say whether it's all.
+      if (!ctx.lastTry) {
+        throw new AdapterError('transient', `Facebook stopped loading your listings after the first ${collector.size}. There are more.`, { retryAfterSeconds: 1800 });
+      }
+      confirmed = false;
     }
     return {
       listings: collector.take(),
       scanned: collector.size,
       reachedEnd: end !== 'stopped',
+      confirmed,
       // Never claim to have seen them all. If Facebook changes how later listings load, the ones
       // we miss would be marked as ended, and a live listing OpenVend believes is gone can sell twice.
-      complete: end === 'no listings',
+      // With only a part of them asked for, the missing ones may have sold.
+      complete: end === 'no listings' && !payload.unsoldOnly,
     };
+  }
+
+  /** From the home page to the seller dashboard, which counts the listings. Going on without it is fine. */
+  private async readDashboard(ctx: PageContext): Promise<DashboardCollector> {
+    const { page, signal } = ctx;
+    const dashboard = new DashboardCollector();
+    const stop = dashboard.listen(page);
+    try {
+      await this.open(page, '/');
+      await this.pause(3, 7, signal);
+      await this.check(ctx, dashboard);
+      await this.open(page, `${DASHBOARD}/`);
+      await this.pause(4, 8, signal);
+      await dashboard.addPage(page);
+      await this.check(ctx, dashboard);
+    } finally {
+      stop();
+    }
+    log(`facebook dashboard: ${dashboard.active ?? 'no number'} active${dashboard.active !== null && dashboard.exact === null ? ' or more' : ''}`);
+    return dashboard;
   }
 
   /** Facebook has no orders for local sales: a listing that turned "sold" is the sale. */
@@ -124,9 +189,12 @@ export class FacebookAdapter implements BrowserAdapter {
     const statusUpdates = collector.listings
       .filter((l) => active.has(l.externalId) && l.status === 'sold')
       .map((l) => ({ externalId: l.externalId, status: l.status }));
+    // Facebook didn't say that this is all, and it is far less than there was.
+    const short = end === 'end' && collector.more === null && collector.size < Math.min(active.size, payload.maxListings ?? Infinity) * 0.8;
+    const partly = end === 'stuck' || short || (end === 'no listings' && active.size > 0);
     // A sale that was found goes first. Without one, don't pass for a check of the whole list.
-    if (end === 'stuck' && !statusUpdates.length) throw stalled(collector);
-    return { statusUpdates, checkedUntil };
+    if (partly && !statusUpdates.length) throw stalled(collector);
+    return { statusUpdates, checkedUntil: partly ? payload.since : checkedUntil };
   }
 
   /**
@@ -138,7 +206,8 @@ export class FacebookAdapter implements BrowserAdapter {
     const until = (c: ListingCollector) => ({ enough: () => c.has(externalId) || c.size >= (maxListings ?? Infinity) });
     const before = new ListingCollector(this.linkOrigin);
     const end = await this.read(ctx, before, until(before));
-    if (end === 'no listings') return { outcome: 'already_ended', message: 'There are no listings on Facebook' };
+    // It was up a moment ago. Believing that it's gone could sell it twice, so a person has a look.
+    if (end === 'no listings') throw new AdapterError('not_found', 'Facebook shows no listings at all');
     const listing = before.get(externalId);
     if (!listing && end === 'stuck') throw stalled(before);
     if (!listing) throw new AdapterError('not_found', `It isn't among the ${before.size} listings OpenVend looked through`);
@@ -401,7 +470,7 @@ export class FacebookAdapter implements BrowserAdapter {
   private async check({ context, page, signal }: PageContext, data?: PageData, own?: string): Promise<void> {
     signal?.throwIfAborted();
     if (data?.objection) throw new AdapterError('checkpoint', `Facebook asked to slow down (${data.objection}).`);
-    await assertUsable(context, page, this.origin, own);
+    await assertUsable(context, page, this.origin, own, [...(data?.titlesSeen ?? [])]);
   }
 
   /**
@@ -412,10 +481,17 @@ export class FacebookAdapter implements BrowserAdapter {
     ctx: PageContext,
     collector: ListingCollector,
     until: { enough(): boolean; everySoOften?(): Promise<void> },
-    { fromHome = true } = {},
-  ): Promise<'end' | 'stopped' | 'stuck' | 'no listings'> {
+    {
+      fromHome = true,
+      /** The filter to open the page with. */
+      only = '',
+      /** The collector is listening to the page already. */
+      listening = false,
+    } = {},
+  ): Promise<ReadEnd> {
     const { page, signal } = ctx;
-    collector.listen(page);
+    if (!listening) collector.listen(page);
+    const before = collector.size;
     const check = () => this.check(ctx, collector);
 
     // The home page first, then Marketplace, like a person would.
@@ -424,26 +500,29 @@ export class FacebookAdapter implements BrowserAdapter {
       await this.pause(3, 7, signal);
       await check();
     }
-    await this.open(page, YOUR_LISTINGS);
+    await this.open(page, YOUR_LISTINGS + only);
     await this.pause(4, 8, signal);
-    await check();
     // Another page may carry some listings too, and would pass for all of them.
-    if (new URL(page.url()).pathname.replace(/\/$/, '') !== YOUR_LISTINGS) {
-      throw new AdapterError('error', "Couldn't read your listings: Facebook opened a different page.");
-    }
-    await collector.addPage(page);
+    const right = new URL(page.url()).pathname.replace(/\/$/, '') === YOUR_LISTINGS;
+    // Before the check, which has to know the titles.
+    if (right) await collector.addPage(page);
+    await check();
+    if (!right) throw new AdapterError('error', "Couldn't read your listings: Facebook opened a different page.");
 
     // The wheel scrolls what is under the mouse, and the list may scroll inside the page.
     const { x, y } = await page.evaluate(() => ({ x: Math.round(innerWidth * 0.6), y: Math.round(innerHeight * 0.6) }));
     await page.mouse.move(x, y);
 
     // At the end, the page stops growing. Look a few times: the next listings may be slow to load.
-    const deadline = Date.now() + MAX_VISIT_MS;
+    const started = Date.now();
+    const deadline = started + MAX_VISIT_MS;
+    let steps = 0;
     let last = '';
     let quiet = 0;
     let end: 'end' | 'stopped' | 'stuck' = 'stopped';
     let place = await placeAt(page, x, y);
     for (let i = 1; ; i++) {
+      steps = i;
       if (collector.size && until.enough()) break;
       if (Date.now() > deadline) break;
       place = await placeAt(page, x, y);
@@ -470,15 +549,17 @@ export class FacebookAdapter implements BrowserAdapter {
       if (i % 15 === 0) await check();
     }
     const more = collector.more === null ? 'unknown' : collector.more ? 'yes' : 'no';
-    log(`facebook list: ${end} after ${collector.size}, more: ${more}, ${place.height}px${place.inside ? ' inside the page' : ''}${place.covered ? ', covered by a window' : ''}`);
+    const kinds = (['active', 'sold', 'draft', 'unknown'] as const).map((k) => `${collector.count(k)} ${k}`).join(', ');
+    log(`facebook list${only ? ` ${only.slice(only.lastIndexOf('=') + 1)}` : ''}: ${end} after ${collector.size - before} (in all ${kinds}), ${steps} steps in ${Math.round((Date.now() - started) / 1000)}s, more: ${more}, ${place.height}px${place.inside ? ' inside the page' : ''}${place.covered ? ', covered by a window' : ''}`);
     await check();
 
-    if (!collector.size) {
+    if (!collector.hasList) {
       // Tell "no listings" from "Facebook changed the page": the second must not look like
       // every listing ended.
-      const empty = await page.getByText('When you start selling, your listings will appear here').isVisible();
-      if (!empty) throw new AdapterError('error', "Couldn't read your listings: Facebook's page looks different than expected.");
-      return 'no listings';
+      const empty = await page.getByText(only ? /We didn.t find anything/ : 'When you start selling, your listings will appear here').first().isVisible();
+      if (empty) return 'no listings';
+      // Some came without a list around them.
+      if (collector.size === before) throw new AdapterError('error', "Couldn't read your listings: Facebook's page looks different than expected.");
     }
     return end;
   }

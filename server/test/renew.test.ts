@@ -50,7 +50,7 @@ const imported = (ids: string[], renewal?: { inDays: number; left?: number }) =>
     s.importer.apply(
       trx,
       accountId,
-      { listings: ids.map((id) => ({ externalId: id, status: 'active' as const, title: `Thing ${id}`, photoUrls: [], ...(renewal ? { renewal } : {}) })), complete: false, reachedEnd: true },
+      { listings: ids.map((id) => ({ externalId: id, status: 'active' as const, title: `Thing ${id}`, photoUrls: [], ...(renewal ? { renewal } : {}) })), complete: false, confirmed: true, reachedEnd: true },
       { source: 'worker' },
     ),
   );

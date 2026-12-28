@@ -273,8 +273,8 @@ class _AccountCard extends ConsumerWidget {
                         _update(ref, const UpdateAccountRequest(status: UpdateAccountRequestStatus.connected)),
                   ),
                 if (connected) ...[
-                  // The first import goes on by itself, one part a day.
-                  if (!(account.importProgress?.importing ?? false))
+                  // The first import goes on by itself. If it stopped, there is no need to wait for that.
+                  if (account.importProgress case final p when p == null || !p.importing || p.canImport)
                     AsyncButton(
                       label: 'Import listings',
                       kind: ButtonKind.outlined,

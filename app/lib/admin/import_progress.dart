@@ -1,23 +1,28 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
+import '../core/data.dart';
 import '../core/format.dart';
 import '../theme.dart';
+import '../widgets/buttons.dart';
 import '../widgets/info_tip.dart';
 
 String _count(int n) => NumberFormat.decimalPattern().format(n);
 
 /// How far along the first import of an account is. Copying the details takes days when there are
 /// thousands of listings, because OpenVend goes easy on marketplaces without an API.
-class ImportProgressView extends StatelessWidget {
+class ImportProgressView extends ConsumerWidget {
   const ImportProgressView(this.account, this.progress, {super.key});
   final Account account;
   final AccountImportProgress progress;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final p = progress;
+    // The marketplace's own number, where it gives one.
+    final total = (account.listingEstimate ?? 0) > p.scanned ? account.listingEstimate : null;
     final paused = account.status != AccountStatus.connected;
     return Padding(
       padding: const EdgeInsets.only(top: 14, right: 8),
@@ -26,9 +31,31 @@ class ImportProgressView extends StatelessWidget {
         spacing: 6,
         children: [
           if (p.importing) ...[
-            Text('First import: ${_count(p.scanned)} listings read so far', style: context.text.titleSmall),
-            // Nobody knows the total until the end of the list.
-            if (p.running) const _Bar(null, 'First import'),
+            Text(
+              total == null
+                  ? 'First import: ${_count(p.scanned)} listings read so far'
+                  : 'First import: ${_count(p.scanned)} of ${_count(total)} listings read',
+              style: context.text.titleSmall,
+            ),
+            if (p.running) _Bar(total == null ? null : p.scanned / total, 'First import'),
+            if (p.unconfirmed && !p.running && !paused) ...[
+              TipTitle(
+                'Is that all of them?',
+                "The list ended there, but it may have stopped loading. Until that's clear, nothing new goes up on this account.",
+                style: context.text.bodyMedium,
+              ),
+              AsyncButton(
+                label: "Yes, that's all",
+                kind: ButtonKind.outlined,
+                onPressed: () async {
+                  await ref
+                      .read(apiProvider)
+                      .accounts
+                      .updateAccount(id: account.id, body: const UpdateAccountRequest(allListingsRead: true));
+                  ref.invalidate(accountsProvider);
+                },
+              ),
+            ],
             Text(_when(p, paused), style: context.text.bodySmall),
           ],
           if (p.detailsLeft > 0) ...[

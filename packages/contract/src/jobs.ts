@@ -21,6 +21,8 @@ export const ImportListingsPayload = z.object({
   knownExternalIds: z.array(z.string()).default([]),
   /** Stop after reading this many listings from the top of the list. Absent: read to the end. */
   maxListings: z.number().int().positive().optional(),
+  /** Only what is for sale: nothing else would come in anyway. */
+  unsoldOnly: z.boolean().optional(),
 });
 export type ImportListingsPayload = z.infer<typeof ImportListingsPayload>;
 
@@ -123,6 +125,11 @@ export const ImportListingsResult = z.object({
    * next one. Weaker than `complete`, which also vouches that none were missed on the way.
    */
   reachedEnd: z.boolean().default(true),
+  /**
+   * With `reachedEnd`: the marketplace itself said that there are no more. False when the list merely
+   * stopped growing, which may be a page that stopped loading. Workers that don't say aren't sure either.
+   */
+  confirmed: z.boolean().optional(),
 });
 export type ImportListingsResult = z.infer<typeof ImportListingsResult>;
 export type ImportListingsResultInput = z.input<typeof ImportListingsResult>;
@@ -300,6 +307,8 @@ export const ProgressRequest = z.union([
   z.object({
     listings: z.array(ExternalListing).max(500),
     scanned: z.number().int().nonnegative(),
+    /** How many there will be, where the marketplace says so. Null: it doesn't. */
+    expected: z.number().int().positive().nullable().optional(),
   }),
   /** read_details */
   ReadDetailsResult,

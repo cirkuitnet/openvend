@@ -257,6 +257,10 @@ export const toSaleDto = (s: SaleEvent): z.infer<typeof SaleDto> => ({
 export const ImportProgressDto = z.object({
   /** False once a visit has reached the end of the account's listings. */
   importing: z.boolean(),
+  /** The last visit reached what looks like the end, but can't be sure. Someone can say so, or have it read again. */
+  unconfirmed: z.boolean(),
+  /** Whether "Import listings" may be asked for: nothing is running, and it isn't tomorrow's turn. */
+  canImport: z.boolean(),
   /** A visit is under way right now. */
   running: z.boolean(),
   /** Listings read so far, sold ones included. */
@@ -353,7 +357,7 @@ export const AccountDto = z.object({
   settings: z.record(z.string(), z.unknown()),
   salesCheckedUntil: nullableDate,
   lastImportAt: nullableDate,
-  /** How many listings a person said there are. The app no longer asks; versions before 2026-12-28 need the field. */
+  /** How many listings there are for sale, where the marketplace says so. */
   listingEstimate: z.number().int().nullable(),
   /** The first import on a marketplace that is read slowly. Null when there is none, or it is done. */
   importProgress: ImportProgressDto.nullable(),

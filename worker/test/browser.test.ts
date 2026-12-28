@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Browsers } from '../src/browsers.js';
+import type { Config } from '../src/config.js';
+import { JobLoop } from '../src/jobs.js';
 import type { BrowserAdapter, PageContext } from '../src/marketplaces/adapter.js';
 import { FacebookAdapter } from '../src/marketplaces/facebook/index.js';
 import { LiveSignIn } from '../src/sign-in.js';
@@ -34,6 +36,9 @@ beforeEach(() => {
   fb.user = '1000123';
   fb.onMore = null;
   fb.scrollsInside = fb.saysMore = false;
+  fb.active = undefined;
+  fb.inactive = [];
+  fb.filters = true;
   fb.onSold = fb.onRenew = null;
   fb.renewed.length = fb.relisted.length = 0;
   fb.sellingPage = null;
@@ -133,7 +138,7 @@ it('shows the login page, passes input on, and notices the sign-in; jobs then re
 
   // No listings is an answer; a page we can't read is not.
   fb.listings = [];
-  expect(await run((ctx) => adapter.importListings(ctx, { accountId: account, knownExternalIds: [] }))).toEqual({ listings: [], scanned: 0, reachedEnd: true, complete: true });
+  expect(await run((ctx) => adapter.importListings(ctx, { accountId: account, knownExternalIds: [] }))).toEqual({ listings: [], scanned: 0, reachedEnd: true, confirmed: true, complete: true });
   fb.emptyText = false;
   await expect(run((ctx) => adapter.importListings(ctx, { accountId: account, knownExternalIds: [] }))).rejects.toMatchObject({ code: 'error' });
 
@@ -196,7 +201,7 @@ describe('an account with many listings', () => {
       for (const l of part) saved.add(l.externalId);
       return true;
     };
-    await expect(importing({ report })).rejects.toMatchObject({ code: 'error', message: expect.stringContaining('after the first 60') });
+    await expect(importing({ report })).rejects.toMatchObject({ code: 'transient', message: expect.stringContaining('after the first 60') });
     expect(saved.size).toBe(60);
     // Nor for a check of everything, unless it found a sale.
     const check = (ids: string[]) =>
@@ -204,6 +209,84 @@ describe('an account with many listings', () => {
     await expect(check(['390'])).rejects.toMatchObject({ code: 'transient' });
     fb.listings[4]!.is_sold = true;
     expect((await check(['5', '390'])).statusUpdates).toEqual([{ externalId: '5', status: 'sold' }]);
+  });
+
+  it('takes a list for all of it only when Facebook says so, or counts as many', async () => {
+    fb.listings = fb.listings.slice(0, 60);
+    fb.active = null;
+    expect(await importing({})).toMatchObject({ scanned: 60, reachedEnd: true, confirmed: false });
+    fb.active = 60;
+    expect(await importing({})).toMatchObject({ scanned: 60, confirmed: true });
+    // "100 or more" is no proof, but far fewer is.
+    fb.active = 100;
+    await expect(importing({})).rejects.toMatchObject({ code: 'transient', message: expect.stringContaining('after the first 60') });
+    fb.active = null;
+    fb.saysMore = true;
+    expect(await importing({})).toMatchObject({ scanned: 60, confirmed: true });
+  });
+
+  it('leaves out what is not for sale, and says how many there will be', async () => {
+    fb.listings = titles(0, 70).map((id) => ({ id, marketplace_listing_title: `Thing ${id}`, is_sold: Number(id) > 50, is_pending: id === '7', is_live: true }));
+    fb.saysMore = true;
+    const unsold = (extra: Partial<PageContext> = {}) =>
+      run((ctx) => adapter.importListings({ ...ctx, ...extra }, { accountId: account, knownExternalIds: [], unsoldOnly: true }));
+    const expected = new Set<number | null | undefined>();
+    const saved = new Set<string>();
+    const result = await unsold({
+      report: async (part, _, total) => {
+        expected.add(total);
+        for (const l of part) saved.add(l.externalId);
+        return true;
+      },
+    });
+    for (const l of result.listings) saved.add(l.externalId);
+    expect(result).toMatchObject({ scanned: 50, confirmed: true, complete: false });
+    expect([...saved].sort()).toEqual(titles(0, 50).sort());
+    // 50 could be where Facebook stops counting; 49 as well.
+    expect([...expected].every((n) => n === 50)).toBe(true);
+
+    // Facebook may stop taking notice of the filter.
+    fb.filters = false;
+    expect(await unsold()).toMatchObject({ scanned: 70, reachedEnd: true });
+    // Nothing for sale.
+    fb.filters = true;
+    fb.listings = fb.listings.slice(50);
+    // Never "complete": what was up may have sold.
+    expect(await unsold()).toMatchObject({ scanned: 0, confirmed: true, complete: false });
+    fb.active = null;
+    expect(await unsold()).toMatchObject({ scanned: 0, confirmed: false, complete: false });
+    fb.active = 40;
+    await expect(unsold()).rejects.toMatchObject({ code: 'transient' });
+    // In the end, someone has to say.
+    expect(await unsold({ lastTry: true })).toMatchObject({ scanned: 0, reachedEnd: true, confirmed: false });
+  });
+
+  it.each([0, 3])('is not misled by listings that are no longer up (%s pending)', async (pending) => {
+    fb.listings = titles(0, 40).map((id) => ({ id, marketplace_listing_title: `Thing ${id}`, is_sold: false, is_pending: Number(id) <= pending, is_live: Number(id) !== 40 }));
+    fb.inactive = titles(100, 130).map((id) => ({ id, marketplace_listing_title: `Old ${id}`, is_sold: true }));
+    fb.saysMore = true;
+    fb.active = 40;
+    const result = await run((ctx) => adapter.importListings(ctx, { accountId: account, knownExternalIds: [], unsoldOnly: true }));
+    expect(result).toMatchObject({ reachedEnd: true, confirmed: true });
+    expect(result.listings.filter((l) => l.status !== 'sold')).toHaveLength(40);
+  });
+
+  it('is not stopped by a title that reads like a warning, but is by the warning', async () => {
+    fb.listings = fb.listings.slice(0, 30);
+    fb.listings[3]!.marketplace_listing_title = 'Poster "Suspicious  Activity" movie';
+    expect(await importing({})).toMatchObject({ scanned: 30 });
+    fb.listings[4]!.marketplace_listing_title = 'We noticed suspicious activity';
+    expect(await importing({})).toMatchObject({ scanned: 30 });
+  });
+
+  it("doesn't take an empty or short list for a sales check", async () => {
+    const check = () => run((ctx) => adapter.checkSales(ctx, { accountId: account, since: '2026-01-01T00:00:00Z', activeExternalIds: titles(0, 100) }));
+    fb.listings = [];
+    await expect(check()).rejects.toMatchObject({ code: 'transient' });
+    fb.listings = titles(0, 16).map((id) => ({ id, marketplace_listing_title: `Thing ${id}`, is_sold: false, is_live: true }));
+    await expect(check()).rejects.toMatchObject({ code: 'transient' });
+    fb.listings[3]!.is_sold = true;
+    expect(await check()).toEqual({ statusUpdates: [{ externalId: '4', status: 'sold' }], checkedUntil: '2026-01-01T00:00:00Z' });
   });
 
   it('reads no further than a sales check needs', async () => {
@@ -494,7 +577,8 @@ describe('an account with many listings', () => {
     };
 
     it('opens each once, and keeps what is its own', async () => {
-      fb.details = { 1: coat };
+      // A title like that is no warning.
+      fb.details = { 1: { ...coat, marketplace_listing_title: 'Poster: Suspicious Activity' } };
       const { result } = await reading(['1'], { reportDetails: async () => false });
       expect(result).toEqual({
         details: [
@@ -660,3 +744,44 @@ it('turns passkeys down at once, so the page can offer something else', async ()
   expect(notices).toEqual([expect.stringContaining('Try another way')]);
   expect({ user, last: titles.at(-1) }).toEqual({ user: '1', last: 'NotAllowedError NotAllowedError' });
 });
+
+it.each([
+  ['freezes', 'The marketplace page stopped responding.', 1, true],
+  ['crashes', 'The marketplace page crashed.', 3, false],
+])('gives up on a page that %s, and has a browser for the next visit', async (what, message, attempt, retryable) => {
+  const account = randomUUID();
+  let claimed = false;
+  const failed: unknown[] = [];
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    if (req.url!.endsWith('/claim')) {
+      if (claimed) return res.writeHead(204).end();
+      claimed = true;
+      return res.end(JSON.stringify({ id: randomUUID(), type: 'import_listings', marketplace: 'facebook', accountId: account, payload: { accountId: account }, attempt, leaseExpiresAt: new Date().toISOString() }));
+    }
+    if (req.url!.endsWith('/fail')) failed.push(JSON.parse(body));
+    res.end('{}');
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const config = { serverUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, token: async () => 'ovw_test' } as unknown as Config;
+  const stuck = {
+    ...{ id: 'facebook', jobTypes: ['import_listings'], signInUrl: '', signedInUser: async () => null },
+    async importListings({ page }: PageContext) {
+      await page.goto(fb.origin);
+      if (what === 'crashes') await page.goto('chrome://crash').catch(() => {});
+      else await page.evaluate(() => void setTimeout(() => { for (;;); }, 50));
+      // As the scrolling does: no time limit.
+      for (;;) await page.evaluate(() => new Promise((r) => setTimeout(r, 100)));
+    },
+  } as unknown as BrowserAdapter;
+  const loop = new JobLoop(config, browsers, new Map([['facebook', stuck]]), () => false, { everyMs: 200, givesUpMs: 1500 });
+  const running = loop.start();
+  await until(() => failed.length > 0);
+  loop.stop();
+  await running;
+  server.closeAllConnections();
+  server.close();
+  expect(failed).toEqual([{ error: { code: 'transient', message, retryable, retryAfterSeconds: 300 } }]);
+  expect(await browsers.use(account, async (c) => (await c.pages()[0]!.goto(fb.origin))!.status())).toBe(200);
+}, 60_000);

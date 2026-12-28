@@ -5,11 +5,8 @@ import type { InventoryService } from '../inventory/service.js';
 import type { PostingService } from '../inventory/posting.js';
 import type { RenewService } from '../inventory/renew.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
-import { nextBatchAt } from './pacing.js';
+import { BATCH_RETRY_MS, nextBatchAt } from './pacing.js';
 import type { JobService } from './service.js';
-
-/** A first import whose batch failed for good tries again after this long. */
-const BATCH_RETRY_MS = 20 * 3600_000;
 
 /**
  * Periodic work: sale checks, imports, listing details, renewals and new listings per connected account at its own

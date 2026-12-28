@@ -23,7 +23,7 @@ export class Importer {
   async apply(
     trx: Database,
     accountId: string,
-    result: ImportListingsResult,
+    result: Omit<ImportListingsResult, 'confirmed'> & { confirmed?: boolean },
     opts: {
       jobId?: string | null;
       source: 'api' | 'worker';
@@ -31,6 +31,10 @@ export class Importer {
       before?: ImportStats;
       /** More of this run is to come. */
       partial?: boolean;
+      /** How many listings there will be. Null: the marketplace doesn't say. */
+      expected?: number | null;
+      /** Sold listings were left out, so that none of them can turn up here. */
+      unsoldOnly?: boolean;
     },
   ): Promise<ImportStats> {
     const stats: ImportStats = opts.before
@@ -102,7 +106,10 @@ export class Importer {
       await this.importNew(trx, accountId, account.marketplace, ext, candidates, busy, stats);
     }
 
-    if (result.complete) {
+    // An empty page may be a hiccup. That everything is gone takes proof, or a second look that says the same.
+    const emptyAgain = result.complete && !result.listings.length && account.import_unconfirmed === 0;
+    const sure = (result.confirmed ?? opts.source === 'api') || emptyAgain;
+    if (result.complete && sure) {
       for (const prev of existing.values()) {
         if (seen.has(prev.external_id) || prev.status !== 'active') continue;
         await trx
@@ -115,6 +122,7 @@ export class Importer {
     }
 
     const now = new Date();
+    const atEnd = !opts.partial && result.reachedEnd;
     if (result.scanned !== undefined) stats.seen = result.scanned;
     await trx
       .updateTable('marketplace_account')
@@ -122,14 +130,25 @@ export class Importer {
         updated_at: now,
         import_scanned: Math.max(account.import_scanned, result.scanned ?? 0),
         ...(opts.partial ? {} : { last_import_at: now }),
-        ...(!opts.partial && result.reachedEnd ? { import_finished_at: account.import_finished_at ?? now } : {}),
+        ...(opts.partial ? {} : { import_unconfirmed: atEnd && !sure ? (result.scanned ?? result.listings.length) : null }),
+        ...(opts.expected === undefined ? {} : { listing_estimate: opts.expected }),
+        ...(atEnd && sure ? { import_finished_at: account.import_finished_at ?? now } : {}),
         // Where a sale is a listing that turned "sold", reading every listing was a sales check too.
-        ...(!opts.partial && result.reachedEnd && opts.source === 'worker' ? { sales_checked_until: now } : {}),
+        ...(atEnd && sure && !opts.unsoldOnly && opts.source === 'worker' ? { sales_checked_until: now } : {}),
       })
       .where('id', '=', accountId)
       .execute();
     if (!opts.partial) await this.recordRun(trx, accountId, opts.jobId ?? null, result.complete, stats);
 
+    if (atEnd && !sure && !account.import_finished_at) {
+      const name = this.inventory.marketplaceName(account.marketplace);
+      await raiseAlert(trx, {
+        kind: 'job_failed',
+        message: `The import from ${name} may have missed some listings: it found ${result.scanned ?? result.listings.length}. If there are more, start it again under Marketplaces. If that's all, say so there.`,
+        accountId,
+        jobId: opts.jobId ?? null,
+      });
+    }
     if (stats.needsReview > 0) {
       await raiseAlert(trx, {
         kind: 'import_review',

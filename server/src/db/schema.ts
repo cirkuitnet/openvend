@@ -156,7 +156,9 @@ export interface MarketplaceAccountTable {
   import_finished_at: Timestamp | null;
   /** The most listings a visit has read, sold ones included. The next one goes further. */
   import_scanned: Generated<number>;
-  /** How many listings a person says there are, for the time estimate. */
+  /** What the last import read, if it reached what looked like the end but may not have been. */
+  import_unconfirmed: number | null;
+  /** How many listings there are, as far as the marketplace says so. */
   listing_estimate: number | null;
   created_at: CreatedAt;
   updated_at: UpdatedAt;
