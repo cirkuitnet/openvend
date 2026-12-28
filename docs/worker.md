@@ -98,7 +98,7 @@ stand-in for Facebook. Clicking may draw more attention to an account than readi
 - The same goes for an item you mark sold in OpenVend, also when you pick Facebook as the place it
   sold. If you marked it there yourself already, nothing is counted twice.
 - The worker opens the listing's own page, clicks, and opens the page again to check.
-- If that page has no such button, it looks for the listing among the first 250 of your list. There it
+- If that page has no such button, it looks for the listing among the first 300 of your list. There it
   leaves the click to you, with an alert, when two unsold listings have the same title.
 - You also get an alert when it can't find the listing, or can't confirm that it worked. **Try again** is on the alert.
 - Archiving an item, or choosing **Take down** for one that didn't sell, still raises an alert: the
@@ -126,8 +126,8 @@ It is off by default.
 | | Default |
 |---|---|
 | First import | The whole list in one visit, saved as it goes |
-| Sales check | Every hour, the first 250 listings of the list |
-| Import after that | Once a day, the whole list. This also finds sales further down. |
+| Sales check | Every hour, the 300 newest of your sold listings, with Facebook's own filter for them |
+| Import after that | Once a day, the whole list. This also finds older sales. |
 | Copying details | Up to 300 listings a day (100 on the first day, 200 on the second), 10 per visit, 15 to 45 seconds between them. Listings put up or marked sold that day count too. |
 | New listings | At most 10 a day, evenly between 9 AM and 9 PM |
 | Marking sold | At most 20 in 24 hours, 10 minutes apart |
@@ -159,8 +159,10 @@ gets two minutes to answer. After three tries an alert tells you, and **Import l
 sees them are left out, and so is one that doesn't say whether it is sold. Deleted listings aren't in
 the list at all. Delete one after it came in, and OpenVend doesn't notice: archive the item yourself.
 
-**A sale** of something below the first 250 listings is found by the daily import, so up to a day
-later. If you make imports rarer, those sales take longer to notice.
+**A sale** is noticed within the hour, unless the item was listed so long ago that 300 later ones have
+sold: Facebook sorts that list by when things were listed. The daily import finds those, so up to a day
+later. It also updates which listings are pending. If you make imports rarer, both take longer. When
+nothing has sold yet, or the filter doesn't work, the check reads the first 300 of all listings instead.
 
 **It stops** when Facebook shows a warning or a security check, says there were too many requests, or
 signs the account out. The account pauses, photo downloads included, and an alert asks you to look.

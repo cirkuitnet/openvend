@@ -206,6 +206,7 @@ describe('an account with many listings', () => {
     await expect(importing({ report })).rejects.toMatchObject({ code: 'transient', message: expect.stringContaining('after the first 60') });
     expect(saved.size).toBe(60);
     // Nor for a check of everything, unless it found a sale.
+    fb.filters = false;
     const check = (ids: string[]) =>
       run((ctx) => adapter.checkSales(ctx, { accountId: account, since: new Date().toISOString(), activeExternalIds: ids }));
     await expect(check(['390'])).rejects.toMatchObject({ code: 'transient' });
@@ -349,17 +350,54 @@ describe('an account with many listings', () => {
     fb.listings[3]!.is_sold = true;
     fb.listings[4]!.is_pending = true;
     fb.listings[5]!.is_pending = false;
+    fb.filters = false;
     expect(await check()).toEqual({ statusUpdates: [{ externalId: '4', status: 'sold' }], pending: { 5: true, 6: false }, checkedUntil: '2026-01-01T00:00:00Z' });
   });
 
-  it('reads no further than a sales check needs', async () => {
+  describe('checking for sales', () => {
     const check = (activeExternalIds: string[], maxListings: number) =>
-      run((ctx) => adapter.checkSales(ctx, { accountId: account, since: new Date().toISOString(), activeExternalIds, maxListings }));
-    expect((await check(['5'], 250)).statusUpdates).toEqual([]);
-    expect(fb.asked).toEqual([]);
-    expect((await check(['5', '390'], 100)).statusUpdates).toEqual([]);
-    expect(Math.max(...fb.asked)).toBeLessThan(140);
-    expect((await check(['5', '390'], 1000)).statusUpdates).toEqual([{ externalId: '390', status: 'sold' }]);
+      run((ctx) => adapter.checkSales(ctx, { accountId: account, since: '2026-01-01T00:00:00Z', activeExternalIds, maxListings }));
+
+    it('reads what sold, however far down it is among all listings', async () => {
+      fb.saysMore = true;
+      const result = await check(['5', '390'], 100);
+      expect(result.statusUpdates).toEqual([{ externalId: '390', status: 'sold' }]);
+      expect(result.pending).toBeUndefined();
+      expect(result.checkedUntil > '2026-01-01T00:00:00Z').toBe(true);
+      expect(fb.asked).toEqual([]);
+      expect((await check(['5'], 100)).statusUpdates).toEqual([]);
+    });
+
+    it('reads no more of what sold than it may, and says so when Facebook stops loading it', async () => {
+      for (const l of fb.listings) l.is_sold = Number(l.id) > 100;
+      expect((await check(['5', '390'], 60)).statusUpdates).toEqual([]);
+      expect(Math.max(...fb.asked)).toBeLessThan(100);
+      // It loads no more, so a sale counts, but not as a check.
+      fb.saysMore = true;
+      fb.onMore = () => '{}';
+      expect(await check(['101', '390'], 200)).toEqual({ statusUpdates: [{ externalId: '101', status: 'sold' }], checkedUntil: '2026-01-01T00:00:00Z' });
+    });
+
+    it.each([true, false])('looks at all listings when the end of what sold is not certain (says there are more: %s)', async (saysMore) => {
+      fb.saysMore = saysMore;
+      fb.stuck = saysMore ? 'OUT_OF_STOCK' : null;
+      expect((await check(['5', '7', '300'], 60)).pending).toBeDefined();
+    });
+
+    it('scrolls through nothing when nothing is up', async () => {
+      expect(await check([], 100)).toMatchObject({ statusUpdates: [] });
+      expect(fb.asked).toEqual([]);
+    });
+
+    it.each(['ignored', 'broken'])('reads all listings when the filter is %s', async (how) => {
+      if (how === 'ignored') fb.filters = false;
+      else for (const l of fb.listings) l.is_sold = false;
+      fb.listings[4]!.is_sold = how === 'ignored';
+      const { statusUpdates, pending } = await check(['5', '7', '300'], 60);
+      expect(statusUpdates).toEqual(how === 'ignored' ? [{ externalId: '5', status: 'sold' }] : []);
+      expect(pending).toBeDefined();
+      expect(Math.max(...fb.asked)).toBeLessThan(100);
+    });
   });
 
   it.each([

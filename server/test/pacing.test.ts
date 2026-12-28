@@ -144,7 +144,7 @@ describe('taking listings down', () => {
     await sell(2);
     await t.db.updateTable('listing').set({ status: 'ended' }).where('external_id', '=', 'S0').execute();
     const job = (await caps('delist')).body;
-    expect(job.payload).toMatchObject({ externalId: 'S1', maxListings: 250 });
+    expect(job.payload).toMatchObject({ externalId: 'S1', maxListings: 300 });
     await post(`/worker/jobs/${job.id}/fail`, { error: { code: 'error', message: 'Lost the page.', acted: true } });
     const alerts = await t.db.selectFrom('alert').select(['kind', 'message']).execute();
     expect(alerts).toEqual([{ kind: 'delist_failed', message: expect.stringContaining('Lost the page. It may still be up') }]);
@@ -318,7 +318,7 @@ describe('the first import', () => {
 
 it('sales checks read only the top of the list', async () => {
   await scheduler.tick();
-  expect((await claim('check_sales')).body.payload.maxListings).toBe(250);
+  expect((await claim('check_sales')).body.payload.maxListings).toBe(300);
 });
 
 it('takes first photos from the worker, and downloads only the others', async () => {

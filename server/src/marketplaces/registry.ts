@@ -149,7 +149,7 @@ export const facebookDescriptor = {
   },
   pacing: {
     listingsPerDay: 0,
-    salesCheckListings: 250,
+    salesCheckListings: 300,
     detailsPerDay: 300,
     detailsPerVisit: 10,
     photoSeconds: 15,

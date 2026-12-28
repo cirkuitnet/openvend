@@ -224,7 +224,9 @@ const renewPage = (listings: Record<string, unknown>[]) => {
 export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFacebook> {
   /** The listings a filter leaves. */
   const kept = (status: string | null) =>
-    !status ? fb.listings : fb.listings.filter((l) => !l.is_sold && !l.is_draft && !!l.is_pending === (status === 'PENDING'));
+    !status ? fb.listings
+    : status === 'OUT_OF_STOCK' ? fb.listings.filter((l) => l.is_sold)
+    : fb.listings.filter((l) => !l.is_sold && !l.is_draft && !!l.is_pending === (status === 'PENDING'));
   const part = (from: number, status: string | null) => {
     const all = kept(status);
     return { nodes: all.slice(from, from + fb.pageSize), ...(fb.saysMore ? { page_info: { has_next_page: from + fb.pageSize < all.length || (!!status && status === fb.stuck) } } : {}) };

@@ -59,6 +59,8 @@ const UNSOLD = [
   { only: '?state=LIVE&status[0]=PENDING', pending: true },
 ];
 const ALL = [{ only: '', pending: undefined }];
+/** And for "Sold & out of stock", with what was listed last first. */
+const SOLD = '?state=LIVE&status[0]=OUT_OF_STOCK';
 
 /** How reading the list ended: at its end, by a limit of ours, or because Facebook stopped loading. */
 type ReadEnd = 'end' | 'stopped' | 'stuck' | 'no listings';
@@ -201,30 +203,74 @@ export class FacebookAdapter implements BrowserAdapter {
     return dashboard;
   }
 
-  /** Facebook has no orders for local sales: a listing that turned "sold" is the sale. */
+  /**
+   * Facebook has no orders for local sales: a listing that turned "sold" is the sale. Those are together
+   * under Facebook's filter for them, so the same number of listings reaches much further back there.
+   */
   async checkSales(ctx: PageContext, payload: CheckSalesPayload): Promise<CheckSalesResultInput> {
     const checkedUntil = new Date().toISOString();
-    const collector = new ListingCollector(this.linkOrigin);
     const active = new Set(payload.activeExternalIds);
+    const max = payload.maxListings ?? Infinity;
+    const sales = (c: ListingCollector) =>
+      c.listings.filter((l) => active.has(l.externalId) && l.status === 'sold').map((l) => ({ externalId: l.externalId, status: l.status }));
+
+    // With nothing up there is no sale to find, only the sign-in to check.
+    const sold = active.size ? await this.readSold(ctx, max) : null;
+    if (sold) {
+      const statusUpdates = sales(sold.collector);
+      if (sold.proven) return { statusUpdates, checkedUntil };
+      // A sale that was found goes first. Without one, look at the other list.
+      if (statusUpdates.length) return { statusUpdates, checkedUntil: payload.since };
+    }
+
+    const collector = new ListingCollector(this.linkOrigin);
     const unseen = new Set(active);
-    const end = await this.read(ctx, collector, {
-      enough: () => {
-        for (const id of unseen) if (collector.has(id)) unseen.delete(id);
-        return !unseen.size || collector.size >= (payload.maxListings ?? Infinity);
+    const end = await this.read(
+      ctx,
+      collector,
+      {
+        enough: () => {
+          for (const id of unseen) if (collector.has(id)) unseen.delete(id);
+          return !unseen.size || collector.size >= max;
+        },
       },
-    });
-    const statusUpdates = collector.listings
-      .filter((l) => active.has(l.externalId) && l.status === 'sold')
-      .map((l) => ({ externalId: l.externalId, status: l.status }));
+      { fromHome: !active.size },
+    );
+    const statusUpdates = sales(collector);
     const pending = Object.fromEntries(
       collector.listings.flatMap((l) => (active.has(l.externalId) && l.pending !== undefined ? [[l.externalId, l.pending]] : [])),
     );
     // Facebook didn't say that this is all, and it is far less than there was.
-    const short = end === 'end' && collector.more === null && collector.size < Math.min(active.size, payload.maxListings ?? Infinity) * 0.8;
+    const short = end === 'end' && collector.more === null && collector.size < Math.min(active.size, max) * 0.8;
     const partly = end === 'stuck' || short || (end === 'no listings' && active.size > 0);
-    // A sale that was found goes first. Without one, don't pass for a check of the whole list.
     if (partly && !statusUpdates.length) throw stalled(collector);
     return { statusUpdates, pending, checkedUntil: partly ? payload.since : checkedUntil };
+  }
+
+  /**
+   * The list of what sold. Null when it says nothing: it is empty, unreadable or full of other
+   * listings, which is also how it would look if Facebook changed the filter. Proven when it was
+   * read as far as asked, or Facebook says that it ends there.
+   */
+  private async readSold(ctx: PageContext, max: number): Promise<{ collector: ListingCollector; proven: boolean } | null> {
+    const collector = new ListingCollector(this.linkOrigin);
+    let filtered = true;
+    const enough = () => {
+      // An ad for one that is up may be on the page too.
+      if (collector.size > 5 && collector.count('sold') < collector.size / 2) filtered = false;
+      return !filtered || collector.size >= max;
+    };
+    let end: ReadEnd;
+    try {
+      end = await this.read(ctx, collector, { enough }, { only: SOLD });
+    } catch (err) {
+      if (!(err instanceof AdapterError) || err.code !== 'error') throw err;
+      log(`facebook sold listings: ${err.message}`);
+      return null;
+    }
+    const full = enough();
+    if (end === 'no listings' || !filtered || !collector.count('sold')) return null;
+    return { collector, proven: full || (end === 'end' && collector.more === false) };
   }
 
   /**
@@ -272,11 +318,16 @@ export class FacebookAdapter implements BrowserAdapter {
       await details.addPage(page);
       await listing.addPage(page);
       await this.check(ctx, listing, details.details?.description);
-      if (!new URL(page.url()).pathname.includes(`/${externalId}`)) return { state: 'unclear', button };
+      if (!new URL(page.url()).pathname.includes(`/${externalId}`)) {
+        log('facebook listing page: opened a different one');
+        return { state: 'unclear', button };
+      }
       const [unsold, sold] = await Promise.all([button.count(), page.getByRole('button', { name: /^Mark as available/ }).count()]);
       // With several, there is no telling whose they are.
       if (unsold === 1 && !sold) return { state: 'unsold', button };
       if (!unsold && (sold === 1 || listing.get(externalId)?.status === 'sold')) return { state: 'sold', button };
+      const visible = (await Promise.all((await button.all()).map((b) => b.isVisible()))).filter(Boolean).length;
+      log(`facebook listing page: unclear, ${unsold} "Mark as sold" (${visible} visible), ${sold} "Mark as available", the data says ${listing.get(externalId)?.status ?? 'nothing'}`);
       return { state: 'unclear', button };
     } finally {
       for (const stop of stops) stop();
@@ -446,8 +497,10 @@ export class FacebookAdapter implements BrowserAdapter {
       await this.check(ctx, collector, details?.description);
       if (!new URL(page.url()).pathname.includes(`/${externalId}`)) return 'gone';
       if (!details) return (await page.getByText(/isn't available/i).count()) ? 'gone' : 'strange';
-      const canMarkSold = (await page.getByRole('button', { name: /^Mark as sold/ }).count()) > 0;
-      return { ...details, canMarkSold };
+      const buttons = await page.getByRole('button', { name: /^Mark as sold/ }).count();
+      // Marking it sold needs exactly one.
+      if (buttons !== 1) log(`facebook listing page: ${buttons} "Mark as sold"`);
+      return { ...details, canMarkSold: buttons > 0 };
     } finally {
       stop();
     }
