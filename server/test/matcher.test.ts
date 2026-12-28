@@ -1,6 +1,6 @@
 import { ExternalListing } from '@openvend/contract';
 import { describe, expect, it } from 'vitest';
-import { type MatchableItem, decideMatch, normalizeText, sizesDiffer, titleSimilarity } from '../src/inventory/matcher.js';
+import { MatchIndex, type MatchableItem, REVIEW_THRESHOLD, decideMatch, normalizeText, scoreCandidate, sizesDiffer, titleSimilarity } from '../src/inventory/matcher.js';
 
 const listing = (o: Partial<ExternalListing> & { title: string }) =>
   ExternalListing.parse({ externalId: 'x1', status: 'active', ...o });
@@ -89,5 +89,50 @@ describe('matcher', () => {
     const d = decideMatch(listing({ title: 'Red wool coat' }), items);
     expect(d.kind).toBe('review');
     if (d.kind === 'review') expect(d.candidates).toHaveLength(3);
+  });
+});
+
+describe('MatchIndex', () => {
+  // The same every time.
+  let seed = 7;
+  const random = (n: number) => (seed = (seed * 48_271) % 2_147_483_647) % n;
+  const words = ['wool', 'coat', 'red', 'blue', 'lamp', 'brass', 'pyrex', 'bowl', 'nike', 'shirt', 'vintage', 'boots', 'set', '501', 'denim', 'silk', 'xl', 'chair'];
+  const pick = (from: (string | null)[]) => from[random(from.length)]!;
+  const made = (n: number): MatchableItem[] =>
+    Array.from({ length: n }, (_, i) =>
+      item({
+        id: `i${i}`,
+        title: Array.from({ length: 1 + random(6) }, () => pick(words)).join(' '),
+        brand: pick([null, 'Nike', 'Pyrex']),
+        size: pick([null, 'M', 'L', '32x30']),
+        price_cents: random(3) ? 1000 + random(9000) : null,
+        sameImport: !random(4),
+      }),
+    );
+
+  it('finds what comparing with every item finds', () => {
+    const items = made(400);
+    const index = new MatchIndex(items);
+    let reviews = 0;
+    for (const like of made(400)) {
+      const l = listing({ title: like.title, ...(like.brand ? { brand: like.brand } : {}), ...(like.size ? { size: like.size } : {}) });
+      const all = items
+        .filter((i) => !i.sameImport || normalizeText(i.title) === normalizeText(l.title))
+        .filter((i) => !sizesDiffer(l.size ?? '', i.size ?? '') && !sizesDiffer(l.title, i.title))
+        .map((i) => scoreCandidate(l, i))
+        .filter((c) => c.score >= REVIEW_THRESHOLD)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 3);
+      expect(decideMatch(l, index)).toEqual(all.length ? { kind: 'review', candidates: all } : { kind: 'create' });
+      if (all.length) reviews++;
+    }
+    expect(reviews).toBeGreaterThan(50);
+  });
+
+  it('knows an item as soon as it is added', () => {
+    const index = new MatchIndex();
+    index.add(item({ id: 'a', title: 'Red wool coat', sku: 'A-1' }));
+    expect(decideMatch(listing({ title: 'Red wool coat' }), index).kind).toBe('review');
+    expect(decideMatch(listing({ title: 'Other', sku: 'a-1' }), index)).toMatchObject({ kind: 'link', itemId: 'a' });
   });
 });

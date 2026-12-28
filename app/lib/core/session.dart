@@ -77,7 +77,9 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
 
   /// Use the server at [url], an origin. Throws if OpenVend doesn't answer there.
   Future<void> connect(String url) async {
+    final before = ref.read(serverUrlProvider);
     await _connection.useServer(await findServer(ref, url));
+    if (before != null && before != ref.read(serverUrlProvider)) unawaited(forgetPhotos());
     ref.invalidateSelf();
   }
 

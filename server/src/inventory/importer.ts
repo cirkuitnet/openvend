@@ -3,7 +3,7 @@ import { type Database, json } from '../db/index.js';
 import type { ImportStats, Listing } from '../db/schema.js';
 import { MAY_BE_UP } from '../jobs/queue.js';
 import { postTurnedUp, raiseAlert } from './alerts.js';
-import { type MatchableItem, decideMatch } from './matcher.js';
+import { MatchIndex, decideMatch } from './matcher.js';
 import { importedRenewal, renewalColumns } from './renew.js';
 import type { InventoryService } from './service.js';
 
@@ -61,7 +61,8 @@ export class Importer {
         .filter((l) => l.item_id && (l.status === 'active' || l.status === 'draft'))
         .map((l) => l.item_id!),
     );
-    const candidates: MatchableItem[] = (
+    const candidates = new MatchIndex(
+      (
       await trx
         .selectFrom('item')
         .select(['id', 'sku', 'title', 'brand', 'size', 'price_cents', 'created_at'])
@@ -85,7 +86,8 @@ export class Importer {
         .execute()
     )
       .map((i) => ({ ...i, sameImport: busy.has(i.id) }))
-      .filter((i) => !i.sameImport || (importingSince && i.created_at >= importingSince));
+      .filter((i) => !i.sameImport || (importingSince && i.created_at >= importingSince)),
+    );
 
     const seen = new Set<string>();
     for (const ext of result.listings) {
@@ -208,7 +210,7 @@ export class Importer {
     accountId: string,
     marketplace: string,
     ext: ExternalListing,
-    candidates: MatchableItem[],
+    candidates: MatchIndex,
     busy: Set<string>,
     stats: ImportStats,
   ): Promise<void> {
@@ -290,7 +292,7 @@ export class Importer {
     await trx.insertInto('listing').values({ ...base, item_id: item.id, link_state: 'linked' }).execute();
     stats.createdItems++;
     // Later listings in the same import may be the same item cross-posted twice.
-    candidates.push({
+    candidates.add({
       id: item.id,
       sku: item.sku,
       title: item.title,

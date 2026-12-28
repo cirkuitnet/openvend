@@ -9,6 +9,7 @@ import { BATCH_RETRY_MS, nextBatchAt } from './pacing.js';
 import type { JobService } from './service.js';
 
 const DAY_MS = 24 * 3600_000;
+const FORGET_AT_ONCE = 1000;
 
 /**
  * Periodic work: sale checks, imports, listing details, renewals and new listings per connected account at its own
@@ -92,13 +93,20 @@ export class Scheduler {
   /** There is a job for every photo, thousands of them. Once a day, those that are done and a week old go. */
   private async forgetPhotoJobs(now: Date): Promise<void> {
     if (now.getTime() - this.photosForgottenAt < DAY_MS) return;
-    this.photosForgottenAt = now.getTime();
-    await this.db
+    const { numDeletedRows } = await this.db
       .deleteFrom('job')
-      .where('type', '=', 'fetch_photo')
-      .where('status', 'in', ['succeeded', 'cancelled'])
-      .where('updated_at', '<', new Date(now.getTime() - 7 * DAY_MS))
-      .execute();
+      .where('id', 'in', (eb) =>
+        eb
+          .selectFrom('job')
+          .select('id')
+          .where('type', '=', 'fetch_photo')
+          .where('status', 'in', ['succeeded', 'cancelled'])
+          .where('updated_at', '<', new Date(now.getTime() - 7 * DAY_MS))
+          .limit(FORGET_AT_ONCE),
+      )
+      .executeTakeFirstOrThrow();
+    // More of them: the next tick goes on.
+    if (numDeletedRows < FORGET_AT_ONCE) this.photosForgottenAt = now.getTime();
   }
 
   private async lastJobs(accountId: string): Promise<Record<string, Date | undefined>> {

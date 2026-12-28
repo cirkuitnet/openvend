@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show FileSystemException;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -10,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:openvend/admin/live_sign_in.dart';
 import 'package:openvend/core/api.dart';
 import 'package:openvend/core/connection.dart';
+import 'package:openvend/core/photo_files_io.dart';
 import 'package:openvend/core/provider_login.dart';
 import 'package:openvend/main.dart';
 import 'package:openvend/router.dart';
@@ -290,6 +292,8 @@ extension PumpApp on WidgetTester {
       ..physicalSize = size
       ..devicePixelRatio = 1;
     addTearDown(view.reset);
+    // Tests keep no photos.
+    PhotoFiles.instance = PhotoFiles(folder: () async => throw const FileSystemException('none'));
     final container = ProviderContainer(
       retry: (_, _) => null,
       overrides: [

@@ -74,6 +74,39 @@ void main() {
     expect(await kept(), hasLength(1));
   });
 
+  test('goes on when the system emptied the folder', () async {
+    final all = files();
+    await all.download(photo(1), {});
+    await settle();
+    await Directory('${folder.path}/photos').delete(recursive: true);
+    await all.download(photo(2), {});
+    await settle();
+    await all.download(photo(3), {});
+    await settle();
+    expect(await all.read(photo(3)), isNotNull);
+  });
+
+  test('a server that never answers does not keep the others waiting', () async {
+    final stuck = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    var hang = true;
+    stuck.listen((r) async {
+      if (hang) return;
+      r.response.add([1]);
+      await r.response.close();
+    });
+    final all = PhotoFiles(folder: () async => folder, patience: const Duration(milliseconds: 200));
+    Uri at(int n) => Uri.parse('http://127.0.0.1:${stuck.port}/$n');
+    await Future.wait([for (var n = 0; n < 8; n++) expectLater(all.download(at(n), {}), throwsA(anything))]);
+    hang = false;
+    expect(await all.download(at(9), {}), hasLength(1));
+    await stuck.close(force: true);
+  });
+
+  test('says when an older server does not know the size', () async {
+    status = 400;
+    await expectLater(files().download(photo(1), {}), throwsA(isA<PhotoRefused>()));
+  });
+
   test('works without a place to keep them', () async {
     final none = PhotoFiles(folder: () async => throw const FileSystemException('no'));
     expect(await none.read(photo(1)), null);

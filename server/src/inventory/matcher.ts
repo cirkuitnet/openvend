@@ -24,6 +24,11 @@ export type MatchDecision =
 /** Candidates at or above this score go to the review queue instead of becoming new items. */
 export const REVIEW_THRESHOLD = 0.5;
 const MAX_CANDIDATES = 3;
+const SAME_BRAND = 0.1;
+const SAME_SIZE = 0.05;
+/** What a candidate can get on top of its title. */
+const MAX_BONUS = SAME_BRAND + SAME_SIZE;
+const ROUNDING = 0.001;
 
 // Reseller shorthand and filler that says nothing about which item it is.
 const STOPWORDS = new Set([
@@ -131,7 +136,7 @@ export function scoreCandidate(listing: ExternalListing, item: MatchableItem): M
 
   const brand = sameText(listing.brand, item.brand);
   if (brand === true) {
-    score += 0.1;
+    score += SAME_BRAND;
     reasons.push('same brand');
   } else if (brand === false) {
     score -= 0.2;
@@ -140,7 +145,7 @@ export function scoreCandidate(listing: ExternalListing, item: MatchableItem): M
 
   const size = sameText(listing.size, item.size);
   if (size === true) {
-    score += 0.05;
+    score += SAME_SIZE;
     reasons.push('same size');
   } else if (size === false) {
     score -= 0.15;
@@ -164,24 +169,76 @@ export function scoreCandidate(listing: ExternalListing, item: MatchableItem): M
 }
 
 /**
+ * The items an import compares with. Scoring one is cheap, but every listing against every item is
+ * millions of times, so a listing is only scored against items that share a word with it. Without
+ * one in common nothing reaches the review threshold.
+ */
+export class MatchIndex {
+  private readonly items: MatchableItem[] = [];
+  private readonly bySku = new Map<string, number>();
+  /** Places in `items`, in order. */
+  private readonly byToken = new Map<string, number[]>();
+  /** How many words each has. */
+  private readonly lengths: number[] = [];
+
+  constructor(items: Iterable<MatchableItem> = []) {
+    for (const item of items) this.add(item);
+  }
+
+  add(item: MatchableItem): void {
+    const at = this.items.push(item) - 1;
+    const sku = item.sku?.trim().toLowerCase();
+    if (sku && !this.bySku.has(sku)) this.bySku.set(sku, at);
+    const tokens = titleTokens(item.title);
+    this.lengths.push(tokens.size);
+    for (const token of tokens) {
+      const same = this.byToken.get(token);
+      if (same) same.push(at);
+      else this.byToken.set(token, [at]);
+    }
+  }
+
+  withSku(sku: string): MatchableItem | undefined {
+    const at = this.bySku.get(sku.trim().toLowerCase());
+    return at === undefined ? undefined : this.items[at];
+  }
+
+  /** The items with enough words in common to be worth a look, in the order they were added. */
+  like(title: string): MatchableItem[] {
+    const tokens = titleTokens(title);
+    const shared = new Map<number, number>();
+    for (const token of tokens) for (const at of this.byToken.get(token) ?? []) shared.set(at, (shared.get(at) ?? 0) + 1);
+    return [...shared]
+      // The least the title has to bring, if everything else fits.
+      .filter(([at, n]) => (2 * n) / (tokens.size + this.lengths[at]!) >= REVIEW_THRESHOLD - MAX_BONUS - ROUNDING)
+      .map(([at]) => at)
+      .sort((a, b) => a - b)
+      .map((at) => this.items[at]!);
+  }
+}
+
+/**
  * Decide what to do with an imported listing that OpenVend doesn't know yet.
  *
  * Only an exact SKU match links automatically. A wrong link means OpenVend would later
  * delist the wrong item when something sells, so fuzzy matches always go to a human.
  */
-export function decideMatch(listing: ExternalListing, items: readonly MatchableItem[]): MatchDecision {
+export function decideMatch(listing: ExternalListing, known: MatchIndex | readonly MatchableItem[]): MatchDecision {
+  const index = known instanceof MatchIndex ? known : new MatchIndex(known);
   if (listing.sku) {
     const sku = listing.sku.trim().toLowerCase();
-    const hit = items.find((i) => i.sku && i.sku.trim().toLowerCase() === sku);
+    const hit = sku ? index.withSku(sku) : undefined;
     if (hit) return { kind: 'link', itemId: hit.id, reason: 'sku' };
   }
   const title = normalizeText(listing.title);
-  const candidates = items
+  const candidates = index
+    .like(listing.title)
     .filter((i) => !i.sameImport || normalizeText(i.title) === title)
+    .map((i) => ({ item: i, candidate: scoreCandidate(listing, i) }))
+    .filter(({ candidate }) => candidate.score >= REVIEW_THRESHOLD)
     // The same shirt in M and L.
-    .filter((i) => !sizesDiffer(listing.size ?? '', i.size ?? '') && !sizesDiffer(listing.title, i.title))
-    .map((i) => scoreCandidate(listing, i))
-    .filter((c) => c.score >= REVIEW_THRESHOLD)
+    .filter(({ item: i }) => !sizesDiffer(listing.size ?? '', i.size ?? '') && !sizesDiffer(listing.title, i.title))
+    .map(({ candidate }) => candidate)
     .sort((a, b) => b.score - a.score)
     .slice(0, MAX_CANDIDATES);
   return candidates.length ? { kind: 'review', candidates } : { kind: 'create' };

@@ -1,7 +1,8 @@
-import 'package:flutter/gestures.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:openvend/core/data.dart';
 
 import 'fake_server.dart';
 
@@ -69,29 +70,39 @@ void main() {
     scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first,
   );
 
-  testWidgets('activity goes on as far as you scroll, and news only reloads the top', (t) async {
+  testWidgets('activity goes on as far as you scroll, and stays complete when much comes in', (t) async {
+    newest = 90;
     await t.pumpApp(server, size: phone, at: '/activity');
-    expect(asked, [(0, 60)]);
+    expect(asked, [(0, 61)]);
     await toEnd(t, find.text('made up 1'));
-    expect(asked, [(0, 60), (60, 60), (120, 60), (180, 60)]);
-    asked.clear();
-    newest = 201;
+    expect(asked, [(0, 61), (60, 61)]);
+    newest = 400;
     await t.pump(const Duration(seconds: 6));
     await t.pump();
-    expect(asked, [(0, 60)]);
-    // Still there, without a gap or a double.
-    expect(find.text('made up 1'), findsOneWidget);
-    expect(find.text('made up 2'), findsOneWidget);
-    await t.sendEventToBinding(const PointerScrollEvent(position: Offset(100, 400), scrollDelta: Offset(0, -99999)));
-    await t.pump();
-    expect(find.text('made up 201'), findsOneWidget);
+    final container = ProviderScope.containerOf(t.element(find.byType(CustomScrollView)));
+    final rows = container.read(jobsProvider(null)).requireValue.rows;
+    expect([for (final row in rows) row.type], [for (var n = 400; n > 310; n--) 'made_up_$n']);
+    await t.pumpAndSettle();
+  });
+
+  testWidgets('stops asking at the end, however many there are', (t) async {
+    newest = 60;
+    await t.pumpApp(server, size: phone, at: '/alerts');
+    await toEnd(t, find.text('Number 1.'));
+    // One was marked done meanwhile.
+    ProviderScope.containerOf(t.element(find.byType(CustomScrollView))).invalidate(alertListProvider);
+    await t.pumpAndSettle();
+    asked.clear();
+    await t.pump(const Duration(seconds: 5));
+    expect(asked, isEmpty);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
   });
 
   testWidgets('alerts go on as far as you scroll', (t) async {
     await t.pumpApp(server, size: phone, at: '/alerts');
     asked.clear();
     await toEnd(t, find.text('Number 1.'));
-    expect(asked, [(60, 60), (120, 60), (180, 60)]);
+    expect(asked, [(60, 61), (120, 61), (180, 61)]);
   });
 
   testWidgets('says what went wrong at the end of the list, and tries again', (t) async {

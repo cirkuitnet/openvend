@@ -94,8 +94,6 @@ class AlertListNotifier extends RecentNotifier<Alert> {
       ref.read(apiProvider).alerts.listAlerts(includeResolved: '$includeResolved', offset: offset, limit: limit);
   @override
   String idOf(Alert row) => row.id;
-  @override
-  DateTime createdOf(Alert row) => row.createdAt;
 }
 
 final alertListProvider = AsyncNotifierProvider.autoDispose.family<AlertListNotifier, Recent<Alert>, bool>(
@@ -150,8 +148,6 @@ class JobsNotifier extends RecentNotifier<Job> {
       ref.read(apiProvider).jobs.listJobs(status: status, offset: offset, limit: limit);
   @override
   String idOf(Job row) => row.id;
-  @override
-  DateTime createdOf(Job row) => row.createdAt;
 }
 
 final jobsProvider = AsyncNotifierProvider.autoDispose.family<JobsNotifier, Recent<Job>, JobStatus?>(JobsNotifier.new);
