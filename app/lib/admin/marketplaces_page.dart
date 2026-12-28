@@ -177,7 +177,10 @@ class _AccountCard extends ConsumerWidget {
     // A security check pauses the account with a reason. It is cleared in the same browser.
     final interrupted = account.status == AccountStatus.paused && account.statusReason != null;
     final (color, status) = switch (account.status) {
-      AccountStatus.connected when account.workerOnline == false => (context.stickers.sold, 'Not checking sales'),
+      AccountStatus.connected when account.workerOnline == false || account.salesCheckLate => (
+        context.stickers.sold,
+        'Not checking sales',
+      ),
       AccountStatus.connected => (context.stickers.live, 'Connected'),
       AccountStatus.needsAuth when neverSignedIn => (context.colors.outline, 'Not signed in'),
       AccountStatus.needsAuth => (context.stickers.sold, 'Signed out'),

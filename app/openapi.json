@@ -1140,6 +1140,12 @@
             "type": "string",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "handedOverAt": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
           }
         },
         "required": [
@@ -1155,7 +1161,8 @@
           "cancelled",
           "awaitingPayment",
           "soldAt",
-          "cancelledAt"
+          "cancelledAt",
+          "handedOverAt"
         ]
       },
       "PostingHold": {
@@ -1311,6 +1318,9 @@
             "type": "string",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "salesCheckLate": {
+            "type": "boolean"
           },
           "lastImportAt": {
             "nullable": true,
@@ -1478,6 +1488,7 @@
           "workerOnline",
           "settings",
           "salesCheckedUntil",
+          "salesCheckLate",
           "lastImportAt",
           "listingEstimate",
           "importProgress",
@@ -2567,6 +2578,98 @@
           "tags"
         ]
       },
+      "ElsewhereState": {
+        "type": "string",
+        "enum": [
+          "down",
+          "coming_down",
+          "up"
+        ]
+      },
+      "Elsewhere": {
+        "type": "object",
+        "properties": {
+          "marketplace": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ElsewhereState"
+          }
+        },
+        "required": [
+          "marketplace",
+          "state"
+        ]
+      },
+      "SaleToHandOver": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "itemId": {
+            "nullable": true,
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "title": {
+            "type": "string"
+          },
+          "coverPhotoUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "marketplace": {
+            "nullable": true,
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "priceCents": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "currency": {
+            "nullable": true,
+            "type": "string"
+          },
+          "awaitingPayment": {
+            "type": "boolean"
+          },
+          "soldAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "elsewhere": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Elsewhere"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "itemId",
+          "title",
+          "coverPhotoUrl",
+          "marketplace",
+          "quantity",
+          "priceCents",
+          "currency",
+          "awaitingPayment",
+          "soldAt",
+          "elsewhere"
+        ]
+      },
       "Marketplace": {
         "type": "object",
         "properties": {
@@ -3237,6 +3340,16 @@
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
+          },
+          "salesToHandOver": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "listingsToRenew": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -3245,7 +3358,9 @@
           "possibleDuplicates",
           "pendingDelists",
           "openAlerts",
-          "itemsToFix"
+          "itemsToFix",
+          "salesToHandOver",
+          "listingsToRenew"
         ]
       },
       "DuplicatePair": {
@@ -3772,6 +3887,39 @@
         },
         "required": [
           "items"
+        ]
+      },
+      "SalesToHandOver": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "sales": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SaleToHandOver"
+            }
+          }
+        },
+        "required": [
+          "total",
+          "sales"
+        ]
+      },
+      "RenewDueResult": {
+        "type": "object",
+        "properties": {
+          "listings": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "listings"
         ]
       },
       "SamplesAdded": {
@@ -8486,6 +8634,123 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ItemMarketplace"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sales/to-hand-over": {
+      "get": {
+        "operationId": "listSalesToHandOver",
+        "tags": [
+          "sales"
+        ],
+        "description": "What sold and still has to be sent or handed to its buyer, the newest first.",
+        "parameters": [
+          {
+            "schema": {
+              "default": 100,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "default": 0,
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "offset",
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesToHandOver"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sales/{id}/handed-over": {
+      "put": {
+        "operationId": "setSaleHandedOver",
+        "tags": [
+          "sales"
+        ],
+        "description": "The buyer has it, or it is on its way. `false` takes that back.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "handedOver": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "handedOver"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/renewals/due": {
+      "post": {
+        "operationId": "renewDue",
+        "tags": [
+          "listings"
+        ],
+        "description": "Put the listings that are old enough in line to be renewed, on accounts that do not renew by themselves, as many as each account's daily limit has room for. The oldest first.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenewDueResult"
                 }
               }
             }

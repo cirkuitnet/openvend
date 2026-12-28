@@ -50,6 +50,19 @@ export function afterQuiet(quiet: Pacing['quietHours'] | null, at: Date): Date {
   return end;
 }
 
+/**
+ * Has it been too long since sales were looked for? One missed check happens. After two, plus
+ * the quiet hours in between, something is wrong, whatever the account's status says.
+ */
+export function salesCheckLate(a: Account, d: MarketplaceDescriptor, now = new Date()): boolean {
+  const every = ((a.settings as { salesPollMinutes?: number }).salesPollMinutes ?? d.salesPollMinutes) * 60_000;
+  const quiet = pacingOf(d, a)?.quietHours ?? null;
+  const next = (from: Date) => afterQuiet(quiet, new Date(from.getTime() + every));
+  return now.getTime() > next(next(a.sales_checked_until ?? a.created_at)).getTime() + LATE_GRACE_MS;
+}
+/** For the check itself, and a queue in front of it. */
+const LATE_GRACE_MS = 30 * 60_000;
+
 /** The first day of opening listings goes up to this many, the second twice that, and so on up to the account's limit. */
 const FIRST_DETAILS = 100;
 

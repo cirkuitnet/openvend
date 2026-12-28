@@ -256,6 +256,8 @@ export interface SaleEventTable {
   cancelled_at: Timestamp | null;
   awaiting_payment: Generated<boolean>;
   applied_quantity: Generated<number>;
+  /** When someone said that the buyer has it, or that it is on its way. */
+  handed_over_at: Timestamp | null;
   sold_at: Timestamp;
   created_at: CreatedAt;
 }

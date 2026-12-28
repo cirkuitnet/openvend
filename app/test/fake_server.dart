@@ -12,6 +12,7 @@ import 'package:openvend/core/api.dart';
 import 'package:openvend/core/connection.dart';
 import 'package:openvend/core/provider_login.dart';
 import 'package:openvend/main.dart';
+import 'package:openvend/router.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 typedef Reply = (int status, Object? body);
@@ -109,6 +110,7 @@ Map<String, Object?> accountJson([Map<String, Object?> changes = const {}]) => {
   'workerOnline': null,
   'settings': <String, Object?>{},
   'salesCheckedUntil': null,
+  'salesCheckLate': false,
   'lastImportAt': null,
   'listingEstimate': null,
   'importProgress': null,
@@ -155,22 +157,24 @@ Map<String, Object?> marketJson(String id, [Map<String, Object?> changes = const
   ...changes,
 };
 
+Map<String, Object?> statsJson([Map<String, Object?> changes = const {}]) => {
+  'itemsByStatus': {'active': 1},
+  'listingsNeedingReview': 0,
+  'possibleDuplicates': 0,
+  'pendingDelists': 0,
+  'openAlerts': 0,
+  'itemsToFix': 0,
+  'salesToHandOver': 0,
+  'listingsToRenew': 0,
+  ...changes,
+};
+
 /// Stands in for the server at the HTTP layer, so the generated client is tested too.
 class FakeServer implements HttpClientAdapter {
   final Map<String, Reply Function(RequestOptions r)> routes = {
     'GET /api/auth/status': (_) => (200, {'setupRequired': false}),
     'GET /api/auth/me': (_) => (200, sam),
-    'GET /api/stats': (_) => (
-      200,
-      {
-        'itemsByStatus': {'active': 1},
-        'listingsNeedingReview': 0,
-        'possibleDuplicates': 0,
-        'pendingDelists': 0,
-        'openAlerts': 0,
-        'itemsToFix': 0,
-      },
-    ),
+    'GET /api/stats': (_) => (200, statsJson()),
     'GET /api/items': (_) => (
       200,
       {
@@ -181,6 +185,8 @@ class FakeServer implements HttpClientAdapter {
         ],
       },
     ),
+    'GET /api/sales/to-hand-over': (_) => (200, {'total': 0, 'sales': <Object?>[]}),
+    'GET /api/alerts': (_) => (200, <Object?>[]),
     'GET /api/tags': (_) => (200, <Object?>[]),
     'GET /api/accounts': (_) => (200, [accountJson()]),
     'GET /api/marketplaces': (_) => (200, [marketJson('ebay'), marketJson('facebook')]),
@@ -276,6 +282,9 @@ extension PumpApp on WidgetTester {
     FakeLive? live,
     Future<Uri?> Function(Uri url)? loginWindow,
     Connection? connection = (url: 'http://192.168.1.20:2290', token: 'ovs_saved'),
+
+    /// Where to start. The app itself opens Home.
+    String at = '/items',
   }) async {
     view
       ..physicalSize = size
@@ -292,6 +301,11 @@ extension PumpApp on WidgetTester {
     );
     await pumpWidget(UncontrolledProviderScope(container: container, child: const OpenVendApp()));
     await pumpAndSettle();
+    final router = container.read(routerProvider);
+    if (router.routerDelegate.currentConfiguration.uri.path == '/home' && at != '/home') {
+      router.go(at);
+      await pumpAndSettle();
+    }
     addTearDown(() async {
       await pumpWidget(const SizedBox());
       container.dispose();

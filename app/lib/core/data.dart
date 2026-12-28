@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:dio/dio.dart' show Options;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderOrFamily;
 
@@ -88,7 +89,10 @@ final marketplacesProvider = FutureProvider<List<Marketplace>>(
   (ref) => ref.watch(apiProvider).marketplaces.listMarketplaces(),
 );
 
-final accountsProvider = FutureProvider<List<Account>>((ref) => ref.watch(apiProvider).accounts.listAccounts());
+final accountsProvider = FutureProvider<List<Account>>(
+  // Home says from this that sales are being watched: no answer has to count as one.
+  (ref) => ref.watch(apiProvider).accounts.listAccounts(options: Options(receiveTimeout: const Duration(seconds: 30))),
+);
 
 /// Why an account lists nothing for now. Null when it does.
 String? holdReason(PostingHold hold, Marketplace? market) => switch (hold) {
@@ -184,6 +188,24 @@ extension ItemsQueryX on ItemsQuery {
   );
 }
 
+/// Home's search button opens the items with the cursor in the search.
+class StartSearch extends Notifier<bool> {
+  @override
+  bool build() => false;
+  void ask() {
+    ref.read(itemsQueryProvider.notifier).startAll();
+    state = true;
+  }
+
+  bool take() {
+    final asked = state;
+    if (asked) Future(() => state = false);
+    return asked;
+  }
+}
+
+final startSearchProvider = NotifierProvider<StartSearch, bool>(StartSearch.new);
+
 extension NarrowedX on ItemsQuery {
   /// Does the Filters button leave something out, or change the order?
   bool get narrowed => filters != noFilters || tag != null || sort != null;
@@ -204,6 +226,13 @@ class ItemsQueryNotifier extends Notifier<ItemsQuery> {
       );
 
   void setStatus(ItemStatus? status) => _set(status: status, toFix: false, tag: state.tag, sort: state.sort);
+
+  /// From Home: all of them, whatever was searched for before.
+  void startToFix() => state = _clean(toFix: true);
+  void startAll() => state = _clean();
+  void startSold() => state = _clean(status: ItemStatus.sold);
+  ItemsQuery _clean({ItemStatus? status, bool toFix = false}) =>
+      (status: status, toFix: toFix, text: '', tag: null, filters: noFilters, sort: null);
   void showToFix() => _set(toFix: true, tag: state.tag, sort: state.sort);
   void setText(String text) => _set(status: state.status, text: text, tag: state.tag, sort: state.sort);
   void setTag(String? tag) => _set(status: state.status, tag: tag, sort: state.sort);
@@ -281,6 +310,23 @@ class ToFixNotifier extends PagedNotifier<ToFixPage> {
 
 final toFixProvider = AsyncNotifierProvider.autoDispose.family<ToFixNotifier, ToFixPage, ItemsQuery>(ToFixNotifier.new);
 
+/// What sold and isn't with its buyer yet.
+final toHandOverProvider = FutureProvider.autoDispose<SalesToHandOver>(
+  (ref) => ref.watch(apiProvider).sales.listSalesToHandOver(limit: ref.watch(toHandOverShownProvider)),
+);
+
+/// How many of them are loaded at most.
+class ToHandOverShown extends Notifier<int> {
+  static const _step = 25;
+  static const _most = 500;
+  @override
+  int build() => _step;
+  bool get canShowMore => state < _most;
+  void more() => state = min(_most, state + _step);
+}
+
+final toHandOverShownProvider = NotifierProvider.autoDispose<ToHandOverShown, int>(ToHandOverShown.new);
+
 /// New whenever [refreshInventory] ran, so that the lists aren't loaded a second time when the
 /// counts that came with it turn out to have changed.
 final refreshedProvider = Provider<Object>((_) => Object());
@@ -299,6 +345,7 @@ void refreshInventory(void Function(ProviderOrFamily) invalidate) {
     matchesProvider,
     ignoredListingsProvider,
     alertsProvider,
+    toHandOverProvider,
   ]) {
     invalidate(p);
   }

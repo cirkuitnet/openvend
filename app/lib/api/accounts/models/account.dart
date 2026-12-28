@@ -18,6 +18,7 @@ class Account {
     required this.workerOnline,
     required this.settings,
     required this.salesCheckedUntil,
+    required this.salesCheckLate,
     required this.lastImportAt,
     required this.listingEstimate,
     required this.importProgress,
@@ -76,6 +77,7 @@ class Account {
       salesCheckedUntil: json["salesCheckedUntil"] == null
           ? null
           : DateTime.parse(json["salesCheckedUntil"] as String).toUtc(),
+      salesCheckLate: json["salesCheckLate"] as bool,
       lastImportAt: json["lastImportAt"] == null ? null : DateTime.parse(json["lastImportAt"] as String).toUtc(),
       listingEstimate: json["listingEstimate"] as int?,
       importProgress: json["importProgress"] == null
@@ -113,6 +115,8 @@ class Account {
 
   final DateTime? salesCheckedUntil;
 
+  final bool salesCheckLate;
+
   final DateTime? lastImportAt;
 
   final int? listingEstimate;
@@ -140,6 +144,7 @@ class Account {
     "workerOnline",
     "settings",
     "salesCheckedUntil",
+    "salesCheckLate",
     "lastImportAt",
     "listingEstimate",
     "importProgress",
@@ -165,6 +170,7 @@ class Account {
     "workerOnline": this.workerOnline,
     "settings": this.settings.map((key, item) => MapEntry(key, item)),
     "salesCheckedUntil": this.salesCheckedUntil?.toUtc().toIso8601String(),
+    "salesCheckLate": this.salesCheckLate,
     "lastImportAt": this.lastImportAt?.toUtc().toIso8601String(),
     "listingEstimate": this.listingEstimate,
     "importProgress": this.importProgress?.toJson(),

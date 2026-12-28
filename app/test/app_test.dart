@@ -69,7 +69,7 @@ void main() {
       'email': 'sam@example.com',
       'password': 'correct horse battery',
     });
-    expect(find.text('Wool blanket'), findsOneWidget);
+    expect(find.text('Watching for sales'), findsOneWidget);
   });
 
   testWidgets('an expired session goes back to login, and logging in returns to the app', (t) async {
@@ -79,6 +79,8 @@ void main() {
     await enter(t, 'Email', 'robin@example.com');
     await enter(t, 'Password', 'pw');
     await t.tap(find.widgetWithText(FilledButton, 'Log in'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Items'));
     await t.pumpAndSettle();
     expect(find.text('Wool blanket'), findsOneWidget);
     expect(find.text(r'$65.50'), findsOneWidget);
@@ -1478,27 +1480,23 @@ void main() {
     testWidgets('one change loads it once, though the counts change too', (t) async {
       await t.pumpApp(server, size: phone);
       asked.clear();
-      server.on('GET /api/stats', {
-        'itemsByStatus': {'active': 2},
-        'listingsNeedingReview': 0,
-        'possibleDuplicates': 0,
-        'pendingDelists': 0,
-        'openAlerts': 0,
-        'itemsToFix': 0,
-      });
+      server.on(
+        'GET /api/stats',
+        statsJson({
+          'itemsByStatus': {'active': 2},
+        }),
+      );
       final container = ProviderScope.containerOf(t.element(find.byType(Scaffold).first));
       refreshInventory(container.invalidate);
       await settle(t);
       expect(asked, hasLength(1));
       // Something the server found out by itself.
-      server.on('GET /api/stats', {
-        'itemsByStatus': {'active': 3},
-        'listingsNeedingReview': 0,
-        'possibleDuplicates': 0,
-        'pendingDelists': 0,
-        'openAlerts': 0,
-        'itemsToFix': 0,
-      });
+      server.on(
+        'GET /api/stats',
+        statsJson({
+          'itemsByStatus': {'active': 3},
+        }),
+      );
       container.invalidate(statsProvider);
       await settle(t);
       expect(asked, hasLength(2));
@@ -1915,9 +1913,7 @@ void main() {
 
   testWidgets('Save stays in sight, and leads to the field that needs fixing', (t) async {
     await t.pumpApp(server, size: const Size(390, 640));
-    await t.tap(
-      find.byTooltip('Add item').hitTestable().evaluate().isEmpty ? find.text('Add item') : find.byTooltip('Add item'),
-    );
+    await t.tap(find.text('Add'));
     await t.pumpAndSettle();
     final save = find.widgetWithText(FilledButton, 'Add item');
     expect(save.hitTestable(), findsOneWidget);
@@ -1965,7 +1961,7 @@ void main() {
       );
       await t.tap(find.text(providerButton));
       await t.pumpAndSettle();
-      expect(find.text('Wool blanket'), findsOneWidget);
+      expect(find.text('Watching for sales'), findsOneWidget);
       expect(server.calls.last.headers['Authorization'], 'Bearer ovs_google');
 
       final sent = server.sent('POST /api/auth/oidc/redeem')! as Map<String, Object?>;
@@ -2098,7 +2094,7 @@ void main() {
       await enter(t, 'Password', 'pw');
       await t.tap(find.widgetWithText(FilledButton, 'Log in'));
       await t.pumpAndSettle();
-      expect(find.text('Wool blanket'), findsOneWidget);
+      expect(find.text('Watching for sales'), findsOneWidget);
       expect(sentToken(), 'Bearer ovs_new');
       expect(await loadConnection(), (url: 'http://10.0.0.5:2290', token: 'ovs_new'));
     });
@@ -2188,7 +2184,7 @@ void main() {
       expect(headers('http://192.168.1.20:9999/1.jpg'), isEmpty);
     });
 
-    testWidgets('back goes to More, then to the items, then out of the app', (t) async {
+    testWidgets('back goes to More, then Home, then out of the app', (t) async {
       server.on('GET /api/marketplaces', <Object?>[]);
       await t.pumpApp(server, size: phone);
       await t.tap(find.text('More'));
@@ -2200,13 +2196,13 @@ void main() {
       expect(find.text('Sam'), findsOneWidget);
       expect(await t.binding.handlePopRoute(), true);
       await t.pumpAndSettle();
-      expect(find.text('Wool blanket'), findsOneWidget);
+      expect(find.text('To do'), findsOneWidget);
       expect(await t.binding.handlePopRoute(), false);
     });
 
     testWidgets('back asks before it throws away a half-filled item', (t) async {
       await t.pumpApp(server, size: phone);
-      await t.tap(find.text('Add item'));
+      await t.tap(find.text('Add'));
       await t.pumpAndSettle();
       await enter(t, 'Title', 'Boots');
       await t.pumpAndSettle();
@@ -2225,7 +2221,7 @@ void main() {
 
     testWidgets('adding a photo offers the camera', (t) async {
       await t.pumpApp(server, size: phone);
-      await t.tap(find.text('Add item'));
+      await t.tap(find.text('Add'));
       await t.pumpAndSettle();
       await t.tap(find.text('Add photos'));
       await t.pumpAndSettle();

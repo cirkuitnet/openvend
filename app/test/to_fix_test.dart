@@ -67,14 +67,10 @@ void main() {
       ..routes['GET /api/items/to-fix'] = ((_) => (200, {'total': items.length, 'failed': 1, 'items': items}))
       ..routes['GET /api/stats'] = (_) => (
         200,
-        {
+        statsJson({
           'itemsByStatus': {'active': 9},
-          'listingsNeedingReview': 0,
-          'possibleDuplicates': 0,
-          'pendingDelists': 0,
-          'openAlerts': 0,
           'itemsToFix': items.length,
-        },
+        }),
       );
     for (var i = 1; i <= 5; i++) {
       server.routes['PATCH /api/items/${uuid(i)}'] = (_) {

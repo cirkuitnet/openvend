@@ -21,6 +21,7 @@ import { LoginLimiter } from './http/login-limiter.js';
 import { serveWebApp } from './http/web.js';
 import { Importer } from './inventory/importer.js';
 import { BulkService } from './inventory/bulk.js';
+import { Sales } from './inventory/sales.js';
 import { ToFix } from './inventory/to-fix.js';
 import { Duplicates } from './inventory/duplicates.js';
 import { Matches } from './inventory/matches.js';
@@ -50,6 +51,7 @@ import { matchRoutes } from './routes/matches.js';
 import { tagRoutes } from './routes/tags.js';
 import { jobRoutes } from './routes/jobs.js';
 import { bulkRoutes } from './routes/bulk.js';
+import { saleRoutes } from './routes/sales.js';
 import { toFixRoutes } from './routes/to-fix.js';
 import { marketplaceRoutes } from './routes/marketplaces.js';
 import { oidcRoutes } from './routes/oidc.js';
@@ -75,6 +77,7 @@ export interface Services {
   matches: Matches;
   bulk: BulkService;
   toFix: ToFix;
+  sales: Sales;
   ebay: EbayAdapter | null;
   signIns: SignInHub;
   loginProviders: LoginProviders;
@@ -129,6 +132,7 @@ export function createServices(
     matches,
     bulk: new BulkService(db, registry, inventory, posting, renew),
     toFix: new ToFix(db, registry, posting, matches),
+    sales: new Sales(db),
     ebay,
     signIns,
     loginProviders: new LoginProviders(db, sealer, fetchImpl),
@@ -250,6 +254,7 @@ export async function buildApp(services: Services): Promise<{
   await app.register(marketplaceRoutes(services), { prefix: '/api' });
   await app.register(bulkRoutes(services), { prefix: '/api' });
   await app.register(toFixRoutes(services), { prefix: '/api' });
+  await app.register(saleRoutes(services), { prefix: '/api' });
   if (config.dev) await app.register(devRoutes(services), { prefix: '/api' });
 
   const runner = new ServerJobRunner(

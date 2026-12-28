@@ -34,6 +34,7 @@ class ItemsPage extends ConsumerStatefulWidget {
 
 class _ItemsPageState extends ConsumerState<ItemsPage> {
   late final _search = TextEditingController(text: ref.read(itemsQueryProvider).text);
+  final _searchFocus = FocusNode();
   final _scroll = ScrollController();
   Timer? _debounce;
   Timer? _again;
@@ -41,6 +42,9 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
   @override
   void initState() {
     super.initState();
+    if (ref.read(startSearchProvider.notifier).take()) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _searchFocus.requestFocus());
+    }
     _scroll.addListener(_maybeLoadMore);
   }
 
@@ -49,6 +53,7 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
     _debounce?.cancel();
     _again?.cancel();
     _search.dispose();
+    _searchFocus.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -114,6 +119,7 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
 
     final search = TextField(
       controller: _search,
+      focusNode: _searchFocus,
       onChanged: _onSearch,
       textInputAction: TextInputAction.search,
       decoration: InputDecoration(
@@ -175,13 +181,6 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
       canPop: !selecting,
       onPopInvokedWithResult: (popped, _) => popped ? null : ref.read(selectionProvider.notifier).clear(),
       child: Scaffold(
-        floatingActionButton: context.isWide || selecting
-            ? null
-            : FloatingActionButton.extended(
-                onPressed: () => context.go('/items/new'),
-                icon: const Icon(Icons.add),
-                label: const Text('Add item'),
-              ),
         body: SafeArea(
           child: Column(
             children: [

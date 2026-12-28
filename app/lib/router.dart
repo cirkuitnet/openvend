@@ -15,6 +15,7 @@ import 'auth/login_page.dart';
 import 'auth/server_page.dart';
 import 'auth/setup_page.dart';
 import 'core/session.dart';
+import 'home/home_page.dart';
 import 'items/item_form_page.dart';
 import 'items/item_page.dart';
 import 'items/items_page.dart';
@@ -40,9 +41,9 @@ String? redirectFor(SessionState? session, Uri uri) {
     case SignedIn(:final user):
       if (atGate) {
         final from = uri.queryParameters['from'];
-        return from != null && from.startsWith('/') && !from.startsWith('//') ? from : '/items';
+        return from != null && from.startsWith('/') && !from.startsWith('//') ? from : '/home';
       }
-      if (path == '/' || (_adminOnly.contains(path) && !user.isAdmin)) return '/items';
+      if (path == '/' || (_adminOnly.contains(path) && !user.isAdmin)) return '/home';
       return null;
   }
 }
@@ -64,7 +65,7 @@ final routerProvider = Provider<GoRouter>((ref) {
     refreshListenable: session,
     redirect: (_, state) => redirectFor(session.value, state.uri),
     routes: [
-      GoRoute(path: '/', redirect: (_, _) => '/items'),
+      GoRoute(path: '/', redirect: (_, _) => '/home'),
       GoRoute(path: '/server', builder: (_, _) => const ServerPage()),
       GoRoute(path: '/welcome', builder: (_, _) => const SetupPage()),
       GoRoute(
@@ -75,6 +76,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ShellRoute(
         builder: (_, state, child) => AppShell(location: state.uri.path, child: child),
         routes: [
+          tab('/home', const HomePage()),
           tab(
             '/items',
             const ItemsPage(),

@@ -8,6 +8,7 @@ class AppPage extends StatelessWidget {
   const AppPage({
     super.key,
     required this.title,
+    this.titleWidget,
     this.children = const [],
     this.slivers = const [],
     this.controller,
@@ -18,6 +19,9 @@ class AppPage extends StatelessWidget {
     this.bottomBar,
   });
   final String title;
+
+  /// In place of the title.
+  final Widget? titleWidget;
 
   /// What the page is for, behind an "i" next to the title.
   final String? intro;
@@ -36,7 +40,7 @@ class AppPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: TipTitle(title, intro),
+      title: titleWidget ?? TipTitle(title, intro),
       titleSpacing: context.isWide && !Navigator.canPop(context) ? 32 : null,
       actions: [
         ...actions,
@@ -102,11 +106,11 @@ class SectionTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(top: 28, bottom: 10),
-    child: Row(
+    // Below each other when large text needs the room.
+    child: OverflowBar(
+      alignment: MainAxisAlignment.spaceBetween,
       children: [
-        Expanded(
-          child: Semantics(header: true, child: Text(text, style: context.text.titleMedium)),
-        ),
+        Semantics(header: true, child: Text(text, style: context.text.titleMedium)),
         ?trailing,
       ],
     ),

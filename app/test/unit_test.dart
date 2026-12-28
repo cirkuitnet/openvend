@@ -78,14 +78,14 @@ void main() {
     test('login remembers where you were going', () {
       expect(go(const SignedOut(), '/items/abc'), '/login?from=%2Fitems%2Fabc');
       expect(go(admin, '/login?from=%2Fitems%2Fabc'), '/items/abc');
-      expect(go(admin, '/login?from=%2F%2Fevil.example'), '/items');
+      expect(go(admin, '/login?from=%2F%2Fevil.example'), '/home');
       expect(go(const SignedOut(), '/welcome'), '/login');
     });
 
     test('admin screens are for admins', () {
       expect(go(admin, '/users'), null);
-      expect(go(member, '/users'), '/items');
-      expect(go(member, '/workers'), '/items');
+      expect(go(member, '/users'), '/home');
+      expect(go(member, '/workers'), '/home');
       expect(go(member, '/marketplaces'), null);
     });
   });

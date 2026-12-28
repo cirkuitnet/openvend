@@ -15,10 +15,15 @@ import 'widgets/wordmark.dart';
 typedef Destination = ({String path, String label, IconData icon, IconData selectedIcon});
 
 const _selling = <Destination>[
+  (path: '/home', label: 'Home', icon: Icons.home_outlined, selectedIcon: Icons.home),
   (path: '/items', label: 'Items', icon: Icons.sell_outlined, selectedIcon: Icons.sell),
   (path: '/review', label: 'Review', icon: Icons.rule_outlined, selectedIcon: Icons.rule),
   (path: '/alerts', label: 'Alerts', icon: Icons.notifications_outlined, selectedIcon: Icons.notifications),
 ];
+
+/// What the phone's bar has room for. Alerts are on Home there.
+const _bar = ['/home', '/items', _add, '/review'];
+const _add = '/items/new';
 
 List<Destination> _setup({required bool isAdmin, required bool dev}) => [
   (path: '/marketplaces', label: 'Marketplaces', icon: Icons.storefront_outlined, selectedIcon: Icons.storefront),
@@ -70,7 +75,8 @@ class _AppShellState extends ConsumerState<AppShell> {
           ..invalidate(toFixProvider)
           ..invalidate(itemProvider)
           ..invalidate(matchesProvider)
-          ..invalidate(alertsProvider);
+          ..invalidate(alertsProvider)
+          ..invalidate(toHandOverProvider);
       }
     });
 
@@ -79,6 +85,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     ref.listen(marketsProvider, (_, _) {});
     final selecting = location == '/items' && ref.watch(selectionProvider.select((s) => s != null));
     int badge(String path) => switch (path) {
+      '/home' when !context.isWide => stats?.openAlerts ?? 0,
       '/review' => (stats?.listingsNeedingReview ?? 0) + (stats?.possibleDuplicates ?? 0),
       '/alerts' => stats?.openAlerts ?? 0,
       _ => 0,
@@ -86,13 +93,13 @@ class _AppShellState extends ConsumerState<AppShell> {
     return Poll(
       every: const Duration(seconds: 30),
       onTick: () => ref.invalidate(statsProvider),
-      // Android's back button: to the items first, and only from there out of the app.
+      // Android's back button: Home first, and only from there out of the app.
       child: PopScope(
-        canPop: location.startsWith('/items'),
+        canPop: location == '/home',
         onPopInvokedWithResult: (popped, _) {
           if (popped) return;
           final underMore = !context.isWide && location != '/more' && !_selling.any((d) => location.startsWith(d.path));
-          context.go(underMore ? '/more' : '/items');
+          context.go(underMore ? '/more' : '/home');
         },
         child: context.isWide ? _wide(badge) : _narrow(context, badge, selecting: selecting),
       ),
@@ -110,21 +117,33 @@ class _AppShellState extends ConsumerState<AppShell> {
   );
 
   Widget _narrow(BuildContext context, int Function(String path) badge, {required bool selecting}) {
-    final index = _selling.indexWhere((d) => location.startsWith(d.path));
+    // Adding belongs to the items, and alerts are opened from Home.
+    final index = location.startsWith('/alerts') ? 0 : _bar.indexWhere(location.startsWith);
+    // A form has its own bar with Save, and "back" asks before it drops what was typed.
+    final form = location == _add || location.endsWith('/edit');
     return Scaffold(
       body: child,
-      bottomNavigationBar: selecting
+      bottomNavigationBar: form
+          ? null
+          : selecting
           ? const SelectionActions()
           : NavigationBar(
-              selectedIndex: index < 0 ? _selling.length : index,
-              onDestinationSelected: (i) => context.go(i < _selling.length ? _selling[i].path : '/more'),
+              selectedIndex: index < 0 ? _bar.length : index,
+              onDestinationSelected: (i) => context.go(i < _bar.length ? _bar[i] : '/more'),
               destinations: [
-                for (final d in _selling)
-                  NavigationDestination(
-                    icon: _Badged(count: badge(d.path), child: Icon(d.icon)),
-                    selectedIcon: _Badged(count: badge(d.path), child: Icon(d.selectedIcon)),
-                    label: d.label,
-                  ),
+                for (final path in _bar)
+                  if (path == _add)
+                    const NavigationDestination(icon: _AddIcon(), label: 'Add', tooltip: 'Add item')
+                  else if (_selling.firstWhere((d) => d.path == path) case final d)
+                    NavigationDestination(
+                      icon: _Badged(count: badge(d.path), urgent: d.path == '/home', child: Icon(d.icon)),
+                      selectedIcon: _Badged(
+                        count: badge(d.path),
+                        urgent: d.path == '/home',
+                        child: Icon(d.selectedIcon),
+                      ),
+                      label: d.label,
+                    ),
                 const NavigationDestination(icon: Icon(Icons.more_horiz), label: 'More'),
               ],
             ),
@@ -132,17 +151,31 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 }
 
+/// Not a place to be, so it never looks selected. It stands out instead.
+class _AddIcon extends StatelessWidget {
+  const _AddIcon();
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 56,
+    height: 32,
+    decoration: BoxDecoration(color: context.colors.primary, borderRadius: BorderRadius.circular(16)),
+    child: Icon(Icons.add, color: context.colors.onPrimary),
+  );
+}
+
 class _Badged extends StatelessWidget {
-  const _Badged({required this.count, required this.child});
+  const _Badged({required this.count, required this.child, this.urgent = false});
   final int count;
+  final bool urgent;
   final Widget child;
 
   @override
   Widget build(BuildContext context) => Badge.count(
     count: count,
     isLabelVisible: count > 0,
-    backgroundColor: context.stickers.price,
-    textColor: context.stickers.onPrice,
+    backgroundColor: urgent ? context.stickers.sold : context.stickers.price,
+    textColor: urgent ? context.stickers.onSold : context.stickers.onPrice,
     child: child,
   );
 }
@@ -206,6 +239,9 @@ class _Sidebar extends ConsumerWidget {
   }
 }
 
+/// What an admin sets up for everyone.
+const _server = {'/ai', '/workers', '/users', '/test-data'};
+
 /// Everything that doesn't fit in the phone's bottom bar.
 class MorePage extends ConsumerWidget {
   const MorePage({super.key});
@@ -213,23 +249,23 @@ class MorePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(currentUserProvider);
+    final all = _setup(isAdmin: user?.isAdmin ?? false, dev: ref.watch(devModeProvider));
+    final server = all.where((d) => _server.contains(d.path)).toList();
+    Widget row(Destination d) => ListTile(
+      leading: Icon(d.icon),
+      title: Text(d.label),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => context.go(d.path),
+    );
     return AppPage(
       title: 'More',
       children: [
         RowsCard(
           children: [
-            for (final d in _setup(isAdmin: user?.isAdmin ?? false, dev: ref.watch(devModeProvider)))
-              ListTile(
-                leading: Icon(d.icon),
-                title: Text(d.label),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => context.go(d.path),
-              ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        RowsCard(
-          children: [
+            // Home only shows open ones.
+            row(_selling.firstWhere((d) => d.path == '/alerts')),
+            for (final d in all)
+              if (!_server.contains(d.path)) row(d),
             ListTile(
               leading: const Icon(Icons.account_circle_outlined),
               title: Text(user?.name ?? 'Account'),
@@ -239,6 +275,10 @@ class MorePage extends ConsumerWidget {
             ),
           ],
         ),
+        if (server.isNotEmpty) ...[
+          const SectionTitle('Server'),
+          RowsCard(children: [for (final d in server) row(d)]),
+        ],
       ],
     );
   }

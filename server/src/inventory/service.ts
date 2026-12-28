@@ -87,6 +87,9 @@ function delistJob(l: Listing, descriptor: MarketplaceDescriptor, reason: Delist
   };
 }
 
+/** Orders this much older than their account in OpenVend are taken to be with the buyer. */
+const OLD_ORDER_MS = 7 * 24 * 3600_000;
+
 /**
  * Inventory rules: what a sale does to an item and its other listings.
  *
@@ -117,10 +120,13 @@ export class InventoryService {
       .executeTakeFirst();
     const account = await trx
       .selectFrom('marketplace_account')
-      .select(['marketplace', 'label'])
+      .select(['marketplace', 'label', 'created_at'])
       .where('id', '=', accountId)
       .executeTakeFirstOrThrow();
 
+    if (listing && !sale.cancelled && (await this.matchToldSale(trx, listing.id, accountId, sale))) {
+      return { duplicate: true, itemSoldOut: false, delistJobs: 0 };
+    }
     const inserted = await trx
       .insertInto('sale_event')
       .values({
@@ -138,6 +144,9 @@ export class InventoryService {
         cancelled_at: sale.cancelled ? new Date() : null,
         awaiting_payment: !sale.cancelled && sale.awaitingPayment,
         sold_at: sale.soldAt,
+        // The first look at an account finds old orders. Those of the last week may still wait.
+        handed_over_at:
+          !sale.awaitingPayment && new Date(sale.soldAt).getTime() < account.created_at.getTime() - OLD_ORDER_MS ? new Date() : null,
       })
       .onConflict((oc) =>
         oc.columns(['account_id', 'external_order_id', 'external_line_id']).doNothing(),
@@ -202,6 +211,44 @@ export class InventoryService {
     return this.applySaleToItem(trx, listing.item_id, sale.quantity, new Date(sale.soldAt), listing.id, inserted.id);
   }
 
+  /** Someone said it sold before the marketplace did: that is the same sale, not a second one. */
+  private async matchToldSale(trx: Database, listingId: string, accountId: string, sale: SaleIn): Promise<boolean> {
+    const known = await trx
+      .selectFrom('sale_event')
+      .select('id')
+      .where('account_id', '=', accountId)
+      .where('external_order_id', '=', sale.orderId)
+      .where('external_line_id', '=', sale.lineId)
+      .executeTakeFirst();
+    if (known) return false;
+    const told = await trx
+      .selectFrom('sale_event')
+      .select(['id', 'price_cents', 'currency'])
+      .where('listing_id', '=', listingId)
+      .where('source', '=', 'manual')
+      .where('external_order_id', 'is', null)
+      .where('cancelled', '=', false)
+      .where('quantity', '=', sale.quantity)
+      // An order from after that is another one.
+      .where('created_at', '>=', new Date(sale.soldAt))
+      .orderBy('created_at')
+      .executeTakeFirst();
+    if (!told) return false;
+    await trx
+      .updateTable('sale_event')
+      .set({
+        external_order_id: sale.orderId,
+        external_line_id: sale.lineId,
+        price_cents: sale.price?.amountCents ?? told.price_cents,
+        currency: sale.price?.currency ?? told.currency,
+        awaiting_payment: sale.awaitingPayment ?? false,
+        sold_at: sale.soldAt,
+      })
+      .where('id', '=', told.id)
+      .execute();
+    return true;
+  }
+
   /** "It sold" from the app: in person, on an untracked marketplace, or on a tracked listing. */
   async recordManualSale(itemId: string, input: ManualSaleInput): Promise<SaleOutcome> {
     return this.db.transaction().execute(async (trx) => {
@@ -236,6 +283,8 @@ export class InventoryService {
           price_cents: input.priceCents ?? null,
           currency: item.currency,
           sold_at: soldAt,
+          // Sold in person: the buyer walked off with it.
+          handed_over_at: listing ? null : new Date(),
         })
         .returning('id')
         .executeTakeFirstOrThrow();

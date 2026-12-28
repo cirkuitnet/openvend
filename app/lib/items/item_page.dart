@@ -141,6 +141,17 @@ class _ItemView extends ConsumerWidget {
     });
   }
 
+  Future<void> _setHandedOver(BuildContext context, WidgetRef ref, Sale sale) => attempt(context, () async {
+    await ref
+        .read(apiProvider)
+        .sales
+        .setSaleHandedOver(
+          id: sale.id,
+          body: SetSaleHandedOverRequest(handedOver: sale.handedOverAt == null),
+        );
+    refreshInventory(ref.invalidate);
+  });
+
   Future<void> _setStatus(BuildContext context, WidgetRef ref, ItemStatus status, String message) =>
       attempt(context, () async {
         await ref
@@ -256,7 +267,14 @@ class _ItemView extends ConsumerWidget {
         if (item.sales.isNotEmpty) ...[
           const SectionTitle('Sales'),
           RowsCard(
-            children: [for (final s in item.sales) _SaleRow(s, onMakeAvailable: () => _makeAvailable(context, ref, s))],
+            children: [
+              for (final s in item.sales)
+                _SaleRow(
+                  s,
+                  onMakeAvailable: () => _makeAvailable(context, ref, s),
+                  onHandedOver: () => _setHandedOver(context, ref, s),
+                ),
+            ],
           ),
         ],
         const SectionTitle('Details'),
@@ -591,9 +609,10 @@ class _PlannedRow extends ConsumerWidget {
 }
 
 class _SaleRow extends ConsumerWidget {
-  const _SaleRow(this.sale, {required this.onMakeAvailable});
+  const _SaleRow(this.sale, {required this.onMakeAvailable, required this.onHandedOver});
   final Sale sale;
   final VoidCallback onMakeAvailable;
+  final VoidCallback onHandedOver;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) => ListTile(
@@ -601,7 +620,15 @@ class _SaleRow extends ConsumerWidget {
       '${ref.watch(marketsProvider).name(sale.marketplace)}${sale.quantity > 1 ? ', ${sale.quantity} sold' : ''}'
       '${sale.cancelled ? ' (cancelled)' : ''}',
     ),
-    subtitle: Text('${shortDate(sale.soldAt)}${sale.awaitingPayment && !sale.cancelled ? ' · Awaiting payment' : ''}'),
+    subtitle: Text(
+      [
+        shortDate(sale.soldAt),
+        if (!sale.cancelled) ...[
+          if (sale.awaitingPayment) 'Awaiting payment',
+          sale.handedOverAt == null ? 'To hand over' : 'Handed over',
+        ],
+      ].join(' · '),
+    ),
     trailing: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -614,7 +641,17 @@ class _SaleRow extends ConsumerWidget {
           ),
         ),
         if (!sale.cancelled)
-          IconButton(tooltip: 'Make available again', icon: const Icon(Icons.undo), onPressed: onMakeAvailable),
+          PopupMenuButton<VoidCallback>(
+            tooltip: 'More about this sale',
+            onSelected: (action) => action(),
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: onHandedOver,
+                child: Text(sale.handedOverAt == null ? 'Handed over' : 'Not handed over yet'),
+              ),
+              PopupMenuItem(value: onMakeAvailable, child: const Text('Make available again')),
+            ],
+          ),
       ],
     ),
   );

@@ -8,6 +8,8 @@ class Stats {
     required this.pendingDelists,
     required this.openAlerts,
     required this.itemsToFix,
+    required this.salesToHandOver,
+    required this.listingsToRenew,
     this.additionalProperties = const {},
   });
 
@@ -18,6 +20,8 @@ class Stats {
     pendingDelists: json["pendingDelists"] as int,
     openAlerts: json["openAlerts"] as int,
     itemsToFix: json["itemsToFix"] as int,
+    salesToHandOver: json["salesToHandOver"] as int,
+    listingsToRenew: json["listingsToRenew"] as int,
     additionalProperties: {
       for (final entry in json.entries)
         if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -36,6 +40,10 @@ class Stats {
 
   final int itemsToFix;
 
+  final int salesToHandOver;
+
+  final int listingsToRenew;
+
   static const _knownKeys = <String>{
     "itemsByStatus",
     "listingsNeedingReview",
@@ -43,6 +51,8 @@ class Stats {
     "pendingDelists",
     "openAlerts",
     "itemsToFix",
+    "salesToHandOver",
+    "listingsToRenew",
   };
 
   final Map<String, Object?> additionalProperties;
@@ -56,5 +66,7 @@ class Stats {
     "pendingDelists": this.pendingDelists,
     "openAlerts": this.openAlerts,
     "itemsToFix": this.itemsToFix,
+    "salesToHandOver": this.salesToHandOver,
+    "listingsToRenew": this.listingsToRenew,
   };
 }

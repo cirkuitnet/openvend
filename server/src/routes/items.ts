@@ -551,12 +551,16 @@ export const itemRoutes =
               openAlerts: z.number().int(),
               /** Items under "To fix". */
               itemsToFix: z.number().int(),
+              /** Sold, and not with the buyer yet. */
+              salesToHandOver: z.number().int(),
+              /** Listings that can be renewed today, where that doesn't happen by itself. */
+              listingsToRenew: z.number().int(),
             }).meta({ id: 'Stats' }),
           },
         },
       },
       async () => {
-        const [byStatus, review, pending, alerts, possibleDuplicates, itemsToFix] = await Promise.all([
+        const [byStatus, review, pending, alerts, possibleDuplicates, itemsToFix, salesToHandOver, listingsToRenew] = await Promise.all([
           db.selectFrom('item').select(['status', sql<string>`count(*)`.as('n')]).groupBy('status').execute(),
           db.selectFrom('listing').select(sql<string>`count(*)`.as('n')).where('link_state', '=', 'review').executeTakeFirstOrThrow(),
           db
@@ -567,6 +571,8 @@ export const itemRoutes =
           db.selectFrom('alert').select(sql<string>`count(*)`.as('n')).where('resolved_at', 'is', null).where(STILL_AN_ALERT).executeTakeFirstOrThrow(),
           s.matches.countPairs(),
           s.toFix.count(),
+          s.sales.count(),
+          s.renew.countDue(),
         ]);
         return {
           itemsByStatus: Object.fromEntries(byStatus.map((r) => [r.status, Number(r.n)])),
@@ -575,6 +581,8 @@ export const itemRoutes =
           pendingDelists: Number(pending.n),
           openAlerts: Number(alerts.n),
           itemsToFix,
+          salesToHandOver,
+          listingsToRenew,
         };
       },
     );

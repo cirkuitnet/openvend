@@ -1,6 +1,7 @@
 import { type MarketplaceDescriptor, PostingDetails } from '@openvend/contract';
 import { z } from 'zod';
 import { CHOICE_STATES, type ItemChoice, POSTING_HOLDS, type PostingHold, type PostingSettings, WAIT_REASONS, onForNewItems, postingSettings } from '../inventory/posting.js';
+import { salesCheckLate } from '../jobs/pacing.js';
 import type { RenewState } from '../inventory/renew.js';
 import type { Account, Alert, Item, Job, Listing, Photo, SaleEvent, Worker } from '../db/schema.js';
 
@@ -236,6 +237,8 @@ export const SaleDto = z.object({
   awaitingPayment: z.boolean(),
   soldAt: date,
   cancelledAt: date.nullable(),
+  /** When someone said that the buyer has it, or that it is on its way. */
+  handedOverAt: date.nullable(),
 }).meta({ id: 'Sale' });
 export const toSaleDto = (s: SaleEvent): z.infer<typeof SaleDto> => ({
   id: s.id,
@@ -251,6 +254,7 @@ export const toSaleDto = (s: SaleEvent): z.infer<typeof SaleDto> => ({
   awaitingPayment: s.awaiting_payment,
   soldAt: s.sold_at.toISOString(),
   cancelledAt: s.cancelled_at?.toISOString() ?? null,
+  handedOverAt: s.handed_over_at?.toISOString() ?? null,
 });
 
 // No id: the app's generator takes a nullable reference to a named schema for one that is never null.
@@ -358,6 +362,8 @@ export const AccountDto = z.object({
   workerOnline: z.boolean().nullable(),
   settings: z.record(z.string(), z.unknown()),
   salesCheckedUntil: nullableDate,
+  /** Sales were last looked for longer ago than they should have been. */
+  salesCheckLate: z.boolean(),
   lastImportAt: nullableDate,
   /** How many listings there are for sale, where the marketplace says so. */
   listingEstimate: z.number().int().nullable(),
@@ -411,6 +417,7 @@ export const toAccountDto = (
   workerOnline,
   settings: a.settings,
   salesCheckedUntil: iso(a.sales_checked_until),
+  salesCheckLate: !!marketplace && salesCheckLate(a, marketplace),
   lastImportAt: iso(a.last_import_at),
   listingEstimate: a.listing_estimate,
   importProgress,

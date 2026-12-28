@@ -112,6 +112,58 @@ export class RenewService {
     return { listings };
   }
 
+  /** Accounts where someone has to ask for it, with what is left of the day's limit. */
+  private async byHand() {
+    const accounts = await this.db.selectFrom('marketplace_account').selectAll().where('status', '=', 'connected').execute();
+    const found = [];
+    for (const account of accounts) {
+      const rules = await this.rules(account);
+      if (!rules || rules.automatic) continue;
+      const { used } = await this.db
+        .selectFrom('listing')
+        .select(sql<number>`count(*)::int`.as('used'))
+        .where('account_id', '=', account.id)
+        .where((eb) =>
+          eb.or([
+            eb('renewed_at', '>', sql<Date>`now() - interval '1 day'`),
+            // A request on one that has sold since takes no room.
+            eb('id', 'in', this.up(this.db, account.id).select('listing.id').where('listing.renew_requested_at', 'is not', null)),
+          ]),
+        )
+        .executeTakeFirstOrThrow();
+      const due = this.up(this.db, account.id)
+        .select('listing.id')
+        .where('listing.renew_requested_at', 'is', null)
+        .where(sql<SqlBool>`${renewableAt(rules)} <= now()`)
+        .orderBy(renewableAt(rules))
+        .orderBy('listing.id')
+        .limit(Math.max(0, rules.perDay - used));
+      found.push(due);
+    }
+    return found;
+  }
+
+  /** How many listings someone could have renewed today. */
+  async countDue(): Promise<number> {
+    let n = 0;
+    for (const due of await this.byHand()) n += (await due.execute()).length;
+    return n;
+  }
+
+  /** Put those in line. */
+  async requestDue(): Promise<number> {
+    let n = 0;
+    for (const due of await this.byHand()) {
+      const r = await this.db
+        .updateTable('listing')
+        .set({ renew_requested_at: new Date(), renew_error: null, updated_at: new Date() })
+        .where('id', 'in', due)
+        .executeTakeFirst();
+      n += Number(r.numUpdatedRows);
+    }
+    return n;
+  }
+
   /** What to renew now, within what is left of the day's limit. Null: nothing. */
   private async batch(account: Account, now: Date): Promise<Omit<RenewListingsPayload, 'accountId'> | null> {
     const rules = await this.rules(account);
