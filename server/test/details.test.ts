@@ -177,13 +177,13 @@ it('fills in what is empty and leaves alone what someone wrote', async () => {
   await t.db.insertInto('photo').values({ item_id: (await listing('C')).item_id!, position: 1, storage_key: 'mine.jpg' }).execute();
   await scheduler.tick();
   const job = await visit();
-  await finish(job, { details: [details('A', { canMarkSold: true }), details('B'), details('C'), details('D', { photoUrls: [photo('other-size', 2), photo('D-back', 2)] })] });
+  await finish(job, { details: [details('A', { canMarkSold: true, categoryId: '12', attributes: { Color: 'Red' } }), details('B'), details('C'), details('D', { photoUrls: [photo('other-size', 2), photo('D-back', 2)] })] });
   expect(await itemOf('A')).toMatchObject({ title: 'Thing A', description: 'All about A', condition: 'Used - Good', photos: [photo('A', 2), photo('A-back', 2)] });
   expect(await itemOf('B')).toMatchObject({ title: 'My title', description: 'My words', condition: 'Used - Good', photos: [photo('B', 2), photo('B-back', 2)] });
   expect((await itemOf('C')).photos).toEqual([photo('C', 2), null]);
   // The cover under another name isn't added twice.
   expect((await itemOf('D')).photos).toEqual([photo('D'), photo('D-back', 2)]);
-  expect((await listing('A')).data).toMatchObject({ description: 'All about A', extra: { canMarkSold: true } });
+  expect((await listing('A')).data).toMatchObject({ description: 'All about A', extra: { canMarkSold: true, categoryId: '12', attributes: { Color: 'Red' } } });
 
   // The next import knows less, and takes nothing away.
   await list(['A']);

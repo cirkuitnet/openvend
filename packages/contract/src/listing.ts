@@ -99,6 +99,10 @@ export const ListingDetails = ExternalListing.pick({
 }).extend({
   /** Whether the page itself offers to mark the listing sold. */
   canMarkSold: z.boolean().optional(),
+  /** The marketplace's own category, where it doesn't say the name. */
+  categoryId: z.string().max(100).optional(),
+  /** Everything the page names, such as Color, as the marketplace words it. A listing is opened only once. */
+  attributes: z.record(z.string().max(100), z.string().max(200)).optional(),
 });
 export type ListingDetails = z.infer<typeof ListingDetails>;
 export type ListingDetailsInput = z.input<typeof ListingDetails>;

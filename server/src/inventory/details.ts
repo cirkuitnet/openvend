@@ -188,12 +188,13 @@ export class DetailsService {
       .executeTakeFirst();
     if (!listing) return;
     const now = new Date();
-    const { canMarkSold, externalId: _, ...fields } = d;
+    const { canMarkSold, categoryId, attributes, externalId: _, ...fields } = d;
+    const extra = Object.fromEntries(Object.entries({ canMarkSold, categoryId, attributes }).filter(([, v]) => v !== undefined));
     const before = listing.data as Partial<ExternalListing>;
     const data: Partial<ExternalListing> = {
       ...before,
       ...fields,
-      ...(canMarkSold === undefined ? {} : { extra: { ...before.extra, canMarkSold } }),
+      ...(Object.keys(extra).length ? { extra: { ...before.extra, ...extra } } : {}),
     };
     await trx
       .updateTable('listing')
