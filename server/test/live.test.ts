@@ -158,7 +158,7 @@ describe('live sign-in', () => {
     // Input goes to the worker; junk doesn't.
     v.send({ type: 'input', input: { type: 'text', text: 'robin@example.com' } });
     expect(await w.next()).toEqual({ type: 'input', session, input: { type: 'text', text: 'robin@example.com' } });
-    v.send({ type: 'input', input: { type: 'key', key: 'F12' } });
+    v.send({ type: 'input', input: { type: 'key', key: 'F12' } } as Record<string, unknown>);
     v.send({ type: 'forget', accountId: id });
     await w.quiet();
 
