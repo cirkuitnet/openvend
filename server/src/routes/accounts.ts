@@ -8,7 +8,7 @@ import { AccountDto, HoursDto, IdParams, type ImportProgress, JobDto, Ok, toAcco
 import { resolveAlerts } from '../inventory/alerts.js';
 import { NotFoundError } from '../inventory/service.js';
 import { EbayPostingSettings } from '../marketplaces/ebay/listing.js';
-import { canChooseTakeDown, takeDownOn } from '../inventory/take-down.js';
+import { canChooseTakeDown, takeDownOn, workerCan } from '../inventory/take-down.js';
 import { ASKED_FOR, BATCH_RETRY_MS, afterQuiet, detailsDoneAt, finishDate, nextBatchAt, pacingOf } from '../jobs/pacing.js';
 
 const ImportRunDto = z.object({
@@ -48,6 +48,9 @@ const AccountSettings = z.object({
   /** Hours, server time, to spread new listings over. From = to: around the clock. */
   postHours: HoursDto.optional(),
 });
+
+/** Workers check in about once a minute. One that missed a few is off. */
+const WORKER_AWAY_MS = 3 * 60_000;
 
 export const accountRoutes =
   (s: Services): FastifyPluginAsyncZod =>
@@ -119,16 +122,19 @@ export const accountRoutes =
     }
     const accountDto = async (a: Account) => {
       const details = await s.details.progress(a);
-      const [progress, queue, canTakeDown, renew] = await Promise.all([
+      const [progress, queue, canTakeDown, renew, workerOnline] = await Promise.all([
         importProgress(a, details),
         s.posting.queueOf(a),
         canChooseTakeDown(db, registry, a),
         s.renew.state(a),
+        registry.get(a.marketplace)?.executor === 'worker'
+          ? workerCan(db, a, 'check_sales', new Date(Date.now() - WORKER_AWAY_MS))
+          : null,
       ]);
       const takeDown = canTakeDown
         ? { enabled: takeDownOn(a), perDay: pacingOf(registry.get(a.marketplace), a)?.delistsPerDay ?? 0 }
         : null;
-      return toAccountDto(a, registry.get(a.marketplace), progress, queue, takeDown, details?.perDay ?? null, renew);
+      return toAccountDto(a, registry.get(a.marketplace), progress, queue, takeDown, details?.perDay ?? null, renew, workerOnline);
     };
 
     app.get(

@@ -80,6 +80,25 @@ const ItemSummary = ItemDto.extend({
   ),
 }).meta({ id: 'ItemSummary' });
 
+/** What a list shows of an item. Not its description or notes, which can be long. */
+const SUMMARY_COLUMNS = [
+  'item.id',
+  'item.sku',
+  'item.title',
+  'item.price_cents',
+  'item.cost_cents',
+  'item.currency',
+  'item.quantity',
+  'item.condition',
+  'item.brand',
+  'item.size',
+  'item.category',
+  'item.status',
+  'item.sold_at',
+  'item.created_at',
+  'item.updated_at',
+] as const;
+
 const ItemPage = z
   .object({
     items: z.array(ItemSummary),
@@ -129,7 +148,8 @@ export const itemRoutes =
         schema: {
           operationId: 'listItems',
           tags: ['items'],
-          description: 'Finds similar spellings when nothing matches exactly.',
+          description:
+            'Finds similar spellings when nothing matches exactly. `description` and `notes` are always empty here: getItem has them.',
           querystring: Paging.extend({
             ...ItemQuery.shape,
             sort: ItemSort.optional().describe('Default: the best match for `q`, or else the newest.'),
@@ -140,27 +160,34 @@ export const itemRoutes =
       async (req) => {
         const { sort, limit, offset, ...filter } = req.query;
         const { items, total, similar } = await matching(db, filter);
-        const rows = await items.selectAll('item').orderBy(itemOrder(sort, filter.q)).limit(limit).offset(offset).execute();
+        const rows = await items.select(SUMMARY_COLUMNS).orderBy(itemOrder(sort, filter.q)).limit(limit).offset(offset).execute();
         const ids = rows.map((r) => r.id);
         const [covers, listings, tags] = ids.length
           ? await Promise.all([
               coversOf(db, ids),
-              db.selectFrom('listing').selectAll().where('item_id', 'in', ids).execute(),
+              db
+                .selectFrom('listing')
+                .select(['id', 'item_id', 'marketplace', 'status', 'url', 'delist_requested_at'])
+                .where('item_id', 'in', ids)
+                .execute(),
               tagsOf(db, ids),
             ])
           : [new Map<string, string>(), [], new Map<string, string[]>()];
+        const byItem = new Map(ids.map((id) => [id, [] as typeof listings]));
+        for (const l of listings) byItem.get(l.item_id!)!.push(l);
         return {
           total,
           similar,
           items: rows.map((r) => ({
-            ...toItemDto(r, tags.get(r.id) ?? []),
+            ...toItemDto({ ...r, description: '', notes: '' }, tags.get(r.id) ?? []),
             coverPhotoUrl: covers.get(r.id) ?? null,
-            listings: listings
-              .filter((l) => l.item_id === r.id)
-              .map((l) => {
-                const d = toListingDto(l);
-                return { id: d.id, marketplace: d.marketplace, status: d.status, url: d.url, delistRequestedAt: d.delistRequestedAt };
-              }),
+            listings: byItem.get(r.id)!.map((l) => ({
+              id: l.id,
+              marketplace: l.marketplace,
+              status: l.status,
+              url: l.url,
+              delistRequestedAt: l.delist_requested_at?.toISOString() ?? null,
+            })),
           })),
         };
       },
@@ -486,6 +513,8 @@ export const itemRoutes =
     app.get(
       '/photos/:id/file',
       {
+        // A photo is compressed already.
+        compress: false,
         schema: {
           operationId: 'getPhotoFile',
           tags: ['photos'],

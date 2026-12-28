@@ -565,6 +565,25 @@ void main() {
       expect(changed, containsPair('quietHours', null));
     });
 
+    testWidgets('says so when nothing looks for sales, and which marketplace it is', (t) async {
+      final account = accountJson({'marketplace': 'facebook', 'label': 'Sam', 'workerOnline': false});
+      server.on('GET /api/accounts', [account]);
+      await t.pumpApp(server, size: const Size(1200, 1600));
+      await t.tap(find.text('Marketplaces'));
+      await t.pumpAndSettle();
+      expect(find.text('Facebook · Sam'), findsOneWidget);
+      expect(find.text('Not checking sales'), findsOneWidget);
+      expect(find.text('Connected'), findsNothing);
+      expect(find.text('See workers'), findsOneWidget);
+
+      server.on('GET /api/accounts', [
+        {...account, 'workerOnline': true},
+      ]);
+      await t.pump(const Duration(seconds: 10));
+      await t.pumpAndSettle();
+      expect(find.text('Connected'), findsOneWidget);
+    });
+
     testWidgets('shows how far copying the details is, and lets people set the pace', (t) async {
       final account = accountJson({
         'marketplace': 'facebook',
@@ -1723,6 +1742,24 @@ void main() {
       expect(server.sent('PATCH /api/accounts/$accountId'), {'allListingsRead': true});
       expect(find.text('Is that all of them?'), findsNothing);
     });
+  });
+
+  testWidgets('Save stays in sight, and leads to the field that needs fixing', (t) async {
+    await t.pumpApp(server, size: const Size(390, 640));
+    await t.tap(
+      find.byTooltip('Add item').hitTestable().evaluate().isEmpty ? find.text('Add item') : find.byTooltip('Add item'),
+    );
+    await t.pumpAndSettle();
+    final save = find.widgetWithText(FilledButton, 'Add item');
+    expect(save.hitTestable(), findsOneWidget);
+    await t.drag(find.byType(CustomScrollView), const Offset(0, -3000));
+    await t.pumpAndSettle();
+    final title = find.widgetWithText(TextFormField, 'Title');
+    expect(title.hitTestable(), findsNothing);
+    await t.tap(save);
+    await t.pumpAndSettle();
+    expect(title.hitTestable(), findsOneWidget);
+    expect(find.text('Fix the fields marked in red, then save again.').hitTestable(), findsOneWidget);
   });
 
   testWidgets('a phone gets the bottom bar, and only admins see users and workers', (t) async {

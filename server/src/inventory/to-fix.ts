@@ -1,8 +1,10 @@
 import type { ListingField, PostingDetails } from '@openvend/contract';
 import { sql } from 'kysely';
 import type { Database } from '../db/index.js';
+import { Remembered } from '../db/remembered.js';
 import type { Account, Item } from '../db/schema.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
+import type { Matches } from './matches.js';
 import type { ChoiceState, PostingService } from './posting.js';
 import { type ItemQuery, type ItemSort, itemOrder, matching } from './search.js';
 
@@ -41,13 +43,18 @@ export interface Problem {
 
 /** Items that are meant to go up somewhere and can't until a person does something. */
 export class ToFix {
+  private readonly found: Remembered<Map<string, Problem[]>>;
+
   constructor(
     private readonly db: Database,
     private readonly registry: MarketplaceRegistry,
     private readonly posting: PostingService,
-  ) {}
+    matches: Matches,
+  ) {
+    this.found = new Remembered(db, () => this.look(), matches.compared);
+  }
 
-  async problems(): Promise<Map<string, Problem[]>> {
+  private async look(): Promise<Map<string, Problem[]>> {
     const accounts = await this.db.selectFrom('marketplace_account').selectAll().orderBy('created_at').execute();
     const found = new Map<string, Problem[]>();
     for (const account of accounts) {
@@ -86,12 +93,17 @@ export class ToFix {
     return found;
   }
 
+  /** Someone changed something, so the next screen has to show it. */
+  forget(): void {
+    this.found.forget();
+  }
+
   async count(): Promise<number> {
-    return (await this.problems()).size;
+    return (await this.found.get()).size;
   }
 
   async page(query: ItemQuery, sort: ItemSort | undefined, limit: number, offset: number) {
-    const problems = await this.problems();
+    const problems = await this.found.get();
     const { items, total } = await matching(this.db, query, [...problems.keys()]);
     const rows: Item[] = await items.selectAll('item').orderBy(itemOrder(sort, query.q)).limit(limit).offset(offset).execute();
     return {

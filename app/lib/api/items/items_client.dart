@@ -32,7 +32,7 @@ class ItemsClient {
 
   final Dio _transport;
 
-  /// Finds similar spellings when nothing matches exactly.
+  /// Finds similar spellings when nothing matches exactly. `description` and `notes` are always empty here: getItem has them.
   Future<models.ItemPage> listItems({
     Map<String, Object?> extra = const {},
     CancelToken? cancelToken,

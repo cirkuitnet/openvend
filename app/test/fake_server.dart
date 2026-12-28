@@ -106,6 +106,7 @@ Map<String, Object?> accountJson([Map<String, Object?> changes = const {}]) => {
   'status': 'connected',
   'statusReason': null,
   'workerId': null,
+  'workerOnline': null,
   'settings': <String, Object?>{},
   'salesCheckedUntil': null,
   'lastImportAt': null,

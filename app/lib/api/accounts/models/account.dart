@@ -15,6 +15,7 @@ class Account {
     required this.status,
     required this.statusReason,
     required this.workerId,
+    required this.workerOnline,
     required this.settings,
     required this.salesCheckedUntil,
     required this.lastImportAt,
@@ -37,6 +38,9 @@ class Account {
     }
     if (!json.containsKey("workerId")) {
       throw ArgumentError("Missing required property: workerId");
+    }
+    if (!json.containsKey("workerOnline")) {
+      throw ArgumentError("Missing required property: workerOnline");
     }
     if (!json.containsKey("salesCheckedUntil")) {
       throw ArgumentError("Missing required property: salesCheckedUntil");
@@ -67,6 +71,7 @@ class Account {
       status: AccountStatus.fromJson(json["status"]),
       statusReason: json["statusReason"] as String?,
       workerId: json["workerId"] as String?,
+      workerOnline: json["workerOnline"] as bool?,
       settings: (json["settings"] as Map<String, Object?>).map((key, item) => MapEntry(key, item)),
       salesCheckedUntil: json["salesCheckedUntil"] == null
           ? null
@@ -102,6 +107,8 @@ class Account {
 
   final String? workerId;
 
+  final bool? workerOnline;
+
   final Map<String, Object?> settings;
 
   final DateTime? salesCheckedUntil;
@@ -130,6 +137,7 @@ class Account {
     "status",
     "statusReason",
     "workerId",
+    "workerOnline",
     "settings",
     "salesCheckedUntil",
     "lastImportAt",
@@ -154,6 +162,7 @@ class Account {
     "status": this.status.toJson(),
     "statusReason": this.statusReason,
     "workerId": this.workerId,
+    "workerOnline": this.workerOnline,
     "settings": this.settings.map((key, item) => MapEntry(key, item)),
     "salesCheckedUntil": this.salesCheckedUntil?.toUtc().toIso8601String(),
     "lastImportAt": this.lastImportAt?.toUtc().toIso8601String(),

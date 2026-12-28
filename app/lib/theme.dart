@@ -45,7 +45,7 @@ class Stickers extends ThemeExtension<Stickers> {
   static const dark = Stickers(
     price: Color(0xFFEFD144),
     onPrice: Color(0xFF0F2913),
-    sold: Color(0xFFD9452F),
+    sold: Color(0xFFD3402A),
     onSold: Color(0xFFFFFFFF),
     idle: Color(0xFF333B32),
     onIdle: Color(0xFFC8CCC0),
@@ -122,7 +122,7 @@ ThemeData buildTheme(Brightness brightness) {
           surfaceContainer: Color(0xFFFFFFFF),
           surfaceContainerHigh: Color(0xFFFFFFFF),
           surfaceContainerHighest: Color(0xFFE7EAE3),
-          outline: Color(0xFF8B9182),
+          outline: Color(0xFF7E8577),
           outlineVariant: Color(0xFFDADDD4),
         );
 
@@ -180,7 +180,7 @@ ThemeData buildTheme(Brightness brightness) {
         shape: buttonShape,
         padding: buttonPadding,
         minimumSize: const Size(48, 48),
-        side: BorderSide(color: colors.outlineVariant),
+        side: BorderSide(color: colors.outline),
         backgroundColor: colors.surfaceContainerLowest,
         foregroundColor: colors.onSurface,
       ),
@@ -200,12 +200,14 @@ ThemeData buildTheme(Brightness brightness) {
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(8),
-        borderSide: BorderSide(color: colors.outline.withValues(alpha: 0.6)),
+        borderSide: BorderSide(color: colors.outline),
       ),
     ),
     chipTheme: ChipThemeData(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      side: BorderSide(color: colors.outlineVariant),
+      side: WidgetStateBorderSide.resolveWith(
+        (states) => BorderSide(color: states.contains(WidgetState.selected) ? colors.primary : colors.outline),
+      ),
       backgroundColor: colors.surfaceContainerLowest,
       selectedColor: colors.primaryContainer,
       showCheckmark: false,

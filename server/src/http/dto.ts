@@ -68,7 +68,7 @@ export const ItemDto = z.object({
   createdAt: date,
   updatedAt: date,
 }).meta({ id: 'Item' });
-export const toItemDto = (i: Item, tags: string[]): z.infer<typeof ItemDto> => ({
+export const toItemDto = (i: Omit<Item, 'search'>, tags: string[]): z.infer<typeof ItemDto> => ({
   id: i.id,
   sku: i.sku,
   title: i.title,
@@ -354,6 +354,8 @@ export const AccountDto = z.object({
   statusReason: z.string().nullable(),
   /** The worker that holds this account's login. Null: not signed in through a worker. */
   workerId: z.uuid().nullable(),
+  /** Is a worker running that looks for sales here? Without one they go unnoticed. Null where the server does it itself. */
+  workerOnline: z.boolean().nullable(),
   settings: z.record(z.string(), z.unknown()),
   salesCheckedUntil: nullableDate,
   lastImportAt: nullableDate,
@@ -397,6 +399,7 @@ export const toAccountDto = (
   takeDown: z.infer<typeof TakeDownDto> | null = null,
   detailsPerDay: number | null = null,
   renew: RenewState | null = null,
+  workerOnline: boolean | null = null,
 ): z.infer<typeof AccountDto> => ({
   id: a.id,
   marketplace: a.marketplace,
@@ -405,6 +408,7 @@ export const toAccountDto = (
   status: a.status,
   statusReason: a.status_reason,
   workerId: a.worker_id,
+  workerOnline,
   settings: a.settings,
   salesCheckedUntil: iso(a.sales_checked_until),
   lastImportAt: iso(a.last_import_at),

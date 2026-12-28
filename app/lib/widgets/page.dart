@@ -15,6 +15,7 @@ class AppPage extends StatelessWidget {
     this.actions = const [],
     this.maxWidth = 860,
     this.floatingActionButton,
+    this.bottomBar,
   });
   final String title;
 
@@ -29,6 +30,9 @@ class AppPage extends StatelessWidget {
   final ScrollController? controller;
   final Widget? floatingActionButton;
 
+  /// Always in sight below the content, above the keyboard.
+  final Widget? bottomBar;
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
@@ -40,25 +44,53 @@ class AppPage extends StatelessWidget {
       ],
     ),
     floatingActionButton: floatingActionButton,
-    body: CustomScrollView(
-      controller: controller,
-      slivers: [
-        SliverPadding(
-          padding: EdgeInsets.fromLTRB(context.isWide ? 32 : 16, 8, context.isWide ? 32 : 16, 96),
-          sliver: SliverConstrainedCrossAxis(
-            maxExtent: maxWidth,
-            sliver: SliverMainAxisGroup(
-              slivers: [
-                SliverToBoxAdapter(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...children]),
-                ),
-                ...slivers,
-              ],
-            ),
-          ),
-        ),
+    body: Column(
+      children: [
+        Expanded(child: _content(context)),
+        if (bottomBar case final bar?) _bar(context, bar),
       ],
     ),
+  );
+
+  Widget _bar(BuildContext context, Widget bar) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: context.colors.surfaceContainerLowest,
+      border: Border(top: BorderSide(color: context.colors.outlineVariant)),
+    ),
+    child: SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: context.isWide ? 32 : 16, vertical: 10),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxWidth),
+            child: bar,
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _content(BuildContext context) => CustomScrollView(
+    controller: controller,
+    slivers: [
+      SliverPadding(
+        padding: EdgeInsets.fromLTRB(context.isWide ? 32 : 16, 8, context.isWide ? 32 : 16, 96),
+        sliver: SliverConstrainedCrossAxis(
+          maxExtent: maxWidth,
+          sliver: SliverMainAxisGroup(
+            slivers: [
+              SliverToBoxAdapter(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...children]),
+              ),
+              ...slivers,
+            ],
+          ),
+        ),
+      ),
+    ],
   );
 }
 

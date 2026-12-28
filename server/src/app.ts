@@ -1,3 +1,4 @@
+import compress from '@fastify/compress';
 import multipart from '@fastify/multipart';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
@@ -127,7 +128,7 @@ export function createServices(
     duplicates,
     matches,
     bulk: new BulkService(db, registry, inventory, posting, renew),
-    toFix: new ToFix(db, registry, posting),
+    toFix: new ToFix(db, registry, posting, matches),
     ebay,
     signIns,
     loginProviders: new LoginProviders(db, sealer, fetchImpl),
@@ -196,6 +197,15 @@ export async function buildApp(services: Services): Promise<{
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !req.headers.authorization) await sameOrigin(req);
   });
 
+  // Before the compression, which it doesn't need: its files come with a compressed copy.
+  if (config.WEB_DIR) await serveWebApp(app, config.WEB_DIR);
+  await app.register(compress, { encodings: ['br', 'gzip'], threshold: 1024, globalDecompression: false });
+  // Lists can run a few seconds behind an import, but not behind what someone just did.
+  app.addHook('onSend', async (req) => {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.worker) return;
+    services.matches.forget();
+    services.toFix.forget();
+  });
   await app.register(multipart, { limits: { fileSize: MAX_PHOTO_BYTES, files: 20 } });
   // Before the plugin's own hook, which cuts the sockets.
   app.addHook('preClose', async () => services.signIns.close());
@@ -241,7 +251,6 @@ export async function buildApp(services: Services): Promise<{
   await app.register(bulkRoutes(services), { prefix: '/api' });
   await app.register(toFixRoutes(services), { prefix: '/api' });
   if (config.dev) await app.register(devRoutes(services), { prefix: '/api' });
-  if (config.WEB_DIR) await serveWebApp(app, config.WEB_DIR);
 
   const runner = new ServerJobRunner(
     services.db,

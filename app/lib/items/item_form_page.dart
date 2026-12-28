@@ -171,8 +171,10 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
 
   Future<void> _save(ItemStatus? status) async {
     if (_progress != null) return;
-    if (!_form.currentState!.validate()) {
+    final wrong = _form.currentState!.validateGranularly();
+    if (wrong.isNotEmpty) {
       setState(() => _error = 'Fix the fields marked in red, then save again.');
+      unawaited(Scrollable.ensureVisible(wrong.first.context, alignment: 0.2, duration: Durations.medium1));
       return;
     }
     setState(() {
@@ -279,6 +281,34 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
     return AppPage(
       title: isNew ? 'Add item' : 'Edit item',
       maxWidth: 680,
+      bottomBar: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        spacing: 10,
+        children: [
+          if (_error != null) ErrorNote(_error!),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              FilledButton(
+                onPressed: busy ? null : () => _save(isDraft ? ItemStatus.active : null),
+                child: Text(
+                  _progress ??
+                      (isNew
+                          ? 'Add item'
+                          : isDraft
+                          ? 'Save as for sale'
+                          : 'Save'),
+                ),
+              ),
+              if (isDraft)
+                OutlinedButton(onPressed: busy ? null : () => _save(ItemStatus.draft), child: const Text('Save draft')),
+            ],
+          ),
+        ],
+      ),
       children: [
         Form(
           key: _form,
@@ -373,30 +403,6 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
               ),
               TagsField(_tags),
               Field(_notes, 'Private notes', lines: 2, hint: 'Where it is stored, flaws to photograph…'),
-              if (_error != null) ErrorNote(_error!),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  FilledButton(
-                    onPressed: busy ? null : () => _save(isDraft ? ItemStatus.active : null),
-                    child: Text(
-                      _progress ??
-                          (isNew
-                              ? 'Add item'
-                              : isDraft
-                              ? 'Save as for sale'
-                              : 'Save'),
-                    ),
-                  ),
-                  if (isDraft)
-                    OutlinedButton(
-                      onPressed: busy ? null : () => _save(ItemStatus.draft),
-                      child: const Text('Save draft'),
-                    ),
-                ],
-              ),
             ],
           ),
         ),

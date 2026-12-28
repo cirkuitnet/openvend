@@ -52,7 +52,6 @@ export const duplicateRoutes =
       },
       async (req) => {
         await duplicates.dismiss(req.body.itemId, req.body.otherId);
-        s.matches.forget();
         return { ok: true as const };
       },
     );
@@ -73,7 +72,6 @@ export const duplicateRoutes =
       },
       async (req) => {
         await duplicates.merge(req.params.id, req.body.otherId);
-        s.matches.forget();
         return { ok: true as const };
       },
     );

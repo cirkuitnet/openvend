@@ -23,6 +23,12 @@ class Markets {
   String account(Iterable<Account> all, {required String id, required String marketplace, required String label}) =>
       all.any((a) => a.marketplace == marketplace && a.id != id) ? label : name(marketplace);
 
+  /// "Facebook · Sam": an account anywhere it could be any marketplace.
+  String fullAccount(String marketplace, String label) {
+    final market = name(marketplace);
+    return label.toLowerCase().contains(market.toLowerCase()) ? label : '$market · $label';
+  }
+
   /// What a price comes to on a marketplace, rounded like the server does.
   int? price(String id, int? cents) {
     final market = this[id];

@@ -67,7 +67,11 @@ async function bringIn(accountId: string, ...listings: ExternalListing[]) {
 }
 interface Side { kind: string; id: string; title: string; photoUrl: string | null; listings: { marketplace: string; priceCents: number }[] }
 interface Match { from: Side; items: Side[]; reasons: string[]; suggested: boolean }
-const list = async (query = ''): Promise<{ total: number; matches: Match[] }> => call('GET', `/matches${query}`);
+/** As it is a few seconds after an import. */
+const list = async (query = ''): Promise<{ total: number; matches: Match[] }> => {
+  s.matches.forget();
+  return call('GET', `/matches${query}`);
+};
 const short = async () => (await list()).matches.map((m) => [m.from.title, m.items[0]?.title ?? null, m.reasons.join('+'), m.suggested]);
 const choice = (m: Match) => ({ from: { kind: m.from.kind, id: m.from.id }, itemId: m.items[0]!.id });
 const listing = (externalId: string) => t.db.selectFrom('listing').selectAll().where('external_id', '=', externalId).executeTakeFirstOrThrow();

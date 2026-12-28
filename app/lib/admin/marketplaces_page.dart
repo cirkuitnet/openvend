@@ -171,11 +171,13 @@ class _AccountCard extends ConsumerWidget {
     final api = ref.read(apiProvider).accounts;
     final connected = account.status == AccountStatus.connected;
     final needsAuth = account.status == AccountStatus.needsAuth;
-    final name = ref.watch(marketsProvider).name(account.marketplace);
+    final markets = ref.watch(marketsProvider);
+    final name = markets.name(account.marketplace);
     final neverSignedIn = account.externalUserId == null;
     // A security check pauses the account with a reason. It is cleared in the same browser.
     final interrupted = account.status == AccountStatus.paused && account.statusReason != null;
     final (color, status) = switch (account.status) {
+      AccountStatus.connected when account.workerOnline == false => (context.stickers.sold, 'Not checking sales'),
       AccountStatus.connected => (context.stickers.live, 'Connected'),
       AccountStatus.needsAuth when neverSignedIn => (context.colors.outline, 'Not signed in'),
       AccountStatus.needsAuth => (context.stickers.sold, 'Signed out'),
@@ -190,7 +192,9 @@ class _AccountCard extends ConsumerWidget {
           children: [
             Row(
               children: [
-                Expanded(child: Text(account.label, style: context.text.titleMedium)),
+                Expanded(
+                  child: Text(markets.fullAccount(account.marketplace, account.label), style: context.text.titleMedium),
+                ),
                 StatusDot(color: color, label: status),
                 MenuAnchor(
                   builder: (_, menu, _) => IconButton(
@@ -302,7 +306,7 @@ class _AccountCard extends ConsumerWidget {
                 ),
               ],
             ),
-            if (connected && marketplace?.executor == Executor.worker) _WorkerHint(account),
+            if (connected && account.workerOnline == false) const _WorkerHint(),
           ],
         ),
       ),
@@ -310,29 +314,24 @@ class _AccountCard extends ConsumerWidget {
   }
 }
 
-/// Browser marketplaces do nothing while their worker is off. Say so (admins see the worker
-/// list; everyone else would get a 403).
+/// Browser marketplaces do nothing while their worker is off. Only admins can start one.
 class _WorkerHint extends ConsumerWidget {
-  const _WorkerHint(this.account);
-  final Account account;
+  const _WorkerHint();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (!(ref.watch(currentUserProvider)?.isAdmin ?? false)) return const SizedBox.shrink();
-    final workers = ref.watch(workersProvider).value;
-    if (workers == null) return const SizedBox.shrink();
-    final able = workers.where((w) => w.revokedAt == null && (account.workerId == null || w.id == account.workerId));
-    if (able.any(workerOnline)) return const SizedBox.shrink();
+    final isAdmin = ref.watch(currentUserProvider)?.isAdmin ?? false;
     return Padding(
       padding: const EdgeInsets.only(top: 12, right: 8),
       child: Text.rich(
         TextSpan(
-          text: "The browser worker for this account isn't running, so sales go unnoticed. ",
+          text: "The browser worker isn't running, so sales here go unnoticed. ",
           children: [
-            WidgetSpan(
-              alignment: PlaceholderAlignment.middle,
-              child: TextButton(onPressed: () => context.go('/workers'), child: const Text('See workers')),
-            ),
+            if (isAdmin)
+              WidgetSpan(
+                alignment: PlaceholderAlignment.middle,
+                child: TextButton(onPressed: () => context.go('/workers'), child: const Text('See workers')),
+              ),
           ],
         ),
         style: context.text.bodySmall,

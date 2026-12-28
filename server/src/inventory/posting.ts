@@ -250,6 +250,7 @@ export class PostingService {
     const [copying, undecided] = await Promise.all([this.details.copying(), this.matches.samePhoto({ fresh })]);
     const auto = this.settings(account).listFromOthers;
     const titleMax = this.registry.get(account.marketplace)?.text?.titleMax ?? null;
+    const among = (column: string) => (only ? sql`AND ${sql.ref(column)} = ANY(${only}::uuid[])` : sql``);
     const maybeTwice = [...new Set(undecided.filter((u) => u.accountId === null || u.accountId === account.id).map((u) => u.itemId))];
     return sql`
       SELECT i.id AS "itemId", i.created_at, m.item_id IS NOT NULL AS chosen, e.enabled,
@@ -276,15 +277,15 @@ export class PostingService {
       LEFT JOIN item_marketplace m ON m.item_id = i.id AND m.account_id = ${account.id}
       LEFT JOIN (
         SELECT item_id, bool_or(status IN ('active', 'draft', 'unknown')) AS live
-        FROM listing WHERE account_id = ${account.id} AND item_id IS NOT NULL GROUP BY item_id
+        FROM listing WHERE account_id = ${account.id} AND item_id IS NOT NULL ${among('item_id')} GROUP BY item_id
       ) here ON here.item_id = i.id
       LEFT JOIN (
-        SELECT DISTINCT item_id FROM listing WHERE account_id <> ${account.id} AND item_id IS NOT NULL AND status = 'active'
+        SELECT DISTINCT item_id FROM listing WHERE account_id <> ${account.id} AND item_id IS NOT NULL AND status = 'active' ${among('item_id')}
       ) elsewhere ON elsewhere.item_id = i.id
       LEFT JOIN (
         SELECT DISTINCT item_id FROM listing
         WHERE account_id = ANY(${copying}::uuid[]) AND link_state = 'linked' AND status = 'active'
-          AND details_read_at IS NULL AND details_tries < ${MAX_TRIES}
+          AND details_read_at IS NULL AND details_tries < ${MAX_TRIES} ${among('item_id')}
       ) pending ON pending.item_id = i.id
       LEFT JOIN (
         SELECT DISTINCT (c->>'itemId')::uuid AS item_id
@@ -292,9 +293,9 @@ export class PostingService {
         WHERE account_id = ${account.id} AND link_state = 'review'
       ) review ON review.item_id = i.id
       LEFT JOIN (
-        SELECT item_id FROM photo WHERE storage_key IS NOT NULL
+        SELECT item_id FROM photo WHERE storage_key IS NOT NULL ${among('item_id')}
         UNION
-        SELECT item_id FROM job WHERE type = 'fetch_photo' AND status IN ('queued', 'running')
+        SELECT item_id FROM job WHERE type = 'fetch_photo' AND status IN ('queued', 'running') ${among('item_id')}
       ) photo ON photo.item_id = i.id
       CROSS JOIN LATERAL (
         SELECT ${asIfOn}::boolean OR COALESCE(m.enabled, ${auto}::boolean AND elsewhere.item_id IS NOT NULL) AS enabled
@@ -330,12 +331,12 @@ export class PostingService {
   }
 
   /** The questions of the marketplace that items in line leave open. Without `only`: all of them. */
-  async unanswered(account: Account, only?: readonly string[]): Promise<Map<string, ListingField[]>> {
+  async unanswered(account: Account, only?: readonly string[], fresh = false): Promise<Map<string, ListingField[]>> {
     const open = new Map<string, ListingField[]>();
     if (!this.registry.hasForm(account.marketplace)) return open;
     const { rows } = await sql<ItemFacts & { id: string; details: PostingDetails | null }>`
       SELECT i.id, COALESCE(s."ownTitle", i.title) AS title, i.brand, i.size, i.condition, i.category, s.details
-      FROM (${await this.states(account, only ? { only } : {})}) s JOIN item i ON i.id = s."itemId"
+      FROM (${await this.states(account, { only, fresh })}) s JOIN item i ON i.id = s."itemId"
       WHERE s.state = 'waiting'
     `.execute(this.db);
     for (const { id, details, ...item } of rows) {
@@ -633,7 +634,7 @@ export class PostingService {
     if (busy) return false;
     // "List now" goes first, then what someone chose, then the newest. Imported items wait for their photos.
     // So does the rest while covers from this account are on their way: one may show an item in line.
-    const unanswered = [...(await this.unanswered(account)).keys()];
+    const unanswered = [...(await this.unanswered(account, undefined, true)).keys()];
     const { rows } = await sql<Choice>`
       SELECT * FROM (${await this.states(account, { fresh: true })}) s
       WHERE state = 'waiting' AND "itemId" <> ALL(${unanswered}::uuid[]) ${due ? sql`` : sql`AND "askedAt" IS NOT NULL`} AND NOT EXISTS (

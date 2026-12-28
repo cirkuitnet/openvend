@@ -426,7 +426,7 @@ class _ListingRow extends ConsumerWidget {
     final account = accounts.where((a) => a.id == listing.accountId).firstOrNull;
     return ListTile(
       contentPadding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
-      title: Text(account?.label ?? name),
+      title: Text(account == null ? name : ref.watch(marketsProvider).fullAccount(account.marketplace, account.label)),
       subtitle: Padding(
         padding: const EdgeInsets.only(top: 4),
         child: Wrap(
@@ -507,7 +507,7 @@ class _PlannedRow extends ConsumerWidget {
     };
     return ListTile(
       contentPadding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
-      title: Text(choice.label),
+      title: Text(markets.fullAccount(choice.marketplace, choice.label)),
       subtitle: Padding(
         padding: const EdgeInsets.only(top: 4),
         child: Column(

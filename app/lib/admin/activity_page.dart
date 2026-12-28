@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/api.dart';
 import '../core/data.dart';
 import '../core/format.dart';
+import '../core/marketplaces.dart';
 import '../theme.dart';
 import '../widgets/buttons.dart';
 import '../widgets/page.dart';
@@ -109,7 +110,12 @@ class _JobRow extends ConsumerWidget {
 
     return ListTile(
       contentPadding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
-      title: Text([_jobLabel(job.type), if (account != null) account.label].join(', ')),
+      title: Text(
+        [
+          _jobLabel(job.type),
+          if (account != null) ref.watch(marketsProvider).fullAccount(account.marketplace, account.label),
+        ].join(', '),
+      ),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 4,
