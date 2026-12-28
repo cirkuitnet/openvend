@@ -6,6 +6,7 @@ import '../core/data.dart';
 /// The items someone ticked, or everything a search finds minus the ones they unticked.
 class Selection {
   const Selection._(this._all, this._ids, {this.similar = false});
+  const Selection.none() : this._(null, const {});
   Selection.one(String id) : this._(null, {id});
   const Selection.all(ItemsQuery query, {bool similar = false}) : this._(query, const {}, similar: similar);
 
@@ -38,6 +39,9 @@ class SelectionNotifier extends Notifier<Selection?> {
     ref.watch(itemsQueryProvider);
     return null;
   }
+
+  /// Start with nothing ticked.
+  void start() => state = const Selection.none();
 
   void toggle(String id) {
     final next = state?.toggle(id) ?? Selection.one(id);

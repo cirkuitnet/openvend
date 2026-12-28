@@ -5,8 +5,11 @@ import '../core/api.dart';
 import '../core/data.dart';
 import '../core/format.dart';
 import '../core/marketplaces.dart';
+import '../theme.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/money_field.dart';
+import 'item_view.dart';
+import 'tags_dialogs.dart';
 
 const _sorts = <(ItemSort?, String)>[
   (null, 'Newest first'),
@@ -47,41 +50,25 @@ String _ageLabel(int? min, int? max) => switch ((min, max)) {
   _ => '$min to $max days',
 };
 
-class SortChip extends ConsumerWidget {
-  const SortChip({super.key});
+String _sortLabel(ItemSort? sort, {required bool searching}) =>
+    sort == null && searching ? 'Best match' : _sorts.firstWhere((s) => s.$1 == sort, orElse: () => _sorts.first).$2;
+
+Future<void> _open(BuildContext context) => showDialog<void>(context: context, builder: (_) => const _FiltersDialog());
+
+/// Next to the search: order, filters, tags, and how items are shown. A dot says some of it is on.
+class FiltersButton extends ConsumerWidget {
+  const FiltersButton({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final (sort, searching) = ref.watch(itemsQueryProvider.select((q) => (q.sort, q.text.isNotEmpty)));
-    String label(ItemSort? value, String name) => value == null && searching ? 'Best match' : name;
-    final (_, name) = _sorts.firstWhere((s) => s.$1 == sort, orElse: () => _sorts.first);
-    return MenuAnchor(
-      menuChildren: [
-        for (final (value, name) in _sorts)
-          MenuItemButton(
-            leadingIcon: Icon(Icons.check, color: value == sort ? null : Colors.transparent),
-            onPressed: () => ref.read(itemsQueryProvider.notifier).setSort(value),
-            child: Text(label(value, name)),
-          ),
-      ],
-      builder: (_, menu, _) => ActionChip(
-        avatar: const Icon(Icons.swap_vert, size: 18),
-        label: Text(label(sort, name)),
-        tooltip: 'Sort',
-        onPressed: () => menu.isOpen ? menu.close() : menu.open(),
-      ),
-    );
-  }
-}
-
-class FiltersChip extends ConsumerWidget {
-  const FiltersChip({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) => ActionChip(
-    avatar: const Icon(Icons.tune, size: 18),
-    label: const Text('Filters'),
-    onPressed: () => showDialog<void>(context: context, builder: (_) => const _FiltersDialog()),
+  Widget build(BuildContext context, WidgetRef ref) => IconButton(
+    tooltip: 'Filters',
+    onPressed: () => _open(context),
+    icon: Badge(
+      smallSize: 9,
+      isLabelVisible: ref.watch(itemsQueryProvider.select((q) => q.narrowed)),
+      backgroundColor: context.colors.primary,
+      child: Icon(Icons.tune, semanticLabel: ref.watch(itemsQueryProvider.select((q) => q.narrowed)) ? 'On' : null),
+    ),
   );
 }
 
@@ -91,11 +78,13 @@ class ActiveFilters extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final f = ref.watch(itemsQueryProvider.select((q) => q.filters));
-    void set(ItemFilters next) => ref.read(itemsQueryProvider.notifier).setFilters(next);
+    final query = ref.watch(itemsQueryProvider);
+    final f = query.filters;
+    final notifier = ref.read(itemsQueryProvider.notifier);
+    void set(ItemFilters next) => notifier.setFilters(next);
     Widget chip(String label, ItemFilters without) => InputChip(
       label: Text(label),
-      onPressed: () => showDialog<void>(context: context, builder: (_) => const _FiltersDialog()),
+      onPressed: () => _open(context),
       onDeleted: () => set(without),
       deleteButtonTooltipMessage: 'Remove filter',
     );
@@ -105,6 +94,22 @@ class ActiveFilters extends ConsumerWidget {
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
+        if (query.sort case final sort?)
+          InputChip(
+            avatar: const Icon(Icons.swap_vert, size: 18),
+            label: Text(_sortLabel(sort, searching: false)),
+            onPressed: () => _open(context),
+            onDeleted: () => notifier.setSort(null),
+            deleteButtonTooltipMessage: 'Back to the usual order',
+          ),
+        if (query.tag case final tag?)
+          InputChip(
+            avatar: const Icon(Icons.label_outline, size: 18),
+            label: Text(tag),
+            onPressed: () => _open(context),
+            onDeleted: () => notifier.setTag(null),
+            deleteButtonTooltipMessage: 'Show all tags',
+          ),
         if (f.minPriceCents != null || f.maxPriceCents != null)
           chip(
             switch ((f.minPriceCents, f.maxPriceCents)) {
@@ -148,7 +153,10 @@ class ActiveFilters extends ConsumerWidget {
             maxDays: f.maxDays,
             missing: null,
           )),
-        TextButton(onPressed: () => set(noFilters), child: const Text('Clear filters')),
+        TextButton(
+          onPressed: () => notifier.narrow(filters: noFilters, tag: null, sort: null),
+          child: const Text('Clear filters'),
+        ),
       ],
     );
   }
@@ -162,7 +170,11 @@ class _FiltersDialog extends ConsumerStatefulWidget {
 }
 
 class _FiltersDialogState extends ConsumerState<_FiltersDialog> {
-  late final _before = ref.read(itemsQueryProvider).filters;
+  late final _query = ref.read(itemsQueryProvider);
+  late final _before = _query.filters;
+  late ItemSort? _sort = _query.sort;
+  late String? _tag = _query.tag;
+  late ItemView? _view = ref.read(itemViewProvider);
   late final _min = TextEditingController(text: centsToInput(_before.minPriceCents));
   late final _max = TextEditingController(text: centsToInput(_before.maxPriceCents));
   late String? _marketplace = _before.marketplace;
@@ -176,8 +188,19 @@ class _FiltersDialogState extends ConsumerState<_FiltersDialog> {
     super.dispose();
   }
 
+  /// The chosen tag may come back with another name, or not at all.
+  Future<void> _editTags() async {
+    Tag? having(List<Tag>? tags, bool Function(Tag) test) => tags?.where(test).firstOrNull;
+    final chosen = having(ref.read(tagsProvider).value, (t) => t.name == _tag);
+    await showDialog<void>(context: context, builder: (_) => const ManageTagsDialog());
+    if (!mounted || chosen == null) return;
+    final now = await ref.read(tagsProvider.future);
+    if (mounted) setState(() => _tag = having(now, (t) => t.id == chosen.id)?.name);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final tags = [for (final tag in ref.watch(tagsProvider).value ?? const <Tag>[]) tag.name];
     final marketplaces = {
       for (final m in ref.watch(marketplacesProvider).value ?? const <Marketplace>[]) m.id,
       if (_marketplace case final m? when m != _nowhere) m,
@@ -185,15 +208,74 @@ class _FiltersDialogState extends ConsumerState<_FiltersDialog> {
     return FormDialog<void>(
       title: 'Filters',
       submitLabel: 'Show items',
-      onSubmit: () async => ref.read(itemsQueryProvider.notifier).setFilters((
-        minPriceCents: parseCents(_min.text),
-        maxPriceCents: parseCents(_max.text),
-        marketplace: _marketplace,
-        minDays: _age.$1,
-        maxDays: _age.$2,
-        missing: _missing,
-      )),
+      onSubmit: () async {
+        if (_view case final view? when view != ref.read(itemViewProvider)) {
+          await ref.read(itemViewProvider.notifier).choose(view);
+        }
+        ref
+            .read(itemsQueryProvider.notifier)
+            .narrow(
+              filters: (
+                minPriceCents: parseCents(_min.text),
+                maxPriceCents: parseCents(_max.text),
+                marketplace: _marketplace,
+                minDays: _age.$1,
+                maxDays: _age.$2,
+                missing: _missing,
+              ),
+              tag: _tag,
+              sort: _sort,
+            );
+      },
       children: [
+        if (!_query.toFix)
+          SegmentedButton<ItemView>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: ItemView.list, icon: Icon(Icons.view_list_outlined), label: Text('List')),
+              ButtonSegment(value: ItemView.grid, icon: Icon(Icons.grid_view_outlined), label: Text('Photos')),
+            ],
+            selected: {_view ?? (context.isWide ? ItemView.grid : ItemView.list)},
+            onSelectionChanged: (v) => setState(() => _view = v.single),
+          ),
+        DropdownButtonFormField<ItemSort?>(
+          isExpanded: true,
+          initialValue: _sort,
+          decoration: const InputDecoration(labelText: 'Sort by'),
+          items: [
+            for (final (value, _) in _sorts)
+              DropdownMenuItem(
+                value: value,
+                child: Text(_sortLabel(value, searching: _query.text.isNotEmpty)),
+              ),
+          ],
+          onChanged: (v) => _sort = v,
+        ),
+        if (tags.isNotEmpty || _tag != null)
+          Row(
+            spacing: 4,
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String?>(
+                  // A renamed or deleted tag starts the field over.
+                  key: ValueKey((tags.join(' '), _tag)),
+                  initialValue: _tag,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Tag'),
+                  items: [
+                    const DropdownMenuItem(child: Text('All tags')),
+                    for (final tag in {...tags, ?_tag})
+                      DropdownMenuItem(
+                        value: tag,
+                        child: Text(tag, overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: (v) => _tag = v,
+                ),
+              ),
+              IconButton(tooltip: 'Edit tags', icon: const Icon(Icons.edit_outlined), onPressed: _editTags),
+            ],
+          ),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: 12,
@@ -203,6 +285,7 @@ class _FiltersDialogState extends ConsumerState<_FiltersDialog> {
           ],
         ),
         DropdownButtonFormField<String?>(
+          isExpanded: true,
           initialValue: _marketplace,
           decoration: const InputDecoration(labelText: 'Listed on'),
           items: [
@@ -213,6 +296,7 @@ class _FiltersDialogState extends ConsumerState<_FiltersDialog> {
           onChanged: (v) => _marketplace = v,
         ),
         DropdownButtonFormField<(int?, int?)>(
+          isExpanded: true,
           initialValue: _age,
           decoration: const InputDecoration(labelText: 'For sale'),
           items: [
@@ -224,6 +308,7 @@ class _FiltersDialogState extends ConsumerState<_FiltersDialog> {
           onChanged: (v) => _age = v!,
         ),
         DropdownButtonFormField<ItemMissing?>(
+          isExpanded: true,
           initialValue: _missing,
           decoration: const InputDecoration(labelText: 'Still to do'),
           items: [

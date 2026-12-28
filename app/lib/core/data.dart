@@ -5,8 +5,11 @@ import 'package:flutter_riverpod/misc.dart' show ProviderOrFamily;
 
 import 'api.dart';
 import 'format.dart';
+import 'item_window.dart';
 import 'marketplaces.dart';
 import 'paged.dart';
+
+export 'item_window.dart';
 
 final statsProvider = FutureProvider<Stats>((ref) => ref.watch(apiProvider).items.getStats());
 
@@ -181,6 +184,11 @@ extension ItemsQueryX on ItemsQuery {
   );
 }
 
+extension NarrowedX on ItemsQuery {
+  /// Does the Filters button leave something out, or change the order?
+  bool get narrowed => filters != noFilters || tag != null || sort != null;
+}
+
 class ItemsQueryNotifier extends Notifier<ItemsQuery> {
   @override
   ItemsQuery build() => (status: ItemStatus.active, toFix: false, text: '', tag: null, filters: noFilters, sort: null);
@@ -201,6 +209,10 @@ class ItemsQueryNotifier extends Notifier<ItemsQuery> {
   void setTag(String? tag) => _set(status: state.status, tag: tag, sort: state.sort);
   void setFilters(ItemFilters filters) =>
       _set(status: state.status, tag: state.tag, filters: filters, sort: state.sort);
+
+  /// Everything behind the Filters button at once.
+  void narrow({required ItemFilters filters, required String? tag, required ItemSort? sort}) =>
+      _set(status: state.status, tag: tag, filters: filters, sort: sort);
   void setSort(ItemSort? sort) => _set(status: state.status, tag: state.tag, sort: sort);
 
   /// Everything with [tag], whatever its status.
@@ -225,50 +237,6 @@ class ItemsQueryNotifier extends Notifier<ItemsQuery> {
 }
 
 final itemsQueryProvider = NotifierProvider<ItemsQueryNotifier, ItemsQuery>(ItemsQueryNotifier.new);
-
-/// The items for one search, loaded page by page.
-class ItemsNotifier extends PagedNotifier<ItemPage> {
-  ItemsNotifier(this.query);
-  final ItemsQuery query;
-
-  @override
-  Future<ItemPage> fetch(int offset, int limit) {
-    final q = query.toRequest();
-    return ref
-        .read(apiProvider)
-        .items
-        .listItems(
-          status: q.status,
-          q: q.q,
-          tag: q.tag,
-          minPriceCents: q.minPriceCents,
-          maxPriceCents: q.maxPriceCents,
-          marketplace: q.marketplace,
-          minDays: q.minDays,
-          maxDays: q.maxDays,
-          missing: q.missing,
-          sort: query.sort,
-          offset: offset,
-          limit: limit,
-        );
-  }
-
-  @override
-  int length(ItemPage page) => page.items.length;
-  @override
-  int total(ItemPage page) => page.total;
-  @override
-  ItemPage join(ItemPage page, ItemPage next) {
-    final seen = page.items.map((i) => i.id).toSet();
-    return ItemPage(
-      items: [...page.items, ...next.items.where((i) => !seen.contains(i.id))],
-      total: next.total,
-      similar: next.similar,
-    );
-  }
-}
-
-final itemsProvider = AsyncNotifierProvider.autoDispose.family<ItemsNotifier, ItemPage, ItemsQuery>(ItemsNotifier.new);
 
 /// The items that can't go up until someone does something, loaded page by page.
 class ToFixNotifier extends PagedNotifier<ToFixPage> {
@@ -313,10 +281,15 @@ class ToFixNotifier extends PagedNotifier<ToFixPage> {
 
 final toFixProvider = AsyncNotifierProvider.autoDispose.family<ToFixNotifier, ToFixPage, ItemsQuery>(ToFixNotifier.new);
 
+/// New whenever [refreshInventory] ran, so that the lists aren't loaded a second time when the
+/// counts that came with it turn out to have changed.
+final refreshedProvider = Provider<Object>((_) => Object());
+
 /// After anything that changes items, listings or alerts. They affect each other (a sale ends
 /// listings, a link clears a review), so refresh them together.
 void refreshInventory(void Function(ProviderOrFamily) invalidate) {
   for (final p in <ProviderOrFamily>[
+    refreshedProvider,
     statsProvider,
     itemsProvider,
     toFixProvider,

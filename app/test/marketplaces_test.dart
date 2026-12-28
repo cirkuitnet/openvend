@@ -100,7 +100,7 @@ void main() {
     });
     await t.pumpApp(server);
     expect(find.textContaining('Swapshop'), findsOneWidget);
-    await t.tap(find.text('Filters'));
+    await t.tap(find.byTooltip('Filters'));
     await t.pumpAndSettle();
     await t.tap(find.text('Anywhere or nowhere'));
     await t.pumpAndSettle();

@@ -58,24 +58,24 @@ class SelectionBar extends ConsumerWidget {
           ),
           if (context.isWide) ...[
             const SizedBox(width: 8),
-            const _ListButton(),
+            _ListButton(enabled: selected > 0),
             const SizedBox(width: 10),
             OutlinedButton.icon(
-              onPressed: () => takeDown(context),
+              onPressed: selected == 0 ? null : () => takeDown(context),
               icon: const Icon(Icons.arrow_downward, size: 18),
               label: const Text('Take down'),
             ),
             if (ref.watch(canRenewProvider)) ...[
               const SizedBox(width: 10),
               OutlinedButton.icon(
-                onPressed: () => renewSelected(context),
+                onPressed: selected == 0 ? null : () => renewSelected(context),
                 icon: const Icon(Icons.autorenew, size: 18),
                 label: const Text('Renew'),
               ),
             ],
             const SizedBox(width: 10),
             OutlinedButton.icon(
-              onPressed: () => showBulkTags(context),
+              onPressed: selected == 0 ? null : () => showBulkTags(context),
               icon: const Icon(Icons.label_outline, size: 18),
               label: const Text('Tags'),
             ),
@@ -87,7 +87,8 @@ class SelectionBar extends ConsumerWidget {
 }
 
 class _ListButton extends ConsumerWidget {
-  const _ListButton();
+  const _ListButton({required this.enabled});
+  final bool enabled;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) => MenuAnchor(
@@ -107,7 +108,7 @@ class _ListButton extends ConsumerWidget {
       ),
     ],
     builder: (_, menu, _) => FilledButton.icon(
-      onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+      onPressed: enabled ? () => menu.isOpen ? menu.close() : menu.open() : null,
       icon: const Icon(Icons.arrow_upward, size: 18),
       label: const Text('List'),
     ),
@@ -119,42 +120,50 @@ class SelectionActions extends ConsumerWidget {
   const SelectionActions({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => Material(
-    color: context.colors.surfaceContainerLowest,
-    child: SafeArea(
-      top: false,
-      child: SizedBox(
-        height: 68,
-        child: Row(
-          children: [
-            _Action(Icons.arrow_upward, 'List', () => showListOn(context)),
-            _Action(Icons.arrow_downward, 'Take down', () => takeDown(context)),
-            if (ref.watch(canRenewProvider)) _Action(Icons.autorenew, 'Renew', () => renewSelected(context)),
-            _Action(Icons.label_outline, 'Tags', () => showBulkTags(context)),
-          ],
+  Widget build(BuildContext context, WidgetRef ref) {
+    final any = ref.watch(selectedCountProvider) > 0;
+    return Material(
+      color: context.colors.surfaceContainerLowest,
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          // Room for the word under the icon, in whatever size the person reads.
+          height: 50 + MediaQuery.textScalerOf(context).scale(18),
+          child: Row(
+            children: [
+              _Action(Icons.arrow_upward, 'List', any ? () => showListOn(context) : null),
+              _Action(Icons.arrow_downward, 'Take down', any ? () => takeDown(context) : null),
+              if (ref.watch(canRenewProvider))
+                _Action(Icons.autorenew, 'Renew', any ? () => renewSelected(context) : null),
+              _Action(Icons.label_outline, 'Tags', any ? () => showBulkTags(context) : null),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _Action extends StatelessWidget {
   const _Action(this.icon, this.label, this.onTap);
   final IconData icon;
   final String label;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) => Expanded(
     child: InkWell(
       onTap: onTap,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        spacing: 4,
-        children: [
-          Icon(icon, size: 24),
-          Text(label, style: context.text.labelMedium?.copyWith(fontWeight: FontWeight.w600)),
-        ],
+      child: Opacity(
+        opacity: onTap == null ? 0.38 : 1,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          spacing: 4,
+          children: [
+            Icon(icon, size: 24),
+            Text(label, style: context.text.labelMedium?.copyWith(fontWeight: FontWeight.w600)),
+          ],
+        ),
       ),
     ),
   );

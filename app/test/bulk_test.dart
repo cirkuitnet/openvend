@@ -1,7 +1,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:openvend/items/items_page.dart';
+import 'package:openvend/items/item_tiles.dart';
 import 'package:openvend/widgets/round_tick.dart';
 
 import 'fake_server.dart';
@@ -72,7 +72,8 @@ void main() {
       ..on('POST /api/items/bulk/list', {'listings': 3, 'skipped': 1});
   });
 
-  Finder card(int i) => find.ancestor(of: find.text('Item $i'), matching: find.byType(ItemCard));
+  Finder card(int i) =>
+      find.ancestor(of: find.text('Item $i'), matching: find.byWidgetPredicate((w) => w is ItemCard || w is ItemRow));
   Future<void> select(WidgetTester t, List<int> items) async {
     await t.longPress(card(items.first));
     await t.pumpAndSettle();
@@ -93,7 +94,7 @@ void main() {
     await t.tap(find.byType(RoundTick));
     await t.pumpAndSettle();
     expect(find.text('1 selected'), findsOneWidget);
-    expect(find.text('Search title, SKU, brand or tag'), findsNothing);
+    expect(find.text('Search items'), findsNothing);
     // Every card has one now, and a tap ticks instead of opening the item.
     await t.tap(card(1));
     await t.pumpAndSettle();
@@ -103,7 +104,7 @@ void main() {
     await t.tap(card(1));
     await t.pumpAndSettle();
     expect(find.textContaining('selected'), findsNothing);
-    expect(find.text('Search title, SKU, brand or tag'), findsOneWidget);
+    expect(find.text('Search items'), findsOneWidget);
   });
 
   testWidgets('lists on the marketplaces that stay ticked', (t) async {
@@ -180,10 +181,27 @@ void main() {
     });
   });
 
+  testWidgets('"Select" starts with nothing ticked, and nothing to do yet', (t) async {
+    await t.pumpApp(server, size: const Size(390, 844));
+    final before = t.getTopLeft(find.text('Item 0'));
+    await t.tap(find.text('Select'));
+    await t.pumpAndSettle();
+    expect(find.text('0 selected'), findsOneWidget);
+    expect(find.byType(RoundTick), findsWidgets);
+    // Rows make room for the tick, but stay on their line.
+    expect(t.getTopLeft(find.text('Item 0')).dy, before.dy);
+    await t.tap(find.text('Take down'));
+    await t.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    await t.tap(find.text('Item 1'));
+    await t.pumpAndSettle();
+    expect(find.text('1 selected'), findsOneWidget);
+  });
+
   testWidgets('another search starts over', (t) async {
     await t.pumpApp(server);
     await select(t, [0]);
-    await t.tap(find.textContaining('Drafts'));
+    await t.tap(find.text('All'));
     await t.pumpAndSettle();
     expect(find.textContaining('selected'), findsNothing);
   });

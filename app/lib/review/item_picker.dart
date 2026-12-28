@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/api.dart';
 import '../core/data.dart';
 import '../core/format.dart';
 import '../widgets/photo_view.dart';
@@ -57,11 +58,11 @@ class _ItemPickerState extends ConsumerState<ItemPicker> {
               child: AsyncView(
                 value: ref.watch(itemsProvider(query)),
                 onRetry: () => ref.invalidate(itemsProvider(query)),
-                builder: (page) => page.items.isEmpty
+                builder: (page) => page.total == 0
                     ? const Center(child: Text('No item matches.'))
                     : ListView(
                         children: [
-                          for (final item in page.items)
+                          for (final item in page.pages[0] ?? const <ItemSummary>[])
                             ListTile(
                               contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                               leading: ClipRRect(

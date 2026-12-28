@@ -10,16 +10,12 @@ import '../core/api.dart';
 import '../core/data.dart';
 import '../core/errors.dart';
 import '../core/format.dart';
-import '../core/marketplaces.dart';
-import '../core/paged.dart';
 import '../theme.dart';
 import '../to_fix/to_fix_list.dart';
-import '../widgets/photo_view.dart';
-import '../widgets/round_tick.dart';
 import '../widgets/states.dart';
-import '../widgets/stickers.dart';
 import 'item_filters.dart';
-import 'tags_dialogs.dart';
+import 'item_view.dart';
+import 'items_list.dart';
 
 const _filters = <(ItemStatus?, String)>[
   (ItemStatus.active, 'For sale'),
@@ -40,6 +36,7 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
   late final _search = TextEditingController(text: ref.read(itemsQueryProvider).text);
   final _scroll = ScrollController();
   Timer? _debounce;
+  Timer? _again;
 
   @override
   void initState() {
@@ -50,6 +47,7 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _again?.cancel();
     _search.dispose();
     _scroll.dispose();
     super.dispose();
@@ -60,10 +58,7 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
     if (!mounted || !_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
     if (_scroll.position.extentAfter > 900) return;
     final query = ref.read(itemsQueryProvider);
-    final PagedNotifier<Object> list = query.toFix
-        ? ref.read(toFixProvider(query).notifier)
-        : ref.read(itemsProvider(query).notifier);
-    unawaited(attempt(context, list.loadMore));
+    if (query.toFix) unawaited(attempt(context, ref.read(toFixProvider(query).notifier).loadMore));
   }
 
   void _onSearch(String text) {
@@ -101,11 +96,17 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
     if (query.toFix) {
       ref.listen(toFixProvider(query), (_, _) => fill());
     } else {
-      ref.listen(itemsProvider(query), (_, _) => fill());
+      // A refresh that failed leaves the old items on screen, so nobody would know.
+      ref.listen(itemsProvider(query), (_, next) {
+        _again?.cancel();
+        if (next.isLoading || !next.hasError || !next.hasValue) return;
+        _again = Timer(const Duration(seconds: 5), () => ref.invalidate(itemsProvider(query)));
+      });
     }
 
     // The search was changed from elsewhere: a tag on an item, or the AI.
     ref.listen(itemsQueryProvider, (old, query) {
+      if (_scroll.hasClients) _scroll.jumpTo(0);
       if (query.text == old?.text && query.tag == old?.tag || query.text == _search.text.trim()) return;
       _debounce?.cancel();
       _search.text = query.text;
@@ -116,7 +117,7 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
       onChanged: _onSearch,
       textInputAction: TextInputAction.search,
       decoration: InputDecoration(
-        hintText: 'Search title, SKU, brand or tag',
+        hintText: 'Search items',
         prefixIcon: const Icon(Icons.search),
         isDense: true,
         suffixIcon: ListenableBuilder(
@@ -141,25 +142,33 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
     );
 
     final toFix = ref.watch(statsProvider).value?.itemsToFix ?? 0;
+    // One without items is only in the way, unless it is the one shown.
+    bool offered(ItemStatus? status) =>
+        status == ItemStatus.active ||
+        status == null ||
+        having(status) != 0 ||
+        (!query.toFix && query.status == status);
     final states = [
-      for (final (status, label) in _filters) ...[
-        ChoiceChip(
-          label: Text(switch (having(status)) {
-            null => label,
-            final n => '$label ${count(n)}',
-          }),
-          selected: !query.toFix && query.status == status,
-          onSelected: (_) => ref.read(itemsQueryProvider.notifier).setStatus(status),
-        ),
-        if (status == ItemStatus.active && (toFix > 0 || query.toFix))
+      for (final (status, label) in _filters)
+        if (offered(status)) ...[
           ChoiceChip(
-            label: Text('To fix ${count(toFix)}'),
-            selected: query.toFix,
-            onSelected: (_) => ref.read(itemsQueryProvider.notifier).showToFix(),
+            label: Text(switch (having(status)) {
+              final n? when status == ItemStatus.draft && n > 0 => '$label ${count(n)}',
+              _ => label,
+            }),
+            selected: !query.toFix && query.status == status,
+            onSelected: (_) => ref.read(itemsQueryProvider.notifier).setStatus(status),
           ),
-      ],
+          if (status == ItemStatus.active && (toFix > 0 || query.toFix))
+            ChoiceChip(
+              label: Text('To fix ${count(toFix)}'),
+              selected: query.toFix,
+              onSelected: (_) => ref.read(itemsQueryProvider.notifier).showToFix(),
+            ),
+        ],
     ];
-    const narrowing = [SortChip(), FiltersChip(), _TagFilter()];
+    final view = ref.watch(itemViewProvider) ?? (context.isWide ? ItemView.grid : ItemView.list);
+    final found = query.toFix ? ref.watch(toFixProvider(query)).value?.total : items?.value?.total;
 
     return PopScope(
       // Android's back button: out of selecting first.
@@ -176,97 +185,114 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
         body: SafeArea(
           child: Column(
             children: [
-              if (selecting)
-                Padding(
-                  padding: EdgeInsets.fromLTRB(pad - 12, 16, context.isWide ? pad : 8, 12),
-                  child: const SelectionBar(),
-                ),
-              Expanded(
-                child: CustomScrollView(
-                  controller: _scroll,
-                  slivers: [
-                    if (!selecting)
-                      SliverPadding(
-                        padding: EdgeInsets.fromLTRB(pad, 16, pad, 12),
-                        sliver: SliverToBoxAdapter(
-                          child: Row(
-                            children: [
-                              Expanded(child: search),
-                              if (context.isWide) ...[
-                                const SizedBox(width: 16),
-                                FilledButton.icon(
+              // Stays put, so another search is never far away.
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 72),
+                child: Padding(
+                  padding: selecting
+                      ? EdgeInsets.fromLTRB(pad - 12, 12, context.isWide ? pad : 8, 12)
+                      : EdgeInsets.fromLTRB(pad, 12, pad - 8, 12),
+                  child: selecting
+                      ? const SelectionBar()
+                      : Row(
+                          spacing: 4,
+                          children: [
+                            Expanded(child: search),
+                            const FiltersButton(),
+                            if (context.isWide)
+                              Padding(
+                                padding: const EdgeInsets.only(left: 8, right: 8),
+                                child: FilledButton.icon(
                                   onPressed: () => context.go('/items/new'),
                                   icon: const Icon(Icons.add, size: 18),
                                   label: const Text('Add item'),
                                 ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                    if (!selecting || context.isWide)
-                      SliverToBoxAdapter(
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          padding: EdgeInsets.symmetric(horizontal: pad),
-                          child: Row(
-                            spacing: 8,
-                            children: context.isWide ? [...narrowing, ...states] : [...states, ...narrowing],
-                          ),
-                        ),
-                      ),
-                    if (query.filters != noFilters)
-                      SliverPadding(
-                        padding: EdgeInsets.fromLTRB(pad, 10, pad, 0),
-                        sliver: const SliverToBoxAdapter(child: ActiveFilters()),
-                      ),
-                    SliverPadding(padding: EdgeInsets.only(top: selecting && !context.isWide ? 4 : 16)),
-                    if (items?.value case ItemPage(similar: true))
-                      SliverPadding(
-                        padding: EdgeInsets.fromLTRB(pad, 0, pad, 12),
-                        sliver: SliverToBoxAdapter(
-                          child: Text(
-                            'Nothing matches "${query.text}" exactly. These are close:',
-                            style: context.text.bodyMedium,
-                          ),
-                        ),
-                      ),
-                    if (query.toFix)
-                      ToFixList(query: query, padding: pad)
-                    else
-                      ...switch (items) {
-                        AsyncValue(:final value?) when value.items.isEmpty => [
-                          SliverToBoxAdapter(
-                            child: _Empty(query: query, hasAny: (having(null) ?? 0) > 0),
-                          ),
-                        ],
-                        AsyncValue(:final value?) => [
-                          SliverPadding(
-                            padding: EdgeInsets.symmetric(horizontal: pad),
-                            sliver: SliverGrid.builder(
-                              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                                maxCrossAxisExtent: 230,
-                                mainAxisSpacing: 16,
-                                crossAxisSpacing: 12,
-                                childAspectRatio: 0.7,
                               ),
-                              itemCount: value.items.length,
-                              itemBuilder: (_, i) => ItemCard(item: value.items[i]),
-                            ),
-                          ),
-                        ],
-                        AsyncValue(:final error?) => [
+                          ],
+                        ),
+                ),
+              ),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, box) => ScrollConfiguration(
+                    // One that can be dragged on phones too, instead of the usual one.
+                    behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+                    child: Scrollbar(
+                      controller: _scroll,
+                      interactive: true,
+                      child: CustomScrollView(
+                        controller: _scroll,
+                        slivers: [
                           SliverToBoxAdapter(
-                            child: ErrorState(
-                              message: errorText(error),
-                              onRetry: () => ref.invalidate(itemsProvider(query)),
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              padding: EdgeInsets.symmetric(horizontal: pad),
+                              child: Row(spacing: 8, children: states),
                             ),
                           ),
+                          if (query.narrowed)
+                            SliverPadding(
+                              padding: EdgeInsets.fromLTRB(pad, 10, pad, 0),
+                              sliver: const SliverToBoxAdapter(child: ActiveFilters()),
+                            ),
+                          SliverPadding(
+                            padding: EdgeInsets.fromLTRB(pad, 4, pad - 12, 4),
+                            sliver: SliverToBoxAdapter(
+                              child: _CountLine(
+                                total: found,
+                                onSelect: query.toFix || (found ?? 0) == 0
+                                    ? null
+                                    : ref.read(selectionProvider.notifier).start,
+                                selecting: selecting,
+                              ),
+                            ),
+                          ),
+                          if (items?.value case ItemsWindow(similar: true, total: > 0))
+                            SliverPadding(
+                              padding: EdgeInsets.fromLTRB(pad, 0, pad, 12),
+                              sliver: SliverToBoxAdapter(
+                                child: Text(
+                                  'Nothing matches "${query.text}" exactly. These are close:',
+                                  style: context.text.bodyMedium,
+                                ),
+                              ),
+                            ),
+                          if (query.toFix)
+                            ToFixList(query: query, padding: pad)
+                          else
+                            ...switch (items) {
+                              AsyncValue(:final value?) when value.total == 0 => [
+                                SliverToBoxAdapter(
+                                  child: _Empty(query: query, hasAny: (having(null) ?? 0) > 0),
+                                ),
+                              ],
+                              AsyncValue(:final value?) => [
+                                SliverPadding(
+                                  padding: EdgeInsets.symmetric(horizontal: pad),
+                                  sliver: ItemsList(
+                                    query: query,
+                                    items: value,
+                                    view: view,
+                                    width: box.maxWidth - 2 * pad,
+                                    scroll: _scroll,
+                                  ),
+                                ),
+                              ],
+                              AsyncValue(:final error?) => [
+                                SliverToBoxAdapter(
+                                  child: ErrorState(
+                                    message: errorText(error),
+                                    onRetry: () => ref.invalidate(itemsProvider(query)),
+                                  ),
+                                ),
+                              ],
+                              _ => [const SliverToBoxAdapter(child: LoadingState())],
+                            },
+                          const SliverPadding(padding: EdgeInsets.only(bottom: 96)),
                         ],
-                        _ => [const SliverToBoxAdapter(child: LoadingState())],
-                      },
-                    const SliverPadding(padding: EdgeInsets.only(bottom: 96)),
-                  ],
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -277,37 +303,30 @@ class _ItemsPageState extends ConsumerState<ItemsPage> {
   }
 }
 
-/// Narrows the list to one tag. Hidden until there are tags.
-class _TagFilter extends ConsumerWidget {
-  const _TagFilter();
+/// How many there are, and a way to start selecting that needs no holding.
+class _CountLine extends StatelessWidget {
+  const _CountLine({required this.total, required this.onSelect, required this.selecting});
+
+  /// Null while it isn't known.
+  final int? total;
+  final VoidCallback? onSelect;
+  final bool selecting;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final tags = ref.watch(tagsProvider).value ?? const <Tag>[];
-    final selected = ref.watch(itemsQueryProvider.select((q) => q.tag));
-    if (tags.isEmpty && selected == null) return const SizedBox.shrink();
-    void pick(String? tag) => ref.read(itemsQueryProvider.notifier).setTag(tag);
-    return MenuAnchor(
-      style: const MenuStyle(maximumSize: WidgetStatePropertyAll(Size(320, 420))),
-      menuChildren: [
-        for (final tag in tags) MenuItemButton(onPressed: () => pick(tag.name), child: Text(tag.name)),
-        const Divider(),
-        MenuItemButton(
-          leadingIcon: const Icon(Icons.edit_outlined),
-          onPressed: () => showDialog<void>(context: context, builder: (_) => const ManageTagsDialog()),
-          child: const Text('Edit tags'),
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: 48),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            total == null || total == 0 ? '' : plural(total!, 'item'),
+            style: context.text.bodyMedium?.copyWith(color: context.colors.onSurfaceVariant),
+          ),
         ),
+        if (onSelect != null && !selecting) TextButton(onPressed: onSelect, child: const Text('Select')),
       ],
-      builder: (_, menu, _) => InputChip(
-        avatar: const Icon(Icons.label_outline, size: 18),
-        label: Text(selected ?? 'Tags'),
-        selected: selected != null,
-        onPressed: () => menu.isOpen ? menu.close() : menu.open(),
-        onDeleted: selected == null ? null : () => pick(null),
-        deleteButtonTooltipMessage: 'Show all tags',
-      ),
-    );
-  }
+    ),
+  );
 }
 
 class _Empty extends StatelessWidget {
@@ -358,132 +377,6 @@ class _Empty extends StatelessWidget {
           OutlinedButton(onPressed: () => context.go('/marketplaces'), child: const Text('Connect a marketplace')),
         ],
       ),
-    );
-  }
-}
-
-/// Opens the item. While someone is selecting, it ticks it.
-class ItemCard extends ConsumerStatefulWidget {
-  const ItemCard({super.key, required this.item});
-  final ItemSummary item;
-
-  @override
-  ConsumerState<ItemCard> createState() => _ItemCardState();
-}
-
-class _ItemCardState extends ConsumerState<ItemCard> {
-  bool _pointedAt = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final item = widget.item;
-    // Null while nobody is selecting.
-    final ticked = ref.watch(selectionProvider.select((s) => s?.has(item.id)));
-    void tick() => ref.read(selectionProvider.notifier).toggle(item.id);
-    return Semantics(
-      checked: ticked,
-      child: Card(
-        shape: ticked ?? false
-            ? RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-                side: BorderSide(color: context.colors.primary, width: 3),
-              )
-            : null,
-        child: InkWell(
-          onTap: ticked == null ? () => context.go('/items/${item.id}') : tick,
-          onLongPress: ticked == null ? tick : null,
-          onHover: (over) => setState(() => _pointedAt = over),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AspectRatio(
-                aspectRatio: 1,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    PhotoView(item.coverPhotoUrl, thumbnail: 240),
-                    Positioned(
-                      left: 8,
-                      bottom: 8,
-                      child: PriceTag(status: item.status, cents: item.priceCents, currency: item.currency),
-                    ),
-                    if (ticked != null || _pointedAt)
-                      Positioned(
-                        left: 0,
-                        top: 0,
-                        child: RoundTick(
-                          value: ticked ?? false,
-                          onChanged: (_) => tick(),
-                          label: 'Select ${item.title}',
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        item.quantity > 1 ? '${item.title} (${item.quantity})' : item.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.text.bodyMedium?.copyWith(height: 1.25, fontWeight: FontWeight.w500),
-                      ),
-                      const Spacer(),
-                      _Listings(item.listings),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Where an item is listed, on one line: a dot per listing with the marketplace's name.
-class _Listings extends ConsumerWidget {
-  const _Listings(this.listings);
-  final List<ListingBadge> listings;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final style = context.text.bodySmall;
-    final markets = ref.watch(marketsProvider);
-    if (listings.isEmpty) return Text('Not listed', style: style);
-    return Text.rich(
-      TextSpan(
-        children: [
-          for (final (i, l) in listings.indexed) ...[
-            if (i > 0) const TextSpan(text: '   '),
-            WidgetSpan(
-              alignment: PlaceholderAlignment.middle,
-              child: Container(
-                width: 7,
-                height: 7,
-                margin: const EdgeInsets.only(right: 4),
-                decoration: BoxDecoration(
-                  color: StatusDot.listingColor(context, l.status, l.delistRequestedAt),
-                  shape: BoxShape.circle,
-                ),
-              ),
-            ),
-            TextSpan(
-              text: markets.name(l.marketplace),
-              semanticsLabel:
-                  '${markets.name(l.marketplace)}, ${listingStatusLabel(l.status, l.delistRequestedAt).toLowerCase()}',
-            ),
-          ],
-        ],
-      ),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: style,
     );
   }
 }

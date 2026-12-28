@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show OSError, SocketException;
 import 'dart:ui' show PointerDeviceKind;
@@ -11,9 +10,10 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:openvend/admin/live_sign_in.dart';
-import 'package:openvend/core/api.dart';
+import 'package:openvend/core/api.dart' hide ItemCard;
 import 'package:openvend/core/connection.dart';
 import 'package:openvend/core/data.dart';
+import 'package:openvend/items/item_tiles.dart';
 import 'package:openvend/widgets/dialogs.dart';
 import 'package:openvend/widgets/info_tip.dart';
 
@@ -195,13 +195,17 @@ void main() {
 
     testWidgets('can be renamed, and the list keeps showing the renamed one', (t) async {
       await t.pumpApp(server);
-      await t.tap(find.widgetWithText(InputChip, 'Tags'));
+      await t.tap(find.byTooltip('Filters'));
       await t.pumpAndSettle();
-      await t.tap(find.widgetWithText(MenuItemButton, 'Shelf 3'));
+      await t.tap(find.text('All tags'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Shelf 3').last);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Show items'));
       await t.pumpAndSettle();
       await t.tap(find.widgetWithText(InputChip, 'Shelf 3'));
       await t.pumpAndSettle();
-      await t.tap(find.text('Edit tags'));
+      await t.tap(find.byTooltip('Edit tags'));
       await t.pumpAndSettle();
       await t.tap(find.byTooltip('Rename Shelf 3'));
       await t.pumpAndSettle();
@@ -1157,7 +1161,7 @@ void main() {
       expect(find.text('Lowest price'), findsOneWidget);
       expect(find.text('For sale 45 days or more'), findsOneWidget);
 
-      await t.tap(find.text('Filters'));
+      await t.tap(find.byTooltip('Filters'));
       await t.pumpAndSettle();
       expect(find.text('45 days or more'), findsOneWidget);
       await t.tap(find.text('Show items'));
@@ -1306,37 +1310,202 @@ void main() {
     expect(photo.url, endsWith('/api/photos/p1/file?size=small'));
   });
 
-  testWidgets('a change to an item keeps everything already scrolled past, however much', (t) async {
-    server.routes['GET /api/items'] = (r) {
-      final from = r.queryParameters['offset'] as int;
-      final to = (from + (r.queryParameters['limit'] as int)).clamp(0, 1300);
-      return (
-        200,
-        {
-          'total': 1300,
-          'similar': false,
-          'items': [
-            for (var i = from; i < to; i++)
-              {
-                ...itemJson({'id': 'item-$i', 'title': 'Item $i'}),
-                'coverPhotoUrl': null,
-                'listings': <Object?>[],
-              },
-          ],
-        },
-      );
-    };
-    await t.pumpApp(server);
-    final container = ProviderScope.containerOf(t.element(find.byType(Scaffold).first));
-    final items = itemsProvider(container.read(itemsQueryProvider));
-    while (container.read(items).value!.items.length < 1200) {
-      unawaited(container.read(items.notifier).loadMore());
+  group('a long list', () {
+    late List<String> all;
+    late List<Map<String, Object?>> asked;
+    setUp(() {
+      all = [for (var i = 0; i < 5000; i++) 'Item $i'];
+      asked = [];
+      server.routes['GET /api/items'] = (r) {
+        asked.add(r.queryParameters);
+        return (
+          200,
+          {
+            'total': all.length,
+            'similar': false,
+            'items': [
+              for (final title in all.skip(r.queryParameters['offset'] as int).take(r.queryParameters['limit'] as int))
+                {
+                  ...itemJson({'id': 'id of $title', 'title': title}),
+                  'coverPhotoUrl': null,
+                  'listings': <Object?>[],
+                },
+            ],
+          },
+        );
+      };
+    });
+    const phone = Size(390, 844);
+    ScrollPosition scroll(WidgetTester t) => t
+        .state<ScrollableState>(
+          find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first,
+        )
+        .position;
+    Future<void> settle(WidgetTester t) async {
+      await t.pump();
+      // The wait before loading, then the answer.
+      for (var i = 0; i < 4; i++) {
+        await t.pump(const Duration(milliseconds: 60));
+      }
       await t.pumpAndSettle();
     }
-    refreshInventory(container.invalidate);
-    await t.pumpAndSettle();
-    final ids = container.read(items).value!.items.map((i) => i.id).toList();
-    expect(ids, [for (var i = 0; i < 1200; i++) 'item-$i']);
+
+    testWidgets('jumps anywhere, and loads only what is there', (t) async {
+      await t.pumpApp(server, size: phone);
+      expect(find.text('5,000 items'), findsOneWidget);
+      expect(asked, hasLength(1));
+      asked.clear();
+      scroll(t).jumpTo(3000 * 89);
+      await t.pump();
+      expect(find.byType(ItemPlaceholder), findsWidgets);
+      expect(asked, isEmpty);
+      await settle(t);
+      expect(find.byType(ItemPlaceholder), findsNothing);
+      expect(asked, hasLength(1));
+      expect(asked.single['limit'], lessThanOrEqualTo(180));
+      expect(find.textContaining('Item 29'), findsWidgets);
+    });
+
+    testWidgets('keeps no more than a few pages', (t) async {
+      await t.pumpApp(server, size: phone);
+      final container = ProviderScope.containerOf(t.element(find.byType(Scaffold).first));
+      for (var row = 0; row < 4000; row += 200) {
+        scroll(t).jumpTo(row * 89);
+        await settle(t);
+      }
+      final window = container.read(itemsProvider(container.read(itemsQueryProvider))).value!;
+      expect(window.pages, hasLength(lessThanOrEqualTo(10)));
+    });
+
+    testWidgets('a refresh loads only what is on screen, and stays with it when others came in above', (t) async {
+      await t.pumpApp(server, size: phone);
+      scroll(t).jumpTo(1000 * 89 + 200);
+      await settle(t);
+      final title = t.widgetList<ItemRow>(find.byType(ItemRow)).elementAt(5).item.title;
+      final before = t.getTopLeft(find.text(title));
+      asked.clear();
+      all = [for (var i = 0; i < 7; i++) 'New $i', ...all];
+      refreshInventory(ProviderScope.containerOf(t.element(find.byType(Scaffold).first)).invalidate);
+      await settle(t);
+      expect(asked, hasLength(1));
+      expect(asked.single['limit'], lessThanOrEqualTo(180));
+      expect(t.getTopLeft(find.text(title)), before);
+    });
+
+    testWidgets('stays with it when more came in than it had loaded', (t) async {
+      await t.pumpApp(server, size: phone);
+      scroll(t).jumpTo(1000 * 89 + 200);
+      await settle(t);
+      final title = t.widgetList<ItemRow>(find.byType(ItemRow)).elementAt(5).item.title;
+      all = [for (var i = 0; i < 400; i++) 'New $i', ...all];
+      refreshInventory(ProviderScope.containerOf(t.element(find.byType(Scaffold).first)).invalidate);
+      await settle(t);
+      await settle(t);
+      expect(find.text(title), findsOneWidget);
+    });
+
+    testWidgets('stays with it when the window gets another width', (t) async {
+      await t.pumpApp(server);
+      scroll(t).jumpTo(11900);
+      await settle(t);
+      final title = t.widgetList<ItemCard>(find.byType(ItemCard)).elementAt(8).item.title;
+      t.view.physicalSize = const Size(1700, 1400);
+      await settle(t);
+      expect(find.text(title), findsOneWidget);
+    });
+
+    testWidgets('tries a refresh again that failed', (t) async {
+      await t.pumpApp(server, size: phone);
+      final works = server.routes['GET /api/items']!;
+      server.on('GET /api/items', {'error': 'internal', 'message': 'no'}, status: 500);
+      refreshInventory(ProviderScope.containerOf(t.element(find.byType(Scaffold).first)).invalidate);
+      await settle(t);
+      expect(find.text('Item 0'), findsOneWidget);
+      all = ['New', ...all];
+      server.routes['GET /api/items'] = works;
+      await t.pump(const Duration(seconds: 5));
+      await settle(t);
+      expect(find.text('New'), findsOneWidget);
+    });
+
+    testWidgets('shrinks under someone at the end of it', (t) async {
+      await t.pumpApp(server, size: phone);
+      scroll(t).jumpTo(scroll(t).maxScrollExtent);
+      await settle(t);
+      expect(find.text('Item 4999'), findsOneWidget);
+      all = all.sublist(0, 100);
+      refreshInventory(ProviderScope.containerOf(t.element(find.byType(Scaffold).first)).invalidate);
+      await settle(t);
+      await settle(t);
+      expect(find.text('Item 99'), findsOneWidget);
+    });
+
+    testWidgets('another filter starts at the top', (t) async {
+      await t.pumpApp(server);
+      scroll(t).jumpTo(9000);
+      await settle(t);
+      final container = ProviderScope.containerOf(t.element(find.byType(Scaffold).first));
+      container.read(itemsQueryProvider.notifier).setSort(ItemSort.oldest);
+      await settle(t);
+      expect(scroll(t).pixels, 0);
+      expect(find.text('Item 0'), findsOneWidget);
+    });
+
+    testWidgets('can be rows or photos', (t) async {
+      await t.pumpApp(server, size: phone);
+      expect(find.byType(ItemRow), findsWidgets);
+      scroll(t).jumpTo(1000 * 89);
+      await settle(t);
+      final first = t.widgetList<ItemRow>(find.byType(ItemRow)).elementAt(3).item.title;
+      await t.tap(find.byTooltip('Filters'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Photos'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Show items'));
+      await settle(t);
+      expect(find.byType(ItemRow), findsNothing);
+      expect(find.text(first), findsOneWidget);
+    });
+
+    testWidgets('fits large text', (t) async {
+      t.platformDispatcher.textScaleFactorTestValue = 3;
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      all = [for (var i = 0; i < 100; i++) 'A hand painted ceramic vase with a very long title, number $i'];
+      await t.pumpApp(server, size: phone);
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('one change loads it once, though the counts change too', (t) async {
+      await t.pumpApp(server, size: phone);
+      asked.clear();
+      server.on('GET /api/stats', {
+        'itemsByStatus': {'active': 2},
+        'listingsNeedingReview': 0,
+        'possibleDuplicates': 0,
+        'pendingDelists': 0,
+        'openAlerts': 0,
+        'itemsToFix': 0,
+      });
+      final container = ProviderScope.containerOf(t.element(find.byType(Scaffold).first));
+      refreshInventory(container.invalidate);
+      await settle(t);
+      expect(asked, hasLength(1));
+      // Something the server found out by itself.
+      server.on('GET /api/stats', {
+        'itemsByStatus': {'active': 3},
+        'listingsNeedingReview': 0,
+        'possibleDuplicates': 0,
+        'pendingDelists': 0,
+        'openAlerts': 0,
+        'itemsToFix': 0,
+      });
+      container.invalidate(statsProvider);
+      await settle(t);
+      expect(asked, hasLength(2));
+      container.invalidate(statsProvider);
+      await settle(t);
+      expect(asked, hasLength(2));
+    });
   });
 
   testWidgets('a worker token is shown once, for the chosen kind of worker', (t) async {

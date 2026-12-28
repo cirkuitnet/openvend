@@ -32,18 +32,39 @@ List<Destination> _setup({required bool isAdmin, required bool dev}) => [
 
 /// Navigation around every signed-in screen: a sidebar on wide windows, a bar on phones.
 /// Also keeps the counts fresh, and with them any list they summarize.
-class AppShell extends ConsumerWidget {
+class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key, required this.location, required this.child});
   final String location;
   final Widget child;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends ConsumerState<AppShell> {
+  String get location => widget.location;
+  Widget get child => widget.child;
+
+  /// What the counts were when the lists were last loaded.
+  String? _counts;
+  bool _refreshed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(refreshedProvider, (_, _) => _refreshed = true);
     // Something changed on the server (a sale, an import): reload the lists too.
-    ref.listen(statsProvider, (before, after) {
-      final a = before?.value?.toJson().toString();
-      final b = after.value?.toJson().toString();
-      if (a != null && b != null && a != b) {
+    ref.listen(statsProvider, (_, after) {
+      if (after.isLoading || !after.hasValue) return;
+      final counts = after.value?.toJson().toString();
+      final known = _counts ??= counts;
+      if (_refreshed) {
+        // The lists were just loaded too, maybe a moment before these counts. So they still differ
+        // from the known ones, and the next look reloads once more to be sure.
+        _refreshed = false;
+        return;
+      }
+      _counts = counts;
+      if (counts != known) {
         ref
           ..invalidate(itemsProvider)
           ..invalidate(toFixProvider)

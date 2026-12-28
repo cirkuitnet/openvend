@@ -170,6 +170,7 @@ class _ItemView extends ConsumerWidget {
     if (!done || !context.mounted) return;
     context.go('/items');
     ref
+      ..invalidate(refreshedProvider)
       ..invalidate(statsProvider)
       ..invalidate(itemsProvider)
       ..invalidate(tagsProvider)
