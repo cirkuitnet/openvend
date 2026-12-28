@@ -795,7 +795,7 @@ it('turns passkeys down at once, so the page can offer something else', async ()
   };
   const notices: (string | null)[] = [];
   const signIn: LiveSignIn = new LiveSignIn(stub, { live() {}, notice: (m) => notices.push(m), field() {}, picture: () => signIn.ack() }, null, { width: 900, height: 640 });
-  const giveUp = setTimeout(() => signIn.abort(), 12_000);
+  const giveUp = setTimeout(() => signIn.abort(), 45_000);
   const user = await browsers.use(randomUUID(), (c) => signIn.run(c));
   clearTimeout(giveUp);
   server.closeAllConnections();

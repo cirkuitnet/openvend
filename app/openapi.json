@@ -7067,6 +7067,17 @@
                             },
                             "canMarkSold": {
                               "type": "boolean"
+                            },
+                            "categoryId": {
+                              "type": "string",
+                              "maxLength": 100
+                            },
+                            "attributes": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string",
+                                "maxLength": 200
+                              }
                             }
                           },
                           "required": [
