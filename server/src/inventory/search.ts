@@ -24,7 +24,11 @@ export const ItemFilter = z.object({
 export type ItemFilter = z.infer<typeof ItemFilter>;
 
 /** Everything that narrows the list of items on screen. */
-export const ItemQuery = ItemFilter.extend({ status: ItemStatusDto.optional(), tag: TagName.optional() });
+export const ItemQuery = ItemFilter.extend({
+  status: ItemStatusDto.optional(),
+  tag: TagName.optional(),
+  pending: z.stringbool().optional().describe('Only items with a listing that is marked pending.'),
+});
 export type ItemQuery = z.infer<typeof ItemQuery>;
 
 const MAX_WORDS = 12;
@@ -100,10 +104,13 @@ export function findItems(db: Database, f: ItemFilter, alike = false) {
 
 /** What someone sees for a search: the items that match, or when nothing does, those spelled alike. */
 export async function matching(db: Database, query: ItemQuery, among?: readonly string[]) {
-  const { status, tag, ...filter } = query;
+  const { status, tag, pending, ...filter } = query;
   const find = async (alike: boolean) => {
     let items = findItems(db, filter, alike);
     if (status) items = items.where('item.status', '=', status);
+    if (pending) {
+      items = items.where(sql<SqlBool>`EXISTS (SELECT 1 FROM listing l WHERE l.item_id = item.id AND l.status = 'active' AND l.pending)`);
+    }
     if (tag) {
       const tagged = db.selectFrom('item_tag').innerJoin('tag', 'tag.id', 'item_tag.tag_id').select('item_tag.item_id');
       items = items.where('item.id', 'in', tagged.where(sql`lower(tag.name)`, '=', sql`lower(${tag})`));

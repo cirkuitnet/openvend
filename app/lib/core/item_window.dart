@@ -90,6 +90,7 @@ class ItemsNotifier extends AsyncNotifier<ItemsWindow> {
           minDays: q.minDays,
           maxDays: q.maxDays,
           missing: q.missing,
+          pending: q.pending,
           sort: query.sort,
           offset: firstPage * _pageSize,
           limit: min((lastPage - firstPage + 1) * _pageSize, _most),

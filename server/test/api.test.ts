@@ -129,6 +129,8 @@ describe('items', () => {
     const list = (await app.inject({ method: 'GET', url: '/api/items?q=pendleton', headers: auth() })).json();
     expect(list.total).toBe(1);
     expect((await app.inject({ method: 'GET', url: '/api/items?q=nothing', headers: auth() })).json().total).toBe(0);
+    expect((await app.inject({ method: 'GET', url: '/api/items?pending=true', headers: auth() })).json().total).toBe(0);
+    expect((await app.inject({ method: 'GET', url: '/api/items?pending=false', headers: auth() })).json().total).toBe(1);
 
     const patched = await app.inject({ method: 'PATCH', url: `/api/items/${itemId}`, headers: auth(), payload: { priceCents: 6000 } });
     expect(patched.json().priceCents).toBe(6000);

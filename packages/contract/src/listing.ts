@@ -44,6 +44,8 @@ export const ExternalListing = z.object({
   externalId: z.string().min(1).max(200),
   url: z.url().optional(),
   status: ListingStatus,
+  /** Still up, but the seller promised it to someone. Absent: not known, or the marketplace has no such thing. */
+  pending: z.boolean().optional(),
   title: z.string().max(500),
   description: z.string().max(100_000).optional(),
   price: Money.optional(),

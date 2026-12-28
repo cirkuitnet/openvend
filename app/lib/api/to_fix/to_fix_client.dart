@@ -41,6 +41,9 @@ class ToFixClient {
     models.ItemMissing? missing,
     models.ItemStatus? status,
     String? tag,
+
+    /// Only items with a listing that is marked pending.
+    String? pending,
     models.ItemSort? sort,
   }) async {
     final _options = (options ?? Options()).copyWith(
@@ -65,6 +68,7 @@ class ToFixClient {
         if (missing != null) "missing": missing.toJson(),
         if (status != null) "status": status.toJson(),
         if (tag != null) "tag": tag,
+        if (pending != null) "pending": pending,
         if (sort != null) "sort": sort.toJson(),
       },
       cancelToken: cancelToken,

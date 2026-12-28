@@ -7,6 +7,7 @@ class ListingBadge {
     required this.id,
     required this.marketplace,
     required this.status,
+    required this.pending,
     required this.url,
     required this.delistRequestedAt,
     this.additionalProperties = const {},
@@ -23,6 +24,7 @@ class ListingBadge {
       id: json["id"] as String,
       marketplace: json["marketplace"] as String,
       status: ListingStatus.fromJson(json["status"]),
+      pending: json["pending"] as bool,
       url: json["url"] as String?,
       delistRequestedAt: json["delistRequestedAt"] == null
           ? null
@@ -40,11 +42,13 @@ class ListingBadge {
 
   final ListingStatus status;
 
+  final bool pending;
+
   final String? url;
 
   final DateTime? delistRequestedAt;
 
-  static const _knownKeys = <String>{"id", "marketplace", "status", "url", "delistRequestedAt"};
+  static const _knownKeys = <String>{"id", "marketplace", "status", "pending", "url", "delistRequestedAt"};
 
   final Map<String, Object?> additionalProperties;
 
@@ -54,6 +58,7 @@ class ListingBadge {
     "id": this.id,
     "marketplace": this.marketplace,
     "status": this.status.toJson(),
+    "pending": this.pending,
     "url": this.url,
     "delistRequestedAt": this.delistRequestedAt?.toUtc().toIso8601String(),
   };

@@ -170,6 +170,10 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 50
+          },
+          "pending": {
+            "description": "Only items with a listing that is marked pending.",
+            "type": "string"
           }
         }
       },
@@ -750,6 +754,9 @@
           "status": {
             "$ref": "#/components/schemas/ListingStatus"
           },
+          "pending": {
+            "type": "boolean"
+          },
           "title": {
             "type": "string"
           },
@@ -833,6 +840,7 @@
           "externalId",
           "url",
           "status",
+          "pending",
           "title",
           "priceCents",
           "currency",
@@ -2035,6 +2043,9 @@
           "status": {
             "$ref": "#/components/schemas/ListingStatus"
           },
+          "pending": {
+            "type": "boolean"
+          },
           "url": {
             "nullable": true,
             "type": "string"
@@ -2050,6 +2061,7 @@
           "id",
           "marketplace",
           "status",
+          "pending",
           "url",
           "delistRequestedAt"
         ]
@@ -3029,6 +3041,9 @@
           "status": {
             "$ref": "#/components/schemas/ListingStatus"
           },
+          "pending": {
+            "type": "boolean"
+          },
           "title": {
             "type": "string"
           },
@@ -3118,6 +3133,7 @@
           "externalId",
           "url",
           "status",
+          "pending",
           "title",
           "priceCents",
           "currency",
@@ -4589,6 +4605,15 @@
             "in": "query",
             "name": "tag",
             "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "pending",
+            "required": false,
+            "description": "Only items with a listing that is marked pending."
           },
           {
             "schema": {
@@ -6893,6 +6918,9 @@
                                 "unknown"
                               ]
                             },
+                            "pending": {
+                              "type": "boolean"
+                            },
                             "title": {
                               "type": "string",
                               "maxLength": 500
@@ -8569,6 +8597,15 @@
             "in": "query",
             "name": "tag",
             "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "pending",
+            "required": false,
+            "description": "Only items with a listing that is marked pending."
           },
           {
             "schema": {

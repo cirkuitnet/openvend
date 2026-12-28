@@ -200,6 +200,8 @@ export interface ListingTable {
   external_id: string;
   url: string | null;
   status: ListingStatus;
+  /** Marked as promised to someone when last seen. Only means something while it is active. */
+  pending: Generated<boolean>;
   title: string;
   price_cents: number | null;
   currency: string | null;

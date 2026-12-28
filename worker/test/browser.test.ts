@@ -280,14 +280,20 @@ describe('an account with many listings', () => {
       run((ctx) => adapter.importListings({ ...ctx, ...extra }, { accountId: account, knownExternalIds: [], unsoldOnly: true }));
     const expected = new Set<number | null | undefined>();
     const saved = new Set<string>();
+    const pending = new Set<string>();
     const result = await unsold({
       report: async (part, _, total) => {
         expected.add(total);
+        for (const l of part) if (l.pending) pending.add(l.externalId);
         for (const l of part) saved.add(l.externalId);
         return true;
       },
     });
-    for (const l of result.listings) saved.add(l.externalId);
+    for (const l of result.listings) {
+      saved.add(l.externalId);
+      if (l.pending) pending.add(l.externalId);
+    }
+    expect([...pending]).toEqual(['7']);
     expect(result).toMatchObject({ scanned: 50, confirmed: true, complete: false });
     expect([...saved].sort()).toEqual(titles(0, 50).sort());
     // More than Facebook counts to.
@@ -341,7 +347,9 @@ describe('an account with many listings', () => {
     fb.listings = titles(0, 16).map((id) => ({ id, marketplace_listing_title: `Thing ${id}`, is_sold: false, is_live: true }));
     await expect(check()).rejects.toMatchObject({ code: 'transient' });
     fb.listings[3]!.is_sold = true;
-    expect(await check()).toEqual({ statusUpdates: [{ externalId: '4', status: 'sold' }], checkedUntil: '2026-01-01T00:00:00Z' });
+    fb.listings[4]!.is_pending = true;
+    fb.listings[5]!.is_pending = false;
+    expect(await check()).toEqual({ statusUpdates: [{ externalId: '4', status: 'sold' }], pending: { 5: true, 6: false }, checkedUntil: '2026-01-01T00:00:00Z' });
   });
 
   it('reads no further than a sales check needs', async () => {

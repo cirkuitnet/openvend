@@ -76,13 +76,18 @@ class StatusDot extends StatelessWidget {
   final Color color;
   final String label;
 
-  factory StatusDot.listing(BuildContext context, ListingStatus status, DateTime? delistRequestedAt) => StatusDot(
-    color: listingColor(context, status, delistRequestedAt),
-    label: listingStatusLabel(status, delistRequestedAt),
+  factory StatusDot.listing(BuildContext context, Listing l) => StatusDot(
+    color: listingColor(context, l.status, l.delistRequestedAt, pending: l.pending),
+    label: listingStatusLabel(l.status, l.delistRequestedAt, pending: l.pending),
   );
 
-  static Color listingColor(BuildContext context, ListingStatus status, DateTime? delistRequestedAt) {
-    if (delistRequestedAt != null) return context.stickers.pending;
+  static Color listingColor(
+    BuildContext context,
+    ListingStatus status,
+    DateTime? delistRequestedAt, {
+    required bool pending,
+  }) {
+    if (delistRequestedAt != null || pending) return context.stickers.pending;
     return switch (status) {
       ListingStatus.active => context.stickers.live,
       ListingStatus.sold => context.stickers.sold,

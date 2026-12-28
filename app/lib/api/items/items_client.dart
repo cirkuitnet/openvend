@@ -57,6 +57,9 @@ class ItemsClient {
     models.ItemStatus? status,
     String? tag,
 
+    /// Only items with a listing that is marked pending.
+    String? pending,
+
     /// Default: the best match for `q`, or else the newest.
     models.ItemSort? sort,
   }) async {
@@ -82,6 +85,7 @@ class ItemsClient {
         if (missing != null) "missing": missing.toJson(),
         if (status != null) "status": status.toJson(),
         if (tag != null) "tag": tag,
+        if (pending != null) "pending": pending,
         if (sort != null) "sort": sort.toJson(),
       },
       cancelToken: cancelToken,

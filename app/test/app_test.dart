@@ -196,6 +196,42 @@ void main() {
       expect(server.calls.lastWhere((c) => c.path == '/api/items').queryParameters, isNot(contains('tag')));
     });
 
+    testWidgets('show what is pending, and only that when asked', (t) async {
+      server.on('GET /api/items', {
+        'items': [
+          {
+            ...itemJson(),
+            'coverPhotoUrl': null,
+            'listings': [
+              {
+                'id': 'l1',
+                'marketplace': 'facebook',
+                'status': 'active',
+                'pending': true,
+                'url': null,
+                'delistRequestedAt': null,
+              },
+            ],
+          },
+        ],
+        'total': 1,
+        'similar': false,
+      });
+      await t.pumpApp(server);
+      expect(find.textContaining('Facebook, pending', findRichText: true), findsOneWidget);
+      await t.tap(find.byTooltip('Filters'));
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('Only pending'));
+      await t.tap(find.text('Only pending'));
+      await t.tap(find.text('Show items'));
+      await t.pumpAndSettle();
+      Map<String, Object?> asked() => server.calls.lastWhere((c) => c.path == '/api/items').queryParameters;
+      expect(asked(), containsPair('pending', 'true'));
+      await t.tap(find.byTooltip('Remove filter'));
+      await t.pumpAndSettle();
+      expect(asked(), isNot(contains('pending')));
+    });
+
     testWidgets('can be renamed, and the list keeps showing the renamed one', (t) async {
       await t.pumpApp(server);
       await t.tap(find.byTooltip('Filters'));

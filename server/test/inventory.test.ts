@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Services } from '../src/app.js';
 import type { Account } from '../src/db/schema.js';
 import { ServerJobRunner } from '../src/jobs/runner.js';
+import { matching } from '../src/inventory/search.js';
 import { Scheduler } from '../src/jobs/scheduler.js';
 import {
   FetchMock,
@@ -273,6 +274,24 @@ describe('sales and delisting', () => {
 
     const account = await t.db.selectFrom('marketplace_account').selectAll().where('id', '=', ebay.id).executeTakeFirstOrThrow();
     expect(account.sales_checked_until).not.toBeNull();
+  });
+
+  it('keeps up with what is pending on Facebook', async () => {
+    const pending = async () =>
+      (await t.db.selectFrom('listing').select(['external_id', 'pending']).orderBy('external_id').execute()).flatMap((l) => (l.pending ? [l.external_id] : []));
+    const listings = [fbListing({ externalId: 'p1', title: 'Teapot', pending: true }), fbListing({ externalId: 'p2', title: 'Skateboard' })];
+    await workerCompletes('import_listings', fb.id, { complete: false, listings });
+    expect(await pending()).toEqual(['p1']);
+    const found = await matching(t.db, { pending: true });
+    expect(found.total).toBe(1);
+    // A worker that is too old to say changes nothing.
+    await workerCompletes('import_listings', fb.id, { complete: false, listings: [fbListing({ externalId: 'p1', title: 'Teapot' })] });
+    expect(await pending()).toEqual(['p1']);
+    await workerCompletes('check_sales', fb.id, { pending: { p1: false, p2: true, other: true }, checkedUntil: new Date().toISOString() });
+    expect(await pending()).toEqual(['p2']);
+    // Sold: not pending any more.
+    await workerCompletes('check_sales', fb.id, { statusUpdates: [{ externalId: 'p2', status: 'sold' }], checkedUntil: new Date().toISOString() });
+    expect((await matching(t.db, { pending: true })).total).toBe(0);
   });
 
   it('a Facebook "sold" status ends the eBay listing through the API', async () => {

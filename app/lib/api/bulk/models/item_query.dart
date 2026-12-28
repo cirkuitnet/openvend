@@ -21,6 +21,9 @@ class ItemQuery {
     this.missing,
     this.status,
     this.tag,
+
+    /// Only items with a listing that is marked pending.
+    this.pending,
     this.additionalProperties = const {},
   });
 
@@ -34,6 +37,7 @@ class ItemQuery {
     missing: json.containsKey("missing") ? ItemMissing.fromJson(json["missing"]) : null,
     status: json.containsKey("status") ? ItemStatus.fromJson(json["status"]) : null,
     tag: json.containsKey("tag") ? json["tag"] as String : null,
+    pending: json.containsKey("pending") ? json["pending"] as String : null,
     additionalProperties: {
       for (final entry in json.entries)
         if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -62,6 +66,9 @@ class ItemQuery {
 
   final String? tag;
 
+  /// Only items with a listing that is marked pending.
+  final String? pending;
+
   static const _knownKeys = <String>{
     "q",
     "minPriceCents",
@@ -72,6 +79,7 @@ class ItemQuery {
     "missing",
     "status",
     "tag",
+    "pending",
   };
 
   final Map<String, Object?> additionalProperties;
@@ -88,5 +96,6 @@ class ItemQuery {
     if (this.missing != null) "missing": this.missing?.toJson(),
     if (this.status != null) "status": this.status?.toJson(),
     if (this.tag != null) "tag": this.tag,
+    if (this.pending != null) "pending": this.pending,
   };
 }

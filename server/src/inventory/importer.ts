@@ -192,6 +192,7 @@ export class Importer {
         updated_at: new Date(),
         ...(ext.quantity !== undefined && ext.status === prev.status ? { quantity: ext.quantity } : {}),
         ...(ext.listedAt ? { listed_at: ext.listedAt } : {}),
+        ...(ext.pending === undefined ? {} : { pending: ext.pending }),
         ...(ext.position ? { list_position: ext.position } : {}),
         ...(ext.renewal ? importedRenewal(!!prev.renew_requested_at, ext.renewal) : {}),
       })
@@ -220,6 +221,7 @@ export class Importer {
       external_id: ext.externalId,
       url: ext.url ?? null,
       status: ext.status,
+      pending: ext.pending ?? false,
       title: ext.title,
       price_cents: ext.price?.amountCents ?? null,
       currency: ext.price?.currency ?? null,
@@ -311,7 +313,7 @@ function photosOf(prev: Listing, ext: ExternalListing): string[] {
 }
 
 /** What to keep of a listing as it came. */
-function dataOf({ position: _, ...ext }: ExternalListing): Partial<ExternalListing> {
+function dataOf({ position: _, pending: _pending, ...ext }: ExternalListing): Partial<ExternalListing> {
   return stripUndefined(ext);
 }
 

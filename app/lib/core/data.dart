@@ -183,6 +183,7 @@ typedef ItemFilters = ({
   int? minDays,
   int? maxDays,
   ItemMissing? missing,
+  bool pending,
 });
 
 const ItemFilters noFilters = (
@@ -192,6 +193,7 @@ const ItemFilters noFilters = (
   minDays: null,
   maxDays: null,
   missing: null,
+  pending: false,
 );
 
 /// What the items page shows. With [toFix], only what needs a hand before it can go up.
@@ -208,6 +210,7 @@ extension ItemsQueryX on ItemsQuery {
     minDays: filters.minDays,
     maxDays: filters.maxDays,
     missing: filters.missing,
+    pending: filters.pending ? 'true' : null,
   );
 }
 
@@ -283,6 +286,7 @@ class ItemsQueryNotifier extends Notifier<ItemsQuery> {
       minDays: r.minDays,
       maxDays: r.maxDays,
       missing: r.missing,
+      pending: false,
     ),
     sort: r.sort,
   );
@@ -310,6 +314,7 @@ class ToFixNotifier extends PagedNotifier<ToFixPage> {
           minDays: q.minDays,
           maxDays: q.maxDays,
           missing: q.missing,
+          pending: q.pending,
           sort: query.sort,
           offset: offset,
           limit: limit,

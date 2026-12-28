@@ -140,6 +140,8 @@ export const CheckSalesResult = z.object({
   statusUpdates: z
     .array(z.object({ externalId: z.string(), status: ListingStatus }))
     .default([]),
+  /** Of the active listings that were seen: whether each is pending, by its id on the marketplace. */
+  pending: z.record(z.string(), z.boolean()).optional(),
   /** The next check can start from here. */
   checkedUntil: z.iso.datetime({ offset: true }),
 });

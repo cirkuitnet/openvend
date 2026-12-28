@@ -83,10 +83,11 @@ String itemStatusLabel(ItemStatus s) => switch (s) {
   _ => s.toJson(),
 };
 
-String listingStatusLabel(ListingStatus s, DateTime? delistRequestedAt) => delistRequestedAt != null
+String listingStatusLabel(ListingStatus s, DateTime? delistRequestedAt, {required bool pending}) =>
+    delistRequestedAt != null
     ? 'Taking down'
     : switch (s) {
-        ListingStatus.active => 'Live',
+        ListingStatus.active => pending ? 'Pending' : 'Live',
         ListingStatus.sold => 'Sold',
         ListingStatus.ended => 'Ended',
         ListingStatus.draft => 'Draft',

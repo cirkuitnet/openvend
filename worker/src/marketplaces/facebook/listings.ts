@@ -11,6 +11,9 @@ export class ListingCollector extends PageData {
   /** Lists that listings came in, by field name: how many entries so far, and whether there are more. */
   private readonly lists = new Map<string, { entries: number; more: boolean | null }>();
 
+  /** Facebook's own filter on the list being read says whether they are pending. */
+  private pendingList: boolean | undefined;
+
   constructor(private readonly linkOrigin = 'https://www.facebook.com') {
     super();
   }
@@ -24,9 +27,10 @@ export class ListingCollector extends PageData {
     return [...this.lists.values()].sort((a, b) => b.entries - a.entries)[0]?.more ?? null;
   }
 
-  /** Another list follows, on a page of its own. */
-  nextList(): void {
+  /** A list follows, on a page of its own: of pending listings, of others, or of both. */
+  startList(pending?: boolean): void {
     this.lists.clear();
+    this.pendingList = pending;
   }
 
   /** Whether the page had a list with listings in it. */
@@ -94,10 +98,13 @@ export class ListingCollector extends PageData {
     const price = priceOf(o) ?? prev?.price;
     const photo = imageOf(o.primary_listing_photo);
     const renewal = renewalOf(o) ?? prev?.renewal;
+    const status = statusOf(state);
+    const pending = typeof state.is_pending === 'boolean' ? state.is_pending : (prev?.pending ?? this.pendingList);
     const next: ExternalListingInput = {
       externalId: o.id,
       url: `${this.linkOrigin}/marketplace/item/${o.id}/`,
-      status: statusOf(state),
+      status,
+      ...(status === 'active' && pending !== undefined ? { pending } : {}),
       title: title.slice(0, 500),
       ...(price ? { price } : {}),
       photoUrls: photo ? [photo] : (prev?.photoUrls ?? []),
@@ -142,7 +149,7 @@ const STATE = ['is_sold', 'is_draft', 'is_pending', 'is_live'] as const;
 function statusOf(o: Json): ListingStatus {
   if (o.is_sold === true) return 'sold';
   if (o.is_draft === true) return 'draft';
-  // Pending means a buyer spoke for it: still up, not sold yet.
+  // Promised to someone: still up, not sold yet.
   if (o.is_pending === true) return 'active';
   // Expired, in review or taken down: not clear which, so don't conclude anything.
   if (o.is_live === false) return 'unknown';

@@ -27,7 +27,7 @@ On a phone you can switch to another app for a login code. The sign-in stays ope
 
 | | |
 |---|---|
-| Import listings, detect sales | Yes. Opens "Your listings", scrolls, reads. Clicks nothing. |
+| Import listings, detect sales, see which are pending | Yes. Opens "Your listings", scrolls, reads. Clicks nothing. |
 | Copy descriptions, photos and condition | Yes, slowly. Opens each listing once (below). Clicks nothing. |
 | Mark a listing sold when its item sells elsewhere | Yes, unless you switch it off (below). Then an alert asks you to do it. |
 | List items | Off until you switch it on (below). |

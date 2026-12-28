@@ -243,9 +243,10 @@ class _ListedOn extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final markets = ref.watch(marketsProvider);
-    // What is up comes first.
+    // What is up comes first, and of that, what someone is waiting for.
     final listings = [
-      ...item.listings.where((l) => isLive(l.status)),
+      ...item.listings.where((l) => l.pending),
+      ...item.listings.where((l) => isLive(l.status) && !l.pending),
       ...item.listings.where((l) => !isLive(l.status)),
     ];
     final more = listings.length - _named;
@@ -268,11 +269,11 @@ class _ListedOn extends ConsumerWidget {
           ],
           for (final (i, l) in listings.take(_named).indexed) ...[
             if (i > 0) const TextSpan(text: '   '),
-            dot(StatusDot.listingColor(context, l.status, l.delistRequestedAt)),
+            dot(StatusDot.listingColor(context, l.status, l.delistRequestedAt, pending: l.pending)),
             TextSpan(
-              text: markets.name(l.marketplace),
+              text: '${markets.name(l.marketplace)}${l.pending ? ', pending' : ''}',
               semanticsLabel:
-                  '${markets.name(l.marketplace)}, ${listingStatusLabel(l.status, l.delistRequestedAt).toLowerCase()}',
+                  '${markets.name(l.marketplace)}, ${listingStatusLabel(l.status, l.delistRequestedAt, pending: l.pending).toLowerCase()}',
             ),
           ],
           if (more > 0) TextSpan(text: '   +$more', semanticsLabel: ', and $more more'),

@@ -54,7 +54,11 @@ const NOT_SHOWN_SOLD = () => new AdapterError('transient', "Clicked \"Mark as so
 
 const YOUR_LISTINGS = '/marketplace/you/selling';
 /** Facebook's own filters for what is for sale. It has one at a time. */
-const UNSOLD = ['?state=LIVE&status[0]=IN_STOCK', '?state=LIVE&status[0]=PENDING'];
+const UNSOLD = [
+  { only: '?state=LIVE&status[0]=IN_STOCK', pending: false },
+  { only: '?state=LIVE&status[0]=PENDING', pending: true },
+];
+const ALL = [{ only: '', pending: undefined }];
 
 /** How reading the list ended: at its end, by a limit of ours, or because Facebook stopped loading. */
 type ReadEnd = 'end' | 'stopped' | 'stuck' | 'no listings';
@@ -118,8 +122,8 @@ export class FacebookAdapter implements BrowserAdapter {
     let confirmed = true;
     const stopKeeping = covers.listen(ctx.page);
     try {
-      for (const [i, only] of (payload.unsoldOnly ? UNSOLD : ['']).entries()) {
-        if (i) collector.nextList();
+      for (const [i, { only, pending }] of (payload.unsoldOnly ? UNSOLD : ALL).entries()) {
+        collector.startList(pending);
         const here = await this.read(ctx, collector, until, { fromHome: false, only, listening: i > 0 }).catch((err: unknown) => {
           // Not worth losing the big list for.
           if (!i || !(err instanceof AdapterError) || err.code !== 'error') throw err;
@@ -212,12 +216,15 @@ export class FacebookAdapter implements BrowserAdapter {
     const statusUpdates = collector.listings
       .filter((l) => active.has(l.externalId) && l.status === 'sold')
       .map((l) => ({ externalId: l.externalId, status: l.status }));
+    const pending = Object.fromEntries(
+      collector.listings.flatMap((l) => (active.has(l.externalId) && l.pending !== undefined ? [[l.externalId, l.pending]] : [])),
+    );
     // Facebook didn't say that this is all, and it is far less than there was.
     const short = end === 'end' && collector.more === null && collector.size < Math.min(active.size, payload.maxListings ?? Infinity) * 0.8;
     const partly = end === 'stuck' || short || (end === 'no listings' && active.size > 0);
     // A sale that was found goes first. Without one, don't pass for a check of the whole list.
     if (partly && !statusUpdates.length) throw stalled(collector);
-    return { statusUpdates, checkedUntil: partly ? payload.since : checkedUntil };
+    return { statusUpdates, pending, checkedUntil: partly ? payload.since : checkedUntil };
   }
 
   /**

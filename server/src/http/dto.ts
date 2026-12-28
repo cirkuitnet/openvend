@@ -96,6 +96,9 @@ export const MatchCandidateDto = z.object({
   reasons: z.array(z.string()),
 }).meta({ id: 'MatchCandidate' });
 
+/** The mark may be older than the sale or the end of the listing. */
+export const isPending = (l: Pick<Listing, 'status' | 'pending'>): boolean => l.status === 'active' && l.pending;
+
 export const ListingDto = z.object({
   id: z.uuid(),
   accountId: z.uuid(),
@@ -106,6 +109,8 @@ export const ListingDto = z.object({
   externalId: z.string(),
   url: z.string().nullable(),
   status: ListingStatusDto,
+  /** Up, but promised to someone. */
+  pending: z.boolean(),
   title: z.string(),
   priceCents: z.number().int().nullable(),
   currency: z.string().nullable(),
@@ -135,6 +140,7 @@ export const toListingDto = (l: Listing): z.infer<typeof ListingDto> => ({
   externalId: l.external_id,
   url: l.url,
   status: l.status,
+  pending: isPending(l),
   title: l.title,
   priceCents: l.price_cents,
   currency: l.currency?.trim() ?? null,

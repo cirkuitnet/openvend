@@ -453,7 +453,7 @@ class _ListingRow extends ConsumerWidget {
           runSpacing: 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            StatusDot.listing(context, listing.status, listing.delistRequestedAt),
+            StatusDot.listing(context, listing),
             Text(money(listing.priceCents, listing.currency)),
             if (isLive(listing.status))
               if (listing.renewRequestedAt != null)

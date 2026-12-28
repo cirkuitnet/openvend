@@ -26,6 +26,7 @@ import {
   toListingDto,
   toPhotoDto,
   toSaleDto,
+  isPending,
 } from '../http/dto.js';
 import { STILL_AN_ALERT } from '../inventory/alerts.js';
 import { checkPhoto } from '../inventory/photo-check.js';
@@ -74,7 +75,7 @@ const ItemInput = z.object({
 const ItemSummary = ItemDto.extend({
   coverPhotoUrl: z.string().nullable(),
   listings: z.array(
-    ListingDto.pick({ id: true, marketplace: true, status: true, url: true, delistRequestedAt: true }).meta({
+    ListingDto.pick({ id: true, marketplace: true, status: true, pending: true, url: true, delistRequestedAt: true }).meta({
       id: 'ListingBadge',
     }),
   ),
@@ -167,7 +168,7 @@ export const itemRoutes =
               coversOf(db, ids),
               db
                 .selectFrom('listing')
-                .select(['id', 'item_id', 'marketplace', 'status', 'url', 'delist_requested_at'])
+                .select(['id', 'item_id', 'marketplace', 'status', 'pending', 'url', 'delist_requested_at'])
                 .where('item_id', 'in', ids)
                 .execute(),
               tagsOf(db, ids),
@@ -185,6 +186,7 @@ export const itemRoutes =
               id: l.id,
               marketplace: l.marketplace,
               status: l.status,
+              pending: isPending(l),
               url: l.url,
               delistRequestedAt: l.delist_requested_at?.toISOString() ?? null,
             })),

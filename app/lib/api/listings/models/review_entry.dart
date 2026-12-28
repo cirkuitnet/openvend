@@ -16,6 +16,7 @@ class ReviewEntry {
     required this.externalId,
     required this.url,
     required this.status,
+    required this.pending,
     required this.title,
     required this.priceCents,
     required this.currency,
@@ -89,6 +90,7 @@ class ReviewEntry {
       externalId: json["externalId"] as String,
       url: json["url"] as String?,
       status: ListingStatus.fromJson(json["status"]),
+      pending: json["pending"] as bool,
       title: json["title"] as String,
       priceCents: json["priceCents"] as int?,
       currency: json["currency"] as String?,
@@ -135,6 +137,8 @@ class ReviewEntry {
 
   final ListingStatus status;
 
+  final bool pending;
+
   final String title;
 
   final int? priceCents;
@@ -175,6 +179,7 @@ class ReviewEntry {
     "externalId",
     "url",
     "status",
+    "pending",
     "title",
     "priceCents",
     "currency",
@@ -206,6 +211,7 @@ class ReviewEntry {
     "externalId": this.externalId,
     "url": this.url,
     "status": this.status.toJson(),
+    "pending": this.pending,
     "title": this.title,
     "priceCents": this.priceCents,
     "currency": this.currency,

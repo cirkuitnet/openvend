@@ -17,6 +17,21 @@ describe('Facebook page data', () => {
     ]);
   });
 
+  it('tells which listings are pending: by what they say, or else by the filter', () => {
+    const c = new ListingCollector();
+    c.startList(false);
+    c.addJson('[{"id":"1","marketplace_listing_title":"Lamp","is_sold":false},{"id":"2","marketplace_listing_title":"Hat","is_sold":false,"is_pending":true}]');
+    c.startList(true);
+    c.addJson('[{"id":"1","marketplace_listing_title":"Lamp"},{"id":"3","marketplace_listing_title":"Boots","is_sold":false}]');
+    const now = () => c.listings.map((l) => l.pending);
+    expect(now()).toEqual([false, true, true]);
+    c.addJson('[{"id":"2","is_sold":false,"is_pending":false},{"id":"3","is_sold":true}]');
+    expect(now()).toEqual([false, false, undefined]);
+    const all = new ListingCollector();
+    all.addJson('{"id":"1","marketplace_listing_title":"Lamp","is_sold":false}');
+    expect(all.listings[0]).not.toHaveProperty('pending');
+  });
+
   it('never passes a sold listing for one that is up, whatever order the pieces come in', () => {
     const c = new ListingCollector();
     c.addJson('{"id":"1","marketplace_listing_title":"Lamp","is_live":true}');

@@ -7,6 +7,7 @@ import '../core/format.dart';
 import '../core/marketplaces.dart';
 import '../theme.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/info_tip.dart';
 import '../widgets/money_field.dart';
 import 'item_view.dart';
 import 'tags_dialogs.dart';
@@ -124,6 +125,7 @@ class ActiveFilters extends ConsumerWidget {
               minDays: f.minDays,
               maxDays: f.maxDays,
               missing: f.missing,
+              pending: f.pending,
             ),
           ),
         if (f.marketplace case final marketplace?)
@@ -134,6 +136,7 @@ class ActiveFilters extends ConsumerWidget {
             minDays: f.minDays,
             maxDays: f.maxDays,
             missing: f.missing,
+            pending: f.pending,
           )),
         if (f.minDays != null || f.maxDays != null)
           chip('For sale ${_ageLabel(f.minDays, f.maxDays).toLowerCase()}', (
@@ -143,6 +146,7 @@ class ActiveFilters extends ConsumerWidget {
             minDays: null,
             maxDays: null,
             missing: f.missing,
+            pending: f.pending,
           )),
         if (f.missing case final missing?)
           chip(_missingLabel(missing), (
@@ -152,6 +156,17 @@ class ActiveFilters extends ConsumerWidget {
             minDays: f.minDays,
             maxDays: f.maxDays,
             missing: null,
+            pending: f.pending,
+          )),
+        if (f.pending)
+          chip('Pending', (
+            minPriceCents: f.minPriceCents,
+            maxPriceCents: f.maxPriceCents,
+            marketplace: f.marketplace,
+            minDays: f.minDays,
+            maxDays: f.maxDays,
+            missing: f.missing,
+            pending: false,
           )),
         TextButton(
           onPressed: () => notifier.narrow(filters: noFilters, tag: null, sort: null),
@@ -180,6 +195,7 @@ class _FiltersDialogState extends ConsumerState<_FiltersDialog> {
   late String? _marketplace = _before.marketplace;
   late (int?, int?) _age = (_before.minDays, _before.maxDays);
   late ItemMissing? _missing = _before.missing;
+  late bool _pending = _before.pending;
 
   @override
   void dispose() {
@@ -222,6 +238,7 @@ class _FiltersDialogState extends ConsumerState<_FiltersDialog> {
                 minDays: _age.$1,
                 maxDays: _age.$2,
                 missing: _missing,
+                pending: _pending,
               ),
               tag: _tag,
               sort: _sort,
@@ -323,6 +340,15 @@ class _FiltersDialogState extends ConsumerState<_FiltersDialog> {
               DropdownMenuItem(value: m, child: Text(_missingLabel(m))),
           ],
           onChanged: (v) => _missing = v,
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const TipTitle(
+            'Only pending',
+            'Marked as pending on a marketplace: still up, but promised to someone.',
+          ),
+          value: _pending,
+          onChanged: (v) => setState(() => _pending = v),
         ),
       ],
     );

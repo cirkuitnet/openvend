@@ -253,6 +253,18 @@ export class JobService {
             .executeTakeFirst();
           if (listing) await this.inventory.applyStatusUpdate(trx, listing, update.status, source);
         }
+        const marked = Object.entries(result.pending ?? {});
+        for (const pending of [true, false]) {
+          const ids = marked.filter(([, is]) => is === pending).map(([id]) => id);
+          if (!ids.length) continue;
+          await trx
+            .updateTable('listing')
+            .set({ pending, updated_at: new Date() })
+            .where('account_id', '=', accountId)
+            .where('external_id', 'in', ids)
+            .where('pending', '=', !pending)
+            .execute();
+        }
         await trx
           .updateTable('marketplace_account')
           .set({ sales_checked_until: result.checkedUntil, updated_at: new Date() })

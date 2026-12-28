@@ -64,6 +64,7 @@ Map<String, Object?> listingJson([Map<String, Object?> changes = const {}]) => {
   'externalId': '110',
   'url': null,
   'status': 'active',
+  'pending': false,
   'title': 'Pendleton wool blanket',
   'priceCents': 6800,
   'currency': 'USD',
