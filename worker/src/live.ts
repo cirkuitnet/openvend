@@ -127,6 +127,7 @@ export class LiveLink {
       {
         live: () => this.send({ type: 'live', session }),
         notice: (message) => this.send({ type: 'notice', session, message }),
+        field: (field, clicked) => this.send({ type: 'field', session, field, clicked }),
         picture: (width, height, jpeg) => {
           const head = Buffer.alloc(8);
           head.writeUInt32BE(session, 0);

@@ -61,6 +61,7 @@ class _LiveSignInDialogState extends ConsumerState<LiveSignInDialog> {
   String? _notice;
   ui.Image? _picture;
   Size _page = Size.zero;
+  final _view = GlobalKey<LiveBrowserViewState>();
 
   String get _name => ref.read(marketsProvider).name(widget.account.marketplace);
 
@@ -131,12 +132,18 @@ class _LiveSignInDialogState extends ConsumerState<LiveSignInDialog> {
         );
       case 'notice':
         setState(() => _notice = msg['message'] as String?);
+      case 'field':
+        _view.currentState?.onField(msg['field'] as String?, clicked: msg['clicked'] == true);
       case 'failed':
         _fail(msg['message']! as String);
       case 'signed_in':
         // The dialog is closing: the server hanging up next is not a dropped connection.
         _messages?.cancel().ignore();
-        Navigator.pop(context, true);
+        // Something of ours may be open on top.
+        final route = ModalRoute.of(context);
+        Navigator.of(context)
+          ..popUntil((r) => r == route)
+          ..pop(true);
     }
   }
 
@@ -195,7 +202,7 @@ class _LiveSignInDialogState extends ConsumerState<LiveSignInDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final body = Column(
+    final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
@@ -218,6 +225,7 @@ class _LiveSignInDialogState extends ConsumerState<LiveSignInDialog> {
         const Divider(),
         Expanded(
           child: LiveBrowserView(
+            key: _view,
             label: '$_name sign-in page',
             picture: _phase == _Phase.live ? _picture : null,
             page: _page,
@@ -227,6 +235,10 @@ class _LiveSignInDialogState extends ConsumerState<LiveSignInDialog> {
           ),
         ),
       ],
+    );
+    // Messages would otherwise show behind the dialog.
+    final body = ScaffoldMessenger(
+      child: Scaffold(backgroundColor: Colors.transparent, resizeToAvoidBottomInset: false, body: content),
     );
     return context.isWide
         ? Dialog(
@@ -347,20 +359,41 @@ class LiveBrowserView extends StatefulWidget {
   final Widget placeholder;
 
   @override
-  State<LiveBrowserView> createState() => _LiveBrowserViewState();
+  State<LiveBrowserView> createState() => LiveBrowserViewState();
 }
 
-class _LiveBrowserViewState extends State<LiveBrowserView> {
+class LiveBrowserViewState extends State<LiveBrowserView> {
   // Typing goes into an invisible text field, because only a real one gets phone keyboards,
   // paste and password managers' fill. It never empties, so that deleting is noticed too.
   static const _filler = 'xxxxxxxx';
   final _text = TextEditingController(text: _filler);
-  final _focus = FocusNode(debugLabel: 'live browser');
+
+  // One for each kind of field (LiveField in live.ts): a phone picks its keyboard, and what it offers to
+  // fill in, when a field gets the cursor. In a browser there is one for all, because a password field
+  // would be offered the password for OpenVend.
+  final _fields = {
+    for (final kind in kIsWeb ? ['text'] : ['text', 'username', 'password', 'number'])
+      kind: FocusNode(debugLabel: 'live browser $kind'),
+  };
+  late final _focus = Listenable.merge(_fields.values);
   String _typed = _filler;
 
   /// Height without the phone keyboard.
   double _fullHeight = 0;
   double _lastTapY = 0;
+
+  /// The kind of field that last had the page's cursor.
+  String _field = 'text';
+
+  /// Workers before December 28, 2026 don't tell.
+  bool _knowsFields = false;
+
+  final _menu = ContextMenuController();
+  Timer? _longPress;
+  bool _pressedLong = false;
+
+  /// Where "Select all" was chosen, as long as nothing else happened.
+  Offset? _selectedAt;
 
   bool _touchScrolling = false;
   Offset _touchStart = Offset.zero;
@@ -373,18 +406,128 @@ class _LiveBrowserViewState extends State<LiveBrowserView> {
   void initState() {
     super.initState();
     _text.addListener(_onText);
+    // Ours can paste into the page; the browser's own can't.
+    if (kIsWeb) BrowserContextMenu.disableContextMenu().ignore();
   }
 
   @override
   void dispose() {
+    if (kIsWeb) BrowserContextMenu.enableContextMenu().ignore();
+    _longPress?.cancel();
+    _menu.remove();
     _text.dispose();
-    _focus.dispose();
+    for (final f in _fields.values) {
+      f.dispose();
+    }
     super.dispose();
+  }
+
+  bool get _touch => switch (Theme.of(context).platform) {
+    TargetPlatform.android || TargetPlatform.iOS => true,
+    _ => false,
+  };
+
+  bool get _typing => _fields.values.any((f) => f.hasFocus);
+  FocusNode get _node => _fields[_field] ?? _fields['text']!;
+
+  void _stopTyping() {
+    for (final f in _fields.values) {
+      f.unfocus();
+    }
+  }
+
+  /// The cursor in the page moved to another field, or the person [clicked].
+  void onField(String? field, {required bool clicked}) {
+    if (!mounted) return;
+    setState(() {
+      _field = field ?? _field;
+      _knowsFields = true;
+    });
+    // A phone's browser opens the keyboard only right at a tap, and this comes later.
+    if (!_touch || kIsWeb) return;
+    if (field == null) {
+      _stopTyping();
+    } else if (clicked && _node.hasFocus) {
+      // Android's back button puts the keyboard away without telling.
+      SystemChannels.textInput.invokeMethod<void>('TextInput.show').ignore();
+    } else if (clicked || _typing) {
+      _node.requestFocus();
+    }
+  }
+
+  void _insert(String text) {
+    for (var i = 0; i < text.length; i += 1000) {
+      widget.onInput({'type': 'text', 'text': text.substring(i, math.min(i + 1000, text.length))});
+    }
+  }
+
+  void _click(Offset at) {
+    _selectedAt = null;
+    _mouse('down', at);
+    _mouse('up', at);
+  }
+
+  /// Pastes where the cursor is, or [at] a place in the page.
+  Future<void> _paste([Offset? at]) async {
+    String? text;
+    try {
+      text = await readClipboard();
+    } on ClipboardRefused {
+      if (!mounted) return;
+      text = await showDialog<String>(context: context, builder: (_) => const _PasteDialog());
+      if (text == null) return;
+    }
+    if (!mounted) return;
+    // A line break would press Enter in the page.
+    text = text?.trim().replaceAll(RegExp(r'\s*[\r\n]+\s*'), ' ');
+    if (text == null || text.isEmpty) return showMessage(context, 'Nothing to paste. Copy it first.');
+    // A click would undo "Select all".
+    final selected = _selectedAt;
+    if (at != null && (selected == null || (at - selected).dy.abs() > 30)) _click(at);
+    _selectedAt = null;
+    _insert(text);
+  }
+
+  void _showMenu(Offset global, Offset at) {
+    // What the menu goes into may start lower than the screen, below a banner.
+    final overlay = Overlay.of(context, rootOverlay: true).context.findRenderObject()! as RenderBox;
+    _menu.show(
+      context: context,
+      contextMenuBuilder: (_) => AdaptiveTextSelectionToolbar.buttonItems(
+        anchors: TextSelectionToolbarAnchors(primaryAnchor: overlay.globalToLocal(global)),
+        buttonItems: [
+          ContextMenuButtonItem(
+            type: ContextMenuButtonType.paste,
+            onPressed: () {
+              _menu.remove();
+              _paste(at);
+            },
+          ),
+          ContextMenuButtonItem(
+            type: ContextMenuButtonType.selectAll,
+            onPressed: () {
+              _menu.remove();
+              _click(at);
+              _key('a', ['Control']);
+              _selectedAt = at;
+            },
+          ),
+        ],
+      ),
+    );
   }
 
   void _onText() {
     final now = _text.text;
     if (now == _typed) return;
+    _selectedAt = null;
+    // A password manager replaces everything, the filler too.
+    final kept = RegExp('^x*').stringMatch(now)!.length + RegExp(r'x*$').stringMatch(now)!.length;
+    if (kept < 4 && now.isNotEmpty) {
+      _key('a', ['Control']);
+      _insert(now);
+      return _refill();
+    }
     // What changed is between what stayed the same on both sides. The cursor in here can be
     // anywhere; the one that counts is in the page.
     final shorter = math.min(now.length, _typed.length);
@@ -399,9 +542,7 @@ class _LiveBrowserViewState extends State<LiveBrowserView> {
     for (var i = before; i < _typed.length - after; i++) {
       _key('Backspace');
     }
-    for (var i = before; i < now.length - after; i += 1000) {
-      widget.onInput({'type': 'text', 'text': now.substring(i, math.min(i + 1000, now.length - after))});
-    }
+    _insert(now.substring(before, now.length - after));
     _typed = now;
     if ((now.length < 4 || now.length > 60) && !_text.value.isComposingRangeValid) _refill();
   }
@@ -461,11 +602,19 @@ class _LiveBrowserViewState extends State<LiveBrowserView> {
       widget.onInput({'type': 'wheel', 'x': at.dx, 'y': at.dy, 'dx': delta.dx, 'dy': delta.dy});
 
   void _onDown(PointerDownEvent e, Offset at) {
+    _menu.remove();
     if (e.kind == PointerDeviceKind.touch) {
-      _touchScrolling = false;
+      _touchScrolling = _pressedLong = false;
       _touchStart = e.localPosition;
+      _longPress?.cancel();
+      _longPress = Timer(kLongPressTimeout, () {
+        _pressedLong = true;
+        HapticFeedback.selectionClick().ignore();
+        _showMenu(e.position, at);
+      });
       return;
     }
+    if (e.buttons == kSecondaryButton) return _showMenu(e.position, at);
     if (e.buttons != kPrimaryButton) return;
     final now = DateTime.now();
     final again =
@@ -473,13 +622,17 @@ class _LiveBrowserViewState extends State<LiveBrowserView> {
     _clicks = again ? _clicks % 3 + 1 : 1;
     _lastDown = now;
     _lastDownAt = e.localPosition;
+    _selectedAt = null;
     _mouse('down', at, _clicks);
-    _focus.requestFocus();
+    _node.requestFocus();
   }
 
   void _onMove(PointerEvent e, Offset at, double scale) {
     if (e.kind == PointerDeviceKind.touch) {
-      if ((e.localPosition - _touchStart).distance > 10) _touchScrolling = true;
+      if ((e.localPosition - _touchStart).distance > 10 && !_pressedLong) {
+        _touchScrolling = true;
+        _longPress?.cancel();
+      }
       if (_touchScrolling) _wheel(at, -e.localDelta / scale);
       return;
     }
@@ -491,19 +644,15 @@ class _LiveBrowserViewState extends State<LiveBrowserView> {
 
   void _onUp(PointerUpEvent e, Offset at) {
     if (e.kind != PointerDeviceKind.touch) return _mouse('up', at, _clicks);
-    if (_touchScrolling) return;
+    _longPress?.cancel();
+    if (_touchScrolling || _pressedLong) return;
     setState(() => _lastTapY = at.dy);
-    _mouse('down', at);
-    _mouse('up', at);
+    _click(at);
   }
 
   @override
   Widget build(BuildContext context) {
-    final keyboardUp = MediaQuery.viewInsetsOf(context).bottom > 0;
-    final touch = switch (Theme.of(context).platform) {
-      TargetPlatform.android || TargetPlatform.iOS => true,
-      _ => false,
-    };
+    final touch = _touch;
     final live = widget.picture != null;
     return Column(
       children: [
@@ -511,6 +660,8 @@ class _LiveBrowserViewState extends State<LiveBrowserView> {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final room = constraints.biggest;
+              // Not from MediaQuery: a dialog makes room for the keyboard and then hides it from what's inside.
+              final keyboardUp = View.of(context).viewInsets.bottom > 0;
               if (!keyboardUp) {
                 _fullHeight = room.height;
                 widget.onSize(room);
@@ -538,19 +689,37 @@ class _LiveBrowserViewState extends State<LiveBrowserView> {
                         child: Focus(
                           canRequestFocus: false,
                           onKeyEvent: _onKey,
-                          child: TextField(
-                            controller: _text,
-                            focusNode: _focus,
-                            autofocus: !touch,
-                            autocorrect: false,
-                            enableSuggestions: false,
-                            selectAllOnFocus: false,
-                            keyboardType: TextInputType.visiblePassword,
-                            textInputAction: TextInputAction.go,
-                            // Everything you click is outside this field; keep typing into it.
-                            onTapOutside: (_) {},
-                            // Not onSubmitted: that would also close the keyboard.
-                            onEditingComplete: () => _key('Enter'),
+                          child: Stack(
+                            children: [
+                              for (final MapEntry(key: kind, value: node) in _fields.entries)
+                                TextField(
+                                  key: ValueKey(kind),
+                                  controller: _text,
+                                  focusNode: node,
+                                  autofocus: !touch && kind == 'text',
+                                  autocorrect: false,
+                                  enableSuggestions: false,
+                                  selectAllOnFocus: false,
+                                  obscureText: kind == 'password',
+                                  autofillHints: kIsWeb
+                                      ? null
+                                      : switch (kind) {
+                                          'username' => const [AutofillHints.username],
+                                          'password' => const [AutofillHints.password],
+                                          _ => const [AutofillHints.oneTimeCode],
+                                        },
+                                  keyboardType: switch (kind) {
+                                    'username' => TextInputType.emailAddress,
+                                    'number' => TextInputType.number,
+                                    _ => TextInputType.visiblePassword,
+                                  },
+                                  textInputAction: TextInputAction.go,
+                                  // Everything you click is outside this field; keep typing into it.
+                                  onTapOutside: (_) {},
+                                  // Not onSubmitted: that would also close the keyboard.
+                                  onEditingComplete: () => _key('Enter'),
+                                ),
+                            ],
                           ),
                         ),
                       ),
@@ -573,6 +742,7 @@ class _LiveBrowserViewState extends State<LiveBrowserView> {
                         onPointerMove: (e) => _onMove(e, at(e), scale),
                         onPointerHover: (e) => _onMove(e, at(e), scale),
                         onPointerUp: (e) => _onUp(e, at(e)),
+                        onPointerCancel: (_) => _longPress?.cancel(),
                         onPointerSignal: (e) {
                           if (e is PointerScrollEvent) _wheel(at(e), e.scrollDelta);
                         },
@@ -590,19 +760,77 @@ class _LiveBrowserViewState extends State<LiveBrowserView> {
             listenable: _focus,
             builder: (context, _) => Padding(
               padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-              child: Row(
-                children: [
-                  Expanded(child: Text('Tap a field above, then type.', style: context.text.bodySmall)),
-                  FilledButton.tonalIcon(
-                    icon: Icon(_focus.hasFocus ? Icons.keyboard_hide_outlined : Icons.keyboard_outlined, size: 18),
-                    label: Text(_focus.hasFocus ? 'Hide keyboard' : 'Type'),
-                    onPressed: () => _focus.hasFocus ? _focus.unfocus() : _focus.requestFocus(),
-                  ),
-                ],
+              // Always as high: the page is resized to the room that is left.
+              child: SizedBox(
+                height: 48,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _knowsFields && !kIsWeb
+                          ? const SizedBox()
+                          : Text('Tap a field above, then type.', maxLines: 2, style: context.text.bodySmall),
+                    ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.content_paste, size: 18),
+                      label: const Text('Paste'),
+                      onPressed: _paste,
+                    ),
+                    const SizedBox(width: 4),
+                    FilledButton.tonalIcon(
+                      icon: Icon(_typing ? Icons.keyboard_hide_outlined : Icons.keyboard_outlined, size: 18),
+                      label: Text(_typing ? 'Hide' : 'Type'),
+                      onPressed: () => _typing ? _stopTyping() : _node.requestFocus(),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
       ],
     );
   }
+}
+
+/// For browsers that keep the clipboard from us: over plain HTTP, or when the person said no.
+/// Pasting into a real text field always works.
+class _PasteDialog extends StatefulWidget {
+  const _PasteDialog();
+
+  @override
+  State<_PasteDialog> createState() => _PasteDialogState();
+}
+
+class _PasteDialogState extends State<_PasteDialog> {
+  final _text = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    // Here the browser's own menu is the one that can paste.
+    if (kIsWeb) BrowserContextMenu.enableContextMenu().ignore();
+  }
+
+  @override
+  void dispose() {
+    if (kIsWeb) BrowserContextMenu.disableContextMenu().ignore();
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _done() => Navigator.pop(context, _text.text);
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Paste'),
+    content: TextField(
+      controller: _text,
+      autofocus: true,
+      decoration: const InputDecoration(labelText: 'Paste here'),
+      onSubmitted: (_) => _done(),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      FilledButton(onPressed: _done, child: const Text('Insert')),
+    ],
+  );
 }

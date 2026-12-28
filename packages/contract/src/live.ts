@@ -56,6 +56,13 @@ export const LiveSize = z.object({
 });
 export type LiveSize = z.infer<typeof LiveSize>;
 
+/**
+ * What kind of field has the page's cursor, so that a phone can offer the right keyboard or a
+ * saved password. Never what is in it.
+ */
+export const LiveField = z.enum(['username', 'password', 'number', 'text']);
+export type LiveField = z.infer<typeof LiveField>;
+
 export const ViewerMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('resize'), ...LiveSize.shape }),
   /** The last picture is on screen; send the next one. Keeps slow connections from queueing up. */
@@ -77,6 +84,8 @@ export type ViewerEvent =
   | { type: 'status'; status: 'waiting_for_worker' | 'starting' | 'live' }
   /** Something to tell the person while the page stays up. Null clears it. */
   | { type: 'notice'; message: string | null }
+  /** `clicked`: the person just clicked, so this is their doing and not the page's. */
+  | { type: 'field'; field: LiveField | null; clicked: boolean }
   | { type: 'signed_in' }
   | { type: 'failed'; message: string };
 
@@ -96,6 +105,7 @@ export const WorkerLiveMessage = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('live'), session: Session }),
   z.object({ type: z.literal('notice'), session: Session, message: z.string().max(1000).nullable() }),
+  z.object({ type: z.literal('field'), session: Session, field: LiveField.nullable(), clicked: z.boolean() }),
   /** Signed in, and the browser is closed again. */
   z.object({ type: z.literal('signed_in'), session: Session, externalUserId: z.string().min(1).max(200) }),
   z.object({ type: z.literal('failed'), session: Session, message: z.string().max(1000) }),

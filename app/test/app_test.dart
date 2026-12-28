@@ -1360,14 +1360,18 @@ void main() {
     });
     late FakeLive live;
 
-    Future<void> connect(WidgetTester t) async {
+    Future<void> connect(WidgetTester t, {Size size = const Size(1200, 1400), int atLeast = 800}) async {
       live = FakeLive();
       server
         ..on('GET /api/marketplaces', [facebook])
         ..on('GET /api/accounts', <Object?>[])
         ..on('GET /api/workers', <Object?>[])
         ..on('POST /api/accounts', pending);
-      await t.pumpApp(server, live: live);
+      await t.pumpApp(server, live: live, size: size);
+      if (size.width < 600) {
+        await t.tap(find.text('More'));
+        await t.pumpAndSettle();
+      }
       await t.tap(find.text('Marketplaces'));
       await t.pumpAndSettle();
       await t.tap(find.text('Connect'));
@@ -1380,7 +1384,7 @@ void main() {
       expect(server.sent('POST /api/accounts'), {'marketplace': 'facebook', 'label': "Sam's Facebook"});
       expect(live.uris.single.path, '/api/accounts/$accountId/sign-in');
       expect(live.headers.single, {'Authorization': 'Bearer ovs_saved'});
-      expect(int.parse(live.uris.single.queryParameters['width']!), greaterThan(800));
+      expect(int.parse(live.uris.single.queryParameters['width']!), greaterThan(atLeast));
     }
 
     testWidgets('fills in the name and signs in inside the app', (t) async {
@@ -1413,7 +1417,7 @@ void main() {
 
       // Typing, a correction, and keys that aren't text.
       final field = find.descendant(of: find.byType(LiveBrowserView), matching: find.byType(TextField));
-      final before = t.widget<TextField>(field).controller!.text;
+      final before = t.widget<TextField>(field.first).controller!.text;
       t.testTextInput.updateEditingValue(TextEditingValue(text: '${before}sam!'));
       t.testTextInput.updateEditingValue(TextEditingValue(text: '${before}sa'));
       await t.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -1437,6 +1441,165 @@ void main() {
       expect(find.byType(LiveBrowserView), findsNothing);
       expect(find.text("Sam's Facebook is connected. Importing its listings."), findsOneWidget);
       expect(find.text('Connected'), findsOneWidget);
+    });
+
+    group('on a phone', () {
+      Finder page() => find.bySemanticsLabel('Facebook sign-in page');
+      List<Object?> inputs() => [
+        for (final m in live.sent)
+          if (m['type'] == 'input') m['input'],
+      ];
+
+      Future<void> open(WidgetTester t) async {
+        await connect(t, size: const Size(390, 844), atLeast: 300);
+        live.tell({'type': 'status', 'status': 'live'});
+        live.toApp.add(await t.runAsync(() => picture(500, 900)));
+        for (var i = 0; i < 40 && live.sent.isEmpty; i++) {
+          await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+          await t.pump();
+        }
+        // The bar below the page takes its room.
+        await t.pump(const Duration(seconds: 1));
+        live.sent.clear();
+      }
+
+      void clipboard(WidgetTester t, Object? Function() read) {
+        t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async => call.method == 'Clipboard.getData' ? read() : null,
+        );
+        addTearDown(() => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      }
+
+      testWidgets('pastes with the button, or by pressing long on the page', (t) async {
+        await open(t);
+        Object? copied = {'text': ' hunter2\n'};
+        clipboard(t, () => copied);
+        await t.tap(find.text('Paste'));
+        await t.pump();
+        expect(inputs(), [
+          {'type': 'text', 'text': 'hunter2'},
+        ]);
+        live.sent.clear();
+
+        await t.longPressAt(t.getCenter(page()));
+        await t.pump();
+        expect(inputs(), isEmpty, reason: 'pressing long is not a click');
+        await t.tap(find.descendant(of: find.byType(AdaptiveTextSelectionToolbar), matching: find.text('Paste')));
+        await t.pump();
+        expect(inputs().map((i) => (i! as Map)['action'] ?? (i as Map)['text']), ['down', 'up', 'hunter2']);
+        expect(find.text('Select all'), findsNothing);
+        live.sent.clear();
+
+        // After "Select all", pasting replaces: no click, which would undo it.
+        Future<void> menu(String action) async {
+          await t.longPressAt(t.getCenter(page()));
+          await t.pump();
+          await t.tap(find.descendant(of: find.byType(AdaptiveTextSelectionToolbar), matching: find.text(action)));
+          await t.pump();
+        }
+
+        await menu('Select all');
+        live.sent.clear();
+        await menu('Paste');
+        expect(inputs(), [
+          {'type': 'text', 'text': 'hunter2'},
+        ]);
+        live.sent.clear();
+
+        copied = null;
+        await t.tap(find.text('Paste'));
+        await t.pump();
+        await t.pump();
+        expect(find.text('Nothing to paste. Copy it first.'), findsOneWidget);
+        expect(inputs(), isEmpty);
+      });
+
+      testWidgets("asks for the text when the browser won't hand over the clipboard", (t) async {
+        await open(t);
+        clipboard(t, () => throw PlatformException(code: 'paste_fail'));
+        await t.tap(find.text('Paste'));
+        await t.pump();
+        await t.pump(const Duration(seconds: 1));
+        await t.enterText(find.widgetWithText(TextField, 'Paste here'), 'hunter2');
+        await t.tap(find.text('Insert'));
+        await t.pump();
+        await t.pump(const Duration(seconds: 1));
+        expect(inputs(), [
+          {'type': 'text', 'text': 'hunter2'},
+        ]);
+
+        // Signed in while that dialog is open: both close.
+        await t.tap(find.text('Paste'));
+        await t.pump();
+        await t.pump(const Duration(seconds: 1));
+        expect(find.text('Paste here'), findsOneWidget);
+        server.on('GET /api/accounts', [
+          {...pending, 'status': 'connected', 'externalUserId': '1000123'},
+        ]);
+        live.tell({'type': 'signed_in'});
+        await t.pumpAndSettle();
+        expect(find.byType(LiveBrowserView), findsNothing);
+        expect(find.text('Connected'), findsOneWidget);
+      });
+
+      testWidgets('opens the keyboard that fits the field, and keeps the page its size', (t) async {
+        await open(t);
+        // What the phone was told, not what the widget says: it only listens when a field gets the cursor.
+        Map<String, Object?> told() => t.testTextInput.setClientArgs!.cast<String, Object?>();
+        String keyboard() => (told()['inputType']! as Map)['name'] as String;
+        Object? hints() => (told()['autofill']! as Map)['hints'];
+        Future<void> tell(String? kind, {bool clicked = true}) async {
+          live.tell({'type': 'field', 'field': kind, 'clicked': clicked});
+          await t.pump();
+          await t.pump();
+        }
+
+        await tell('username', clicked: false);
+        expect(t.testTextInput.isVisible, isFalse, reason: 'nobody tapped');
+        await tell('username');
+        expect(t.testTextInput.isVisible, isTrue);
+        expect(keyboard(), 'TextInputType.emailAddress');
+        expect(hints(), ['username']);
+        expect(told()['obscureText'], isFalse);
+
+        t.view.viewInsets = FakeViewPadding(bottom: 300 * t.view.devicePixelRatio);
+        addTearDown(t.view.resetViewInsets);
+        await t.pump();
+        await t.pump(const Duration(seconds: 1));
+        expect(live.sent, isEmpty, reason: 'the keyboard covers the page, it does not resize it');
+
+        // Put away without the app knowing, as with Android's back button.
+        t.testTextInput.hide();
+        await tell('username');
+        expect(t.testTextInput.isVisible, isTrue);
+
+        await tell('number');
+        expect(keyboard(), 'TextInputType.number');
+        t.testTextInput.log.clear();
+        // Also when the page moves on by itself, and without closing the keyboard in between.
+        await tell('password', clicked: false);
+        expect(t.testTextInput.log.map((c) => c.method), isNot(contains('TextInput.hide')));
+        expect(told()['obscureText'], isTrue);
+        expect(hints(), ['password']);
+
+        // A password manager puts its text in place of everything, also when it starts like the filler.
+        t.testTextInput.updateEditingValue(const TextEditingValue(text: 'xx-hunter2'));
+        await t.pump();
+        expect(inputs(), [
+          {
+            'type': 'key',
+            'key': 'a',
+            'modifiers': ['Control'],
+          },
+          {'type': 'text', 'text': 'xx-hunter2'},
+        ]);
+
+        live.tell({'type': 'field', 'field': null, 'clicked': true});
+        await t.pump();
+        await t.pump();
+        expect(t.testTextInput.isVisible, isFalse);
+      }, variant: TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android}));
     });
 
     testWidgets("says so when the browser can't show the pictures, and can try again", (t) async {

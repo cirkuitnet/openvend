@@ -14,3 +14,17 @@ Future<void> copyText(String text) async {
     }
   }
 }
+
+/// The browser keeps the clipboard to itself: over plain HTTP, or because the person said no.
+class ClipboardRefused implements Exception {
+  const ClipboardRefused();
+}
+
+/// The text on the clipboard, or null when there is none.
+Future<String?> readClipboard() async {
+  try {
+    return (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+  } on PlatformException {
+    throw const ClipboardRefused();
+  }
+}

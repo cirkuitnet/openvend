@@ -152,6 +152,9 @@ describe('live sign-in', () => {
     expect((await v.next<Buffer>()).length).toBe(7);
     await v.quiet();
 
+    w.send({ type: 'field', session, field: 'password', clicked: true });
+    expect(await v.next()).toEqual({ type: 'field', field: 'password', clicked: true });
+
     // Input goes to the worker; junk doesn't.
     v.send({ type: 'input', input: { type: 'text', text: 'robin@example.com' } });
     expect(await w.next()).toEqual({ type: 'input', session, input: { type: 'text', text: 'robin@example.com' } });

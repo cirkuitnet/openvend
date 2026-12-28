@@ -17,6 +17,10 @@ check, the account pauses and shows **Open Facebook**. Both open the same window
 Passkeys don't work in that browser: they stay on your own devices. If Facebook asks for one, choose
 **Try another way** and use a code.
 
+To paste, press Ctrl+V (Cmd+V on a Mac) or right-click the page. On a phone, use the **Paste** button or press
+long on the page. In the phone apps the keyboard opens when you tap a field, and can offer saved passwords and
+texted codes. In a phone's browser, tap **Type** first.
+
 On a phone you can switch to another app for a login code. The sign-in stays open for five minutes.
 
 ## What it does

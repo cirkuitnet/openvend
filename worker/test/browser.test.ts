@@ -52,7 +52,7 @@ const until = async (ok: () => boolean) => {
 
 /** Signs in the way the web app does: watch pictures, send mouse and keyboard. */
 function person(expectedUser: string | null = null) {
-  const seen = { live: false, pictures: 0, size: [0, 0], jpeg: Buffer.alloc(0) as Buffer, notice: null as string | null };
+  const seen = { live: false, pictures: 0, size: [0, 0], jpeg: Buffer.alloc(0) as Buffer, notice: null as string | null, fields: [] as string[] };
   const signIn: LiveSignIn = new LiveSignIn(
     adapter,
     {
@@ -64,6 +64,7 @@ function person(expectedUser: string | null = null) {
         signIn.ack();
       },
       notice: (m) => (seen.notice = m),
+      field: (f, clicked) => seen.fields.push(clicked ? `${f} clicked` : `${f}`),
     },
     expectedUser,
     { width: 900, height: 640 },
@@ -97,6 +98,10 @@ it('shows the login page, passes input on, and notices the sign-in; jobs then re
   await p.logIn();
   expect(await done).toBe('1000123');
   expect(fb.posted).toEqual([{ email: 'robin@example.com', pass: 'pässword €1' }, { code: '123456' }]);
+  // What a phone needs to know to bring up its keyboard.
+  expect(p.seen.fields).toContain('username clicked');
+  expect(p.seen.fields.some((f) => f.startsWith('password'))).toBe(true);
+  expect(p.seen.fields.some((f) => f.startsWith('text'))).toBe(true);
   expect(p.seen.jpeg.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
   // The window took the size asked for.
   expect(p.seen.size[0]).toBeCloseTo(900, -1);
@@ -538,6 +543,46 @@ it('turns away a different user and lets the person try again', async () => {
   expect(await done).toBe('42');
 });
 
+it('tells which kind of field was clicked, also inside frames, and when it is none', async () => {
+  const inner = '<body style="margin:0"><input inputmode="numeric" style="width:300px;height:40px">';
+  const server = createServer((req, res) => {
+    const { port } = server.address() as AddressInfo;
+    res.setHeader('content-type', 'text/html');
+    if (req.url === '/inner') return res.end(inner);
+    // Another site in the frame, as with security checks.
+    res.end(`<body style="margin:0"><style>input,iframe,div{display:block;border:0;padding:0;margin:0;width:300px;height:50px}</style>
+      <input type="email"><input type="password"><iframe src="http://localhost:${port}/inner"></iframe><input type="checkbox">
+      <input readonly><div id="s"></div><script>s.attachShadow({mode:'open'}).innerHTML='<input style="width:300px;height:40px">'</script>`);
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  const { port } = server.address() as AddressInfo;
+  const stub: BrowserAdapter = { id: 'stub', jobTypes: [], signInUrl: `http://127.0.0.1:${port}/`, signedInUser: async () => null };
+  const told: string[] = [];
+  let live = false;
+  const signIn: LiveSignIn = new LiveSignIn(
+    stub,
+    { live: () => (live = true), notice() {}, picture: () => signIn.ack(), field: (f, clicked) => told.push(`${f} ${clicked}`) },
+    null,
+    { width: 900, height: 640 },
+  );
+  const done = browsers.use(randomUUID(), (c) => signIn.run(c));
+  await until(() => live);
+  const click = async (y: number) => {
+    told.length = 0;
+    for (const action of ['down', 'up'] as const) signIn.input({ type: 'mouse', action, x: 20, y, clickCount: 1 });
+    await until(() => told.length > 0);
+    return told[0];
+  };
+  const kinds = [];
+  // The same field twice: its keyboard may have been put away in between.
+  for (const y of [25, 25, 75, 120, 175, 225, 270, 500]) kinds.push(await click(y));
+  signIn.abort();
+  await done;
+  server.closeAllConnections();
+  server.close();
+  expect(kinds).toEqual(['username true', 'username true', 'password true', 'number true', 'null true', 'null true', 'text true', 'null true']);
+});
+
 it('stops when aborted', async () => {
   const p = person();
   const done = browsers.use(randomUUID(), (c) => p.signIn.run(c));
@@ -579,7 +624,7 @@ it('turns passkeys down at once, so the page can offer something else', async ()
       return null;
     },
   };
-  const signIn: LiveSignIn = new LiveSignIn(stub, { live() {}, notice() {}, picture: () => signIn.ack() }, null, { width: 900, height: 640 });
+  const signIn: LiveSignIn = new LiveSignIn(stub, { live() {}, notice() {}, field() {}, picture: () => signIn.ack() }, null, { width: 900, height: 640 });
   const giveUp = setTimeout(() => signIn.abort(), 12_000);
   const user = await browsers.use(randomUUID(), (c) => signIn.run(c));
   clearTimeout(giveUp);

@@ -1,5 +1,5 @@
-import type { LiveInput, LiveSize } from '@openvend/contract';
-import type { BrowserContext, CDPSession, Page } from 'playwright';
+import type { LiveField, LiveInput, LiveSize } from '@openvend/contract';
+import type { BrowserContext, CDPSession, Frame, Page } from 'playwright';
 import { errorText, log } from './log.js';
 import type { BrowserAdapter } from './marketplaces/adapter.js';
 
@@ -7,11 +7,17 @@ const JPEG_QUALITY = 70;
 const CHECK_MS = 1000;
 /** Checks in a row that must agree, so a redirect on the way to a code prompt doesn't count. */
 const SETTLED = 3;
+/** Some pages take a moment to put the cursor in the field that was clicked. */
+const CLICK_MS = 2000;
+/** A page that is loading or stuck doesn't answer. */
+const LOOK_MS = 1000;
 
 export interface SignInEvents {
   live(): void;
   picture(width: number, height: number, jpeg: Buffer): void;
   notice(message: string | null): void;
+  /** The kind of field with the cursor. After every click, and whenever it changes. */
+  field(field: LiveField | null, clicked: boolean): void;
 }
 
 /**
@@ -25,6 +31,12 @@ export class LiveSignIn {
   /** Pictures sent but not yet on the person's screen. */
   private unseen: number[] = [];
   private queue: Promise<unknown> = Promise.resolve();
+  /** What the app knows. Undefined: nothing yet. */
+  private field: LiveField | null | undefined;
+  private clickedAt = 0;
+  private clicks = 0;
+  private looking = false;
+  private lookAgain = false;
   private readonly aborted = new AbortController();
 
   constructor(
@@ -59,6 +71,7 @@ export class LiveSignIn {
     let user: string | null = null;
     while (!this.signal.aborted) {
       await new Promise((r) => setTimeout(r, CHECK_MS));
+      void this.look();
       const now = await this.adapter.signedInUser({ context, page: this.page });
       agreed = now && now === user ? agreed + 1 : 0;
       user = now;
@@ -76,7 +89,7 @@ export class LiveSignIn {
   }
 
   input(input: LiveInput): void {
-    this.do(async () => {
+    const done = this.do(async () => {
       const { mouse, keyboard } = this.page;
       switch (input.type) {
         case 'mouse':
@@ -93,6 +106,17 @@ export class LiveSignIn {
           return keyboard.press([...input.modifiers, input.key].join('+'));
       }
     });
+    if (input.type === 'mouse' && input.action === 'up') {
+      void done.then(() => {
+        this.clickedAt = Date.now();
+        this.clicks++;
+        // Also when it is the same field: its keyboard may have been put away.
+        this.field = undefined;
+        return this.look();
+      });
+    } else if (input.type === 'key') {
+      void done.then(() => this.look());
+    }
   }
 
   resize(size: LiveSize): void {
@@ -109,7 +133,31 @@ export class LiveSignIn {
 
   /** The person reconnected: what was in flight is lost, so start the pictures over. */
   refresh(): void {
+    this.field = undefined;
     this.do(() => this.stream());
+  }
+
+  /** Not in the queue below: a page that is loading must not hold up the input. */
+  private async look(): Promise<void> {
+    if (this.looking) {
+      this.lookAgain = true;
+      return;
+    }
+    this.looking = true;
+    try {
+      do {
+        this.lookAgain = false;
+        const { clicks } = this;
+        const field = await focusedField(this.page);
+        if (this.signal.aborted || field === undefined || field === this.field) continue;
+        // Someone clicked meanwhile, so this may be from before. That click asks again.
+        if (clicks !== this.clicks) continue;
+        this.field = field;
+        this.events.field(field, Date.now() - this.clickedAt < CLICK_MS);
+      } while (this.lookAgain);
+    } finally {
+      this.looking = false;
+    }
   }
 
   // Everything that touches the page runs in order: a click must land before the text after it.
@@ -161,6 +209,47 @@ export class LiveSignIn {
       windowId,
       bounds: { width: clamp(this.size.width * grow + chrome.w, 1920), height: clamp(this.size.height * grow + chrome.h, 1080) },
     });
+  }
+}
+
+/** Reads what kind of field has the cursor, wherever on the page it is. Not its contents. Undefined: no answer. */
+async function focusedField(page: Page): Promise<LiveField | null | undefined> {
+  const main = page.mainFrame();
+  const others = page.frames().filter((f) => f !== main);
+  const first = await fieldIn(main);
+  if (first !== 'frame') return first;
+  const inside = await Promise.all(others.map(fieldIn));
+  const found = inside.find((f): f is LiveField => !!f && f !== 'frame');
+  return found ?? (inside.includes(undefined) ? undefined : null);
+}
+
+async function fieldIn(frame: Frame): Promise<LiveField | 'frame' | null | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const tooLong = new Promise<undefined>((r) => (timer = setTimeout(r, LOOK_MS, undefined)));
+  const found = frame.evaluate((): LiveField | 'frame' | null => {
+    if (!document.hasFocus()) return null;
+    let el = document.activeElement;
+    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+    if (!el) return null;
+    if (el.tagName === 'IFRAME') return 'frame';
+    if (el.tagName === 'TEXTAREA' || (el as HTMLElement).isContentEditable) return 'text';
+    if (!(el instanceof HTMLInputElement) || el.readOnly) return null;
+    const { type, inputMode } = el;
+    const fills = el.autocomplete.split(' ');
+    if (type === 'password') return 'password';
+    if (!['text', 'email', 'tel', 'number', 'search', 'url'].includes(type)) return null;
+    if (type === 'email' || fills.includes('username') || fills.includes('email')) return 'username';
+    if (type === 'number' || type === 'tel' || inputMode === 'numeric' || inputMode === 'tel') return 'number';
+    return el.form?.querySelector('input[type=password]') ? 'username' : 'text';
+  });
+  try {
+    return await Promise.race([found, tooLong]);
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+    // It may still fail after the wait was over.
+    found.catch(() => {});
   }
 }
 

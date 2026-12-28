@@ -191,6 +191,9 @@ export class SignInHub {
         s.notice = msg.message;
         tell(s, { type: 'notice', message: msg.message });
         return;
+      case 'field':
+        tell(s, { type: 'field', field: msg.field, clicked: msg.clicked });
+        return;
       case 'failed':
         return this.fail(s, msg.message);
       case 'signed_in': {
