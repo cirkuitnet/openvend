@@ -38,6 +38,7 @@ beforeEach(() => {
   fb.scrollsInside = fb.saysMore = false;
   fb.active = undefined;
   fb.inactive = [];
+  fb.stuck = null;
   fb.filters = true;
   fb.onSold = fb.onRenew = null;
   fb.renewed.length = fb.relisted.length = 0;
@@ -215,9 +216,16 @@ describe('an account with many listings', () => {
     fb.listings = fb.listings.slice(0, 60);
     fb.active = null;
     expect(await importing({})).toMatchObject({ scanned: 60, reachedEnd: true, confirmed: false });
-    fb.active = 60;
-    expect(await importing({})).toMatchObject({ scanned: 60, confirmed: true });
-    // "100 or more" is no proof, but far fewer is.
+    // "More than 20" is no proof.
+    fb.active = 21;
+    expect(await importing({})).toMatchObject({ scanned: 60, confirmed: false });
+    // Neither is a number that can't be right.
+    fb.active = 12;
+    expect(await importing({})).toMatchObject({ scanned: 60, confirmed: false });
+    fb.listings = fb.listings.slice(0, 12);
+    expect(await importing({})).toMatchObject({ scanned: 12, confirmed: true });
+    fb.listings = titles(0, 60).map((id) => ({ id, marketplace_listing_title: `Thing ${id}`, is_sold: false }));
+    // Far fewer than it says proves that there are more.
     fb.active = 100;
     await expect(importing({})).rejects.toMatchObject({ code: 'transient', message: expect.stringContaining('after the first 60') });
     fb.active = null;
@@ -281,8 +289,15 @@ describe('an account with many listings', () => {
     for (const l of result.listings) saved.add(l.externalId);
     expect(result).toMatchObject({ scanned: 50, confirmed: true, complete: false });
     expect([...saved].sort()).toEqual(titles(0, 50).sort());
-    // 50 could be where Facebook stops counting; 49 as well.
-    expect([...expected].every((n) => n === 50)).toBe(true);
+    // More than Facebook counts to.
+    expect([...expected].every((n) => n === null)).toBe(true);
+
+    // The pending ones stop loading while there are more. The big list being whole doesn't change that.
+    fb.stuck = 'PENDING';
+    fb.active = 21;
+    expect(await unsold()).toMatchObject({ scanned: 50, reachedEnd: true, confirmed: false });
+    fb.stuck = null;
+    fb.active = undefined;
 
     // Facebook may stop taking notice of the filter.
     fb.filters = false;

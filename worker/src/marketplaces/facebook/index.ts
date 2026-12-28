@@ -147,7 +147,8 @@ export class FacebookAdapter implements BrowserAdapter {
     if (end === 'end' || end === 'no listings') {
       const found = collector.count('active');
       if (end === 'no listings') confirmed = active === 0;
-      else if (exact !== null && found >= exact) confirmed = true;
+      // With more than that, the number isn't what it seems, and proves nothing.
+      else if (exact !== null && found === exact) confirmed = true;
       // A few may have sold since.
       if (active !== null && active - found - collector.count('unknown') > Math.max(3, active * 0.2)) end = 'stuck';
     }

@@ -2,8 +2,8 @@ import { type Json, PageData } from './page-data.js';
 
 export const DASHBOARD = '/marketplace/you/dashboard';
 
-/** Facebook counts only up to some number. The phone app says "100+", so that is a limit; others look like one. */
-const CAPPED_FROM = 99;
+/** Facebook counts no further than this, and one more when there are more: an account with 1,099 says 21. */
+const COUNTS_TO = 20;
 
 /** What the seller dashboard says about how many listings are for sale. */
 export class DashboardCollector extends PageData {
@@ -12,8 +12,7 @@ export class DashboardCollector extends PageData {
 
   /** The same, if that is all of them. */
   get exact(): number | null {
-    if (this.active === null || (this.active >= CAPPED_FROM && [0, 1, 49].includes(this.active % 50))) return null;
-    return this.active;
+    return this.active !== null && this.active < COUNTS_TO ? this.active : null;
   }
 
   protected add(o: Json, field: string): void {

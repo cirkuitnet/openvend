@@ -28,6 +28,8 @@ export interface FakeFacebook {
   active: number | null | undefined;
   /** Listings that aren't up any more, shown next to the others, with more to come. */
   inactive: Record<string, unknown>[];
+  /** This filter's list says that there are more, and never loads them. */
+  stuck: string | null;
   /** Take notice of the filter on "Your listings". */
   filters: boolean;
   /** Called for each further page. A string replaces the answer; a number is a status. */
@@ -206,9 +208,9 @@ export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFa
     !status ? fb.listings : fb.listings.filter((l) => !l.is_sold && !l.is_draft && !!l.is_pending === (status === 'PENDING'));
   const part = (from: number, status: string | null) => {
     const all = kept(status);
-    return { nodes: all.slice(from, from + fb.pageSize), ...(fb.saysMore ? { page_info: { has_next_page: from + fb.pageSize < all.length } } : {}) };
+    return { nodes: all.slice(from, from + fb.pageSize), ...(fb.saysMore ? { page_info: { has_next_page: from + fb.pageSize < all.length || (!!status && status === fb.stuck) } } : {}) };
   };
-  const fb: Omit<FakeFacebook, 'origin' | 'close'> = { posted: [], listings: [], emptyText: true, user: '1000123', pageSize: 20, scrollsInside: false, saysMore: false, active: undefined, inactive: [], filters: true, onMore: null, onSold: null, onRenew: null, renewed: [], relisted: [], clicked: [], answers: [], sellingPage: null, details: {}, opened: [], published: [], form: newForm(), asked: [], onChange: null, onReset: null };
+  const fb: Omit<FakeFacebook, 'origin' | 'close'> = { posted: [], listings: [], emptyText: true, user: '1000123', pageSize: 20, scrollsInside: false, saysMore: false, active: undefined, inactive: [], stuck: null, filters: true, onMore: null, onSold: null, onRenew: null, renewed: [], relisted: [], clicked: [], answers: [], sellingPage: null, details: {}, opened: [], published: [], form: newForm(), asked: [], onChange: null, onReset: null };
   const server: Server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://x');
     const signedIn = /xs=/.test(req.headers.cookie ?? '');

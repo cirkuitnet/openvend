@@ -98,8 +98,9 @@ it("knows where Facebook's count of listings stops", () => {
     return [d.active, d.exact];
   };
   expect(of(0)).toEqual([0, 0]);
-  expect(of(50)).toEqual([50, 50]);
-  expect(of(100)).toEqual([100, null]);
-  expect(of(1043)).toEqual([1043, 1043]);
+  expect(of(19)).toEqual([19, 19]);
+  expect(of(20)).toEqual([20, null]);
+  // Seen with 1,099 listings.
+  expect(of(21)).toEqual([21, null]);
   expect(new DashboardCollector().active).toBeNull();
 });

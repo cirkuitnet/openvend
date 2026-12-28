@@ -134,8 +134,8 @@ It is off by default.
 Change the pace per account under **Settings**.
 
 **The first import** reads only what is for sale, with Facebook's own filters, and shows under the account
-how far it is. Facebook's seller dashboard says how many listings are up, but seems to stop counting
-at 100, so with more than that there is no percentage. The page can only be read
+how far it is. Facebook's seller dashboard says how many listings are up, but stops counting
+at 20, so with more than that there is no percentage. The page can only be read
 from the top, so reading it in daily parts means scrolling past the same listings again and again.
 You can still choose that under **Settings → First import** while it is under way. A visit ends after
 90 minutes at the latest. If that wasn't enough, the next one is a day later, and asking for another
@@ -143,7 +143,7 @@ before that is refused. If Facebook says there are more listings but stops loadi
 fails and says so, and what was read is kept.
 
 **Is that all of them?** An import counts as finished when Facebook says that the list ends there, or
-when it found as many listings as the dashboard says. If the list stops far short of that, the worker tries
+when it found exactly as many listings as the dashboard says. If the list stops far short of that, the worker tries
 again, twice, half an hour apart. If nobody can tell, the account asks you. Until that's settled, nothing
 new goes up on it: it might be there already. One empty page doesn't end your listings either. It takes a
 dashboard that says zero, or a second import that finds nothing.
@@ -179,7 +179,7 @@ A visit makes way when someone needs the browser to sign in, and continues ten m
 ## Resources
 
 Chrome runs only while there is something to do, one browser at a time. Leave about 1 GB of
-memory free for it. The image is about 2 GB and x86-64 only, because Google Chrome for Linux is.
+memory free for it, or 2.5 GB with a thousand listings or more: the page keeps all of them. The image is about 2 GB and x86-64 only, because Google Chrome for Linux is.
 
 `TZ` in `.env` sets the browser's time zone. `WORKER_REPLICAS=0` turns the worker off.
 
