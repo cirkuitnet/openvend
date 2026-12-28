@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
+import 'package:flutter/services.dart' show appBuildName, appBuildNumber;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/open_vend_api.dart';
@@ -14,8 +15,13 @@ export '../api/open_vend_api.dart';
 /// Replaced in tests. Null: dio's own.
 final httpAdapterProvider = Provider<HttpClientAdapter?>((_) => null);
 
+/// For the server's log. Browsers say what they are themselves.
+final _appVersion = kIsWeb ? null : 'OpenVend/$appBuildName+$appBuildNumber (${defaultTargetPlatform.name})';
+
 Dio _newDio(Ref ref, String url) {
-  final dio = Dio(BaseOptions(baseUrl: url, connectTimeout: const Duration(seconds: 15)));
+  final dio = Dio(
+    BaseOptions(baseUrl: url, connectTimeout: const Duration(seconds: 15), headers: {'User-Agent': ?_appVersion}),
+  );
   if (ref.read(httpAdapterProvider) case final adapter?) dio.httpClientAdapter = adapter;
   return dio;
 }

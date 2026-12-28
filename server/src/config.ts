@@ -12,6 +12,8 @@ const EnvSchema = z.object({
    */
   OPENVEND_MODE: z.enum(['normal', 'dev']).default('normal'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  /** Where to keep the log of the last two weeks as well. Unset: it only goes to the container's output. */
+  LOG_DIR: z.string().optional(),
   HOST: z.string().default('0.0.0.0'),
   PORT: z.coerce.number().int().positive().default(8080),
   /** Base URL the browser uses to reach this server, e.g. https://openvend.example.com. */

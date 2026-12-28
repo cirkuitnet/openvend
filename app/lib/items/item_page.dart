@@ -68,7 +68,7 @@ class _ItemView extends ConsumerWidget {
     showMessage(context, switch ((result.itemSoldOut, result.delistJobs)) {
       (false, _) => 'Sale recorded.',
       (true, 0) => 'Marked sold.',
-      (true, final n) => 'Marked sold. Taking down ${plural(n, 'other listing')}.',
+      (true, final n) => 'Marked sold. Taking down ${plural(n, 'listing')}.',
     });
   }
 

@@ -211,6 +211,8 @@ export interface ListingTable {
   delist_requested_at: Timestamp | null;
   /** Came down, or may have, at OpenVend's doing or request. Null once seen live again. */
   taken_down_at: Timestamp | null;
+  /** Someone said it sold here, and the marketplace hasn't shown it as sold since. */
+  told_sale_id: string | null;
   /** Browser marketplaces: when the listing's own page was read, last tried, and how often. */
   details_read_at: Timestamp | null;
   details_tried_at: Timestamp | null;

@@ -40,7 +40,7 @@ COPY --from=build /app/packages/contract/dist packages/contract/dist
 COPY --from=build /app/server/package.json server/
 COPY --from=build /app/server/dist server/dist
 COPY --from=web /app/build/web web
-RUN mkdir -p /data/uploads /data/worker && chown node:node /data/uploads /data/worker
+RUN mkdir -p /data/uploads /data/worker /data/logs && chown node:node /data/uploads /data/worker /data/logs
 USER node
 WORKDIR /app/server
 EXPOSE 8080

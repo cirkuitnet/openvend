@@ -189,6 +189,8 @@ export class Importer {
         last_seen_at: new Date(),
         // Up again, so a "sold" from here on is a sale.
         ...(ext.status === 'active' ? { taken_down_at: null } : {}),
+        // Settled below, from `prev`. A sale after this one is another.
+        ...(ext.status === 'sold' ? { told_sale_id: null } : {}),
         updated_at: new Date(),
         ...(ext.quantity !== undefined && ext.status === prev.status ? { quantity: ext.quantity } : {}),
         ...(ext.listedAt ? { listed_at: ext.listedAt } : {}),

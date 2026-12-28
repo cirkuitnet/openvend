@@ -56,7 +56,7 @@ class _SoldDialogState extends ConsumerState<SoldDialog> {
             isExpanded: true,
             decoration: const InputDecoration(
               labelText: 'Where it sold',
-              suffixIcon: InfoTip('Once none are left, OpenVend takes down the other listings.'),
+              suffixIcon: InfoTip('Once none are left, OpenVend takes the item down everywhere.'),
             ),
             items: [
               const DropdownMenuItem(value: null, child: Text('Somewhere else, or in person')),

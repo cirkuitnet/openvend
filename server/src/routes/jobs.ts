@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Services } from '../app.js';
 import { HttpError, requireUser } from '../http/auth.js';
 import { AlertDto, IdParams, JobDto, JobStatusDto, Paging, toAlertDto, toJobDto } from '../http/dto.js';
-import { STILL_AN_ALERT } from '../inventory/alerts.js';
+import { STILL_AN_ALERT, resolveAlerts } from '../inventory/alerts.js';
 import { NotFoundError } from '../inventory/service.js';
 
 export const jobRoutes =
@@ -60,8 +60,27 @@ export const jobRoutes =
           }
           await posting.forgetFailures([failed.item_id], failed.account_id);
         }
+        if (failed?.type === 'delist' && failed.listing_id) {
+          const about = await db
+            .selectFrom('listing')
+            .innerJoin('item', 'item.id', 'listing.item_id')
+            .select(['item.status', 'item.quantity', 'listing.told_sale_id'])
+            .where('listing.id', '=', failed.listing_id)
+            .executeTakeFirst();
+          if (failed.payload.reason === 'sold_elsewhere' && about?.status === 'active' && about.quantity > 0 && !about.told_sale_id) {
+            throw new HttpError(409, 'The item is for sale again, so its listing stays up.');
+          }
+          // A newer sale asked for the same.
+          const waiting = await queue.hurry(`delist:${failed.listing_id}`);
+          if (waiting && waiting.id !== failed.id) {
+            await resolveAlerts(db, { kinds: ['delist_failed'], listingId: failed.listing_id });
+            return toJobDto(waiting);
+          }
+        }
         const j = await queue.retry(req.params.id);
         if (!j) throw new HttpError(409, 'Only failed or cancelled jobs can be retried');
+        // If it fails again, there is a new alert.
+        if (j.type === 'delist' && j.listing_id) await resolveAlerts(db, { kinds: ['delist_failed'], listingId: j.listing_id });
         return toJobDto(j);
       },
     );

@@ -147,3 +147,162 @@ it('counts and renews what is old enough, within the day', async () => {
   const waits = await t.db.selectFrom('listing').select('external_id').where('renew_requested_at', 'is not', null).where('status', '=', 'active').orderBy('external_id').execute();
   expect(waits.map((l) => l.external_id)).toEqual(['F1', 'F2', 'F3']);
 });
+
+const soldOnFacebook = async (externalId: string, source: 'worker' | 'api' = 'worker') =>
+  t.db.transaction().execute(async (trx) =>
+    s.inventory.applyStatusUpdate(trx, await trx.selectFrom('listing').selectAll().where('external_id', '=', externalId).executeTakeFirstOrThrow(), 'sold', source),
+  );
+const delists = () => t.db.selectFrom('job').selectAll().where('type', '=', 'delist').execute();
+const row = (id: string) => t.db.selectFrom('listing').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
+
+it('marks a listing sold on Facebook too when someone says it sold there', async () => {
+  await seedWorker(s);
+  const id = await item();
+  const l = await listing(id, facebook, 'facebook', 'F1');
+  expect(await call('POST', `/items/${id}/sold`, { listingId: l.id, priceCents: 2000 })).toEqual({ itemSoldOut: true, delistJobs: 1 });
+  const [job] = await delists();
+  expect(job).toMatchObject({ listing_id: l.id, status: 'queued' });
+  expect(await row(l.id)).toMatchObject({ status: 'active', delist_requested_at: expect.any(Date) });
+  // The sale is known as one on Facebook, and there is nowhere else to look.
+  expect(await waiting()).toMatchObject([{ marketplace: 'facebook', priceCents: 2000, elsewhere: [] }]);
+
+  await t.db.transaction().execute((trx) => s.inventory.applyDelistResult(trx, l.id, { outcome: 'ended' }, job!));
+  expect(await row(l.id)).toMatchObject({ status: 'sold', delist_requested_at: null });
+  await soldOnFacebook('F1');
+  expect(await waiting()).toHaveLength(1);
+  expect(await t.db.selectFrom('alert').select('kind').execute()).toEqual([]);
+});
+
+it('counts one sale when the seller marked it on Facebook first', async () => {
+  await seedWorker(s);
+  const id = await item();
+  const l = await listing(id, facebook, 'facebook', 'F1');
+  await call('POST', `/items/${id}/sold`, { listingId: l.id });
+  // A sales check reads it before the job had its turn.
+  expect(await soldOnFacebook('F1')).toBe(false);
+  expect(await row(l.id)).toMatchObject({ status: 'sold', delist_requested_at: null });
+  expect((await delists()).map((j) => j.status)).toEqual(['cancelled']);
+
+  // Or the job finds it so.
+  const second = await item();
+  const m = await listing(second, facebook, 'facebook', 'F2');
+  await call('POST', `/items/${second}/sold`, { listingId: m.id });
+  const job = (await delists()).find((j) => j.listing_id === m.id)!;
+  await t.db.transaction().execute((trx) => s.inventory.applyDelistResult(trx, m.id, { outcome: 'sold' }, job));
+  expect((await row(m.id)).status).toBe('sold');
+  expect(await waiting()).toHaveLength(2);
+  expect(await t.db.selectFrom('alert').select('kind').execute()).toEqual([]);
+});
+
+it('leaves Facebook alone while some are left, or when switched off, and still counts one sale', async () => {
+  await seedWorker(s);
+  const three = await item({ quantity: 3 });
+  const l = await listing(three, facebook, 'facebook', 'F1', { quantity: 3 });
+  expect(await call('POST', `/items/${three}/sold`, { listingId: l.id })).toEqual({ itemSoldOut: false, delistJobs: 0 });
+  await t.db.updateTable('marketplace_account').set({ settings: JSON.stringify({ takeDown: false }) }).where('id', '=', facebook).execute();
+  const one = await item();
+  const m = await listing(one, facebook, 'facebook', 'F2');
+  expect((await call('POST', `/items/${one}/sold`, { listingId: m.id })).delistJobs).toBe(0);
+  expect(await delists()).toEqual([]);
+  // An import reads it as still up, and later as sold.
+  await t.db.updateTable('listing').set({ status: 'active' }).where('id', '=', m.id).execute();
+  await soldOnFacebook('F2');
+  expect(await waiting()).toHaveLength(2);
+});
+
+it('takes the sale back before Facebook was touched', async () => {
+  await seedWorker(s);
+  const id = await item();
+  const l = await listing(id, facebook, 'facebook', 'F1');
+  await call('POST', `/items/${id}/sold`, { listingId: l.id });
+  const [sale] = await waiting();
+  await call('POST', `/sales/${sale.id}/cancel`);
+  expect((await delists()).map((j) => j.status)).toEqual(['cancelled']);
+  expect(await row(l.id)).toMatchObject({ status: 'active', quantity: 1, delist_requested_at: null });
+  expect((await call('GET', `/items/${id}`)).status).toBe('active');
+});
+
+it('tries a take-down again, closes its alert, and remembers that it may have worked', async () => {
+  await seedWorker(s);
+  const id = await item();
+  const l = await listing(id, facebook, 'facebook', 'F1');
+  await call('POST', `/items/${id}/sold`, {});
+  const [job] = await delists();
+  const error = { code: 'error', message: 'Lost the page', acted: true };
+  await t.db.updateTable('job').set({ status: 'failed', attempts: 1, error: JSON.stringify(error) }).where('id', '=', job!.id).execute();
+  await t.db.insertInto('alert').values({ kind: 'delist_failed', message: 'x', account_id: facebook, item_id: id, listing_id: l.id, job_id: job!.id }).execute();
+  await call('POST', `/jobs/${job!.id}/retry`);
+  expect((await t.db.selectFrom('alert').selectAll().execute())[0]!.resolved_at).not.toBeNull();
+  const [again] = await delists();
+  expect(again).toMatchObject({ status: 'queued', attempts: 0, priority: 5, error: { acted: true } });
+  await t.db.transaction().execute((trx) => s.inventory.applyDelistResult(trx, l.id, { outcome: 'sold' }, again!));
+  expect((await row(l.id)).status).toBe('ended');
+  expect(await t.db.selectFrom('alert').select('kind').where('resolved_at', 'is', null).execute()).toEqual([]);
+});
+
+it('still counts one sale after the item was archived or restocked', async () => {
+  await seedWorker(s);
+  for (const [i, change] of [{ status: 'archived' }, { status: 'active', quantity: 1 }].entries()) {
+    const id = await item();
+    const l = await listing(id, facebook, 'facebook', `F${i}`);
+    await call('POST', `/items/${id}/sold`, { listingId: l.id });
+    await t.db.updateTable('item').set(change as object).where('id', '=', id).execute();
+    await soldOnFacebook(`F${i}`);
+    expect((await row(l.id)).status).toBe('sold');
+    expect(await call('GET', `/items/${id}`)).toMatchObject(change);
+  }
+  expect(await waiting()).toHaveLength(2);
+  expect(await t.db.selectFrom('alert').select('kind').execute()).toEqual([]);
+});
+
+it('goes on marking it sold there when another sale of the item falls through', async () => {
+  await seedWorker(s);
+  const id = await item({ quantity: 2 });
+  await listing(id, ebay, 'ebay', 'E1', { quantity: 1 });
+  const l = await listing(id, facebook, 'facebook', 'F1');
+  await sell('E1');
+  const [order] = await waiting();
+  await call('POST', `/items/${id}/sold`, { listingId: l.id });
+  await call('POST', `/sales/${order.id}/cancel`);
+  expect((await delists()).map((j) => j.status)).toEqual(['queued']);
+  await soldOnFacebook('F1');
+  expect(await call('GET', `/items/${id}`)).toMatchObject({ status: 'active', quantity: 1 });
+  expect(await waiting()).toHaveLength(1);
+});
+
+it('still notices when the last one sells twice', async () => {
+  await seedWorker(s);
+  const id = await item({ quantity: 2 });
+  await listing(id, ebay, 'ebay', 'E1');
+  const l = await listing(id, facebook, 'facebook', 'F1');
+  await call('POST', `/items/${id}/sold`, { listingId: l.id });
+  await t.db.updateTable('listing').set({ status: 'active' }).where('id', '=', l.id).execute();
+  await sell('E1');
+  expect(await soldOnFacebook('F1')).toBe(true);
+  expect((await t.db.selectFrom('alert').select('kind').execute()).map((a) => a.kind)).toContain('double_sale');
+  expect(await waiting()).toHaveLength(3);
+});
+
+it('lets a listing be when its take-down failed and the sale then fell through', async () => {
+  await seedWorker(s);
+  const id = await item();
+  const l = await listing(id, facebook, 'facebook', 'F1');
+  await call('POST', `/items/${id}/sold`, { listingId: l.id });
+  const [job] = await delists();
+  await t.db.updateTable('job').set({ status: 'failed', attempts: 1, error: JSON.stringify({ code: 'not_found', message: 'x' }) }).where('id', '=', job!.id).execute();
+  await t.db.insertInto('alert').values({ kind: 'delist_failed', message: 'x', account_id: facebook, item_id: id, listing_id: l.id, job_id: job!.id }).execute();
+  const [sale] = await waiting();
+  await call('POST', `/sales/${sale.id}/cancel`);
+  expect(await row(l.id)).toMatchObject({ status: 'active', delist_requested_at: null });
+  expect(await t.db.selectFrom('alert').select('id').where('kind', '=', 'delist_failed').where('resolved_at', 'is', null).execute()).toEqual([]);
+  const refused = await app.inject({ method: 'POST', url: `/api/jobs/${job!.id}/retry`, headers: { authorization: 'Bearer ovs_user' } });
+  expect(refused.statusCode).toBe(409);
+  // A buyer later is a sale.
+  expect(await soldOnFacebook('F1')).toBe(true);
+  expect(await waiting()).toHaveLength(1);
+
+  // Sold again meanwhile: trying the old one again means the new one.
+  await t.db.insertInto('job').values({ type: 'delist', executor: 'worker', account_id: facebook, listing_id: l.id, dedupe_key: `delist:${l.id}` }).execute();
+  const newer = (await delists()).find((j) => j.status === 'queued')!;
+  expect((await call('POST', `/jobs/${job!.id}/retry`)).id).toBe(newer.id);
+});

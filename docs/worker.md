@@ -29,7 +29,7 @@ On a phone you can switch to another app for a login code. The sign-in stays ope
 |---|---|
 | Import listings, detect sales, see which are pending | Yes. Opens "Your listings", scrolls, reads. Clicks nothing. |
 | Copy descriptions, photos and condition | Yes, slowly. Opens each listing once (below). Clicks nothing. |
-| Mark a listing sold when its item sells elsewhere | Yes, unless you switch it off (below). Then an alert asks you to do it. |
+| Mark a listing sold when its item sells elsewhere, or you mark it sold in OpenVend | Yes, unless you switch it off (below). Then an alert asks you to do it. |
 | List items | Off until you switch it on (below). |
 | Renew old listings | When you ask, or by itself once you switch it on (below). |
 | Delete listings, mark them pending | No. |
@@ -95,10 +95,12 @@ elsewhere**. It works, and the switch appears, once the account's worker is new 
 worked on real listings from the list, but from a listing's own page it has only been tested against a
 stand-in for Facebook. Clicking may draw more attention to an account than reading does.
 
+- The same goes for an item you mark sold in OpenVend, also when you pick Facebook as the place it
+  sold. If you marked it there yourself already, nothing is counted twice.
 - The worker opens the listing's own page, clicks, and opens the page again to check.
 - If that page has no such button, it looks for the listing among the first 250 of your list. There it
   leaves the click to you, with an alert, when two unsold listings have the same title.
-- You also get an alert when it can't find the listing, or can't confirm that it worked.
+- You also get an alert when it can't find the listing, or can't confirm that it worked. **Try again** is on the alert.
 - Archiving an item, or choosing **Take down** for one that didn't sell, still raises an alert: the
   listing would wrongly say "sold".
 - If you mark it sold on Facebook yourself after an alert, OpenVend doesn't count that as another sale.

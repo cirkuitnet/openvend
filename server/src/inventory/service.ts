@@ -265,6 +265,11 @@ export class InventoryService {
           .where('item_id', '=', itemId)
           .executeTakeFirst();
         if (!listing) throw new NotFoundError('listing');
+      }
+      // It sold out, but the marketplace doesn't know yet: mark it sold there too.
+      const soldOut = item.quantity <= quantity;
+      const markThere = !!listing && soldOut && (await this.marksSold(trx, listing));
+      if (listing && !markThere) {
         await trx
           .updateTable('listing')
           .set({ status: 'sold', sold_at: soldAt, delist_requested_at: null, updated_at: new Date() })
@@ -288,8 +293,35 @@ export class InventoryService {
         })
         .returning('id')
         .executeTakeFirstOrThrow();
-      return this.applySaleToItem(trx, itemId, quantity, soldAt, listing?.id ?? null, sale.id);
+      if (listing && soldOut && this.registry.get(listing.marketplace)?.executor === 'worker') {
+        await trx.updateTable('listing').set({ told_sale_id: sale.id }).where('id', '=', listing.id).execute();
+      }
+      return this.applySaleToItem(trx, itemId, quantity, soldAt, markThere ? null : (listing?.id ?? null), sale.id);
     });
+  }
+
+  /** Is this still up on a marketplace where OpenVend marks things sold through a browser? */
+  private async marksSold(trx: Database, listing: Listing): Promise<boolean> {
+    if (!(LIVE as readonly string[]).includes(listing.status) || this.registry.get(listing.marketplace)?.executor !== 'worker') return false;
+    const account = await trx.selectFrom('marketplace_account').selectAll().where('id', '=', listing.account_id).executeTakeFirstOrThrow();
+    return !!(await takesDown(trx, this.registry, account, 'sold_elsewhere'));
+  }
+
+  /** The sale someone told us of on this very listing, which the marketplace hasn't shown yet. */
+  private async toldSale(trx: Database, listing: Pick<Listing, 'told_sale_id'> | undefined) {
+    if (!listing?.told_sale_id) return undefined;
+    return trx.selectFrom('sale_event').select('sold_at').where('id', '=', listing.told_sale_id).where('cancelled', '=', false).executeTakeFirst();
+  }
+
+  /** The marketplace shows it as sold now, as someone told us before. No new sale. */
+  private async soldAsTold(trx: Database, listingId: string, soldAt: Date): Promise<void> {
+    await trx
+      .updateTable('listing')
+      .set({ status: 'sold', sold_at: soldAt, delist_requested_at: null, told_sale_id: null, updated_at: new Date() })
+      .where('id', '=', listingId)
+      .execute();
+    await this.callOffTakeDown(trx, listingId);
+    await resolveAlerts(trx, { kinds: ['manual_delist', 'delist_failed'], listingId });
   }
 
   private async applySaleToItem(
@@ -346,6 +378,7 @@ export class InventoryService {
       .executeTakeFirst();
     if (!sale) return nothing;
     const done: CancelOutcome = { ...nothing, cancelled: true };
+    await trx.updateTable('listing').set({ told_sale_id: null }).where('told_sale_id', '=', saleId).execute();
 
     // The listing it sold on: back the quantity out of a multi-quantity listing. A listing that
     // sold out has ended on the marketplace (eBay may relist it by itself, under a new id).
@@ -358,7 +391,7 @@ export class InventoryService {
           .set({ status: 'ended', ended_at: new Date(), sold_at: null, updated_at: new Date() })
           .where('id', '=', soldOn.id)
           .execute();
-      } else if (soldOn?.status === 'active' && soldOn.quantity !== null) {
+      } else if (soldOn?.status === 'active' && soldOn.quantity !== null && !soldOn.delist_requested_at) {
         await trx
           .updateTable('listing')
           .set({ quantity: soldOn.quantity + sale.quantity, updated_at: new Date() })
@@ -405,6 +438,8 @@ export class InventoryService {
         .where('type', '=', 'delist')
         .where('item_id', '=', item.id)
         .where('status', '=', 'queued')
+        // One that sold there all the same still has to be marked so.
+        .where((eb) => eb.not(eb.exists(eb.selectFrom('listing').select('listing.id').whereRef('listing.id', '=', 'job.listing_id').where('told_sale_id', 'is not', null))))
         .returning(['listing_id', 'error'])
         .execute();
       done.delistsCalledOff = pending.length;
@@ -443,6 +478,7 @@ export class InventoryService {
           .where('delist_requested_at', 'is not', null)
           .execute();
       }
+      await this.forgetFailedTakeDowns(trx, item.id);
       const ended = await trx
         .selectFrom('listing')
         .select(['id', 'marketplace', 'title', 'url', 'status'])
@@ -481,6 +517,32 @@ export class InventoryService {
       listingId: sale.listing_id,
     });
     return done;
+  }
+
+  /** The item is for sale again: listings that couldn't be taken down may stay up. */
+  private async forgetFailedTakeDowns(trx: Database, itemId: string): Promise<void> {
+    const failed = await trx
+      .selectFrom('listing')
+      .innerJoin('job', 'job.listing_id', 'listing.id')
+      .distinctOn('listing.id')
+      .select(['listing.id', 'job.status', 'job.error'])
+      .where('listing.item_id', '=', itemId)
+      .where('listing.delist_requested_at', 'is not', null)
+      .where('listing.told_sale_id', 'is', null)
+      .where('job.type', '=', 'delist')
+      .orderBy('listing.id')
+      .orderBy('job.created_at', 'desc')
+      .execute();
+    for (const l of failed) {
+      if (l.status !== 'failed') continue;
+      await trx
+        .updateTable('listing')
+        // It may have come down after all.
+        .set({ delist_requested_at: null, ...(mayHaveActed(l) ? { taken_down_at: new Date() } : {}), updated_at: new Date() })
+        .where('id', '=', l.id)
+        .execute();
+      await resolveAlerts(trx, { kinds: ['delist_failed'], listingId: l.id });
+    }
   }
 
   /**
@@ -588,6 +650,8 @@ export class InventoryService {
 
   async applyDelistResult(trx: Database, listingId: string, result: DelistResult, job: Pick<Job, 'id' | 'error'>): Promise<void> {
     const now = new Date();
+    const told = await this.toldSale(trx, await trx.selectFrom('listing').select('told_sale_id').where('id', '=', listingId).executeTakeFirst());
+    if (told) return this.soldAsTold(trx, listingId, told.sold_at);
     // Sold because an earlier try got that far before it failed: that is what was wanted.
     if (result.outcome === 'sold' && !mayHaveActed(job)) {
       const l = await trx
@@ -628,6 +692,11 @@ export class InventoryService {
   ): Promise<boolean> {
     if (listing.status === status) return false;
     if (status === 'sold') {
+      const told = source === 'worker' ? await this.toldSale(trx, listing) : undefined;
+      if (told) {
+        await this.soldAsTold(trx, listing.id, told.sold_at);
+        return false;
+      }
       // Marketplaces with orders report sales as such; there, "sold" always means it.
       const job = source === 'worker' ? await this.waitingTakeDown(trx, listing.id) : undefined;
       const ours = job ? mayHaveActed(job) : !!(listing.delist_requested_at ?? listing.taken_down_at);

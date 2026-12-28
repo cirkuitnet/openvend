@@ -3,7 +3,7 @@ import multipart from '@fastify/multipart';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import websocket from '@fastify/websocket';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, LogController } from 'fastify';
 import {
   type ZodTypeProvider,
   hasZodFastifySchemaValidationErrors,
@@ -36,6 +36,7 @@ import { Scheduler } from './jobs/scheduler.js';
 import { JobService } from './jobs/service.js';
 import { SignInHub } from './live/hub.js';
 import { Sealer } from './lib/crypto.js';
+import { LogFiles } from './lib/log-files.js';
 import { LoginProviders } from './login/provider.js';
 import { EbayAdapter, ebayDescriptor } from './marketplaces/ebay/adapter.js';
 import { FACEBOOK_CATEGORY_NAMES } from './marketplaces/facebook/categories.js';
@@ -151,7 +152,9 @@ export async function buildApp(services: Services): Promise<{
 }> {
   const { config } = services;
   const app = Fastify({
-    logger: config.LOG_LEVEL === 'silent' ? false : { level: config.LOG_LEVEL },
+    logger: config.LOG_LEVEL === 'silent' ? false : { level: config.LOG_LEVEL, ...(config.LOG_DIR ? { stream: new LogFiles(config.LOG_DIR) } : {}) },
+    // One line per request instead, below.
+    logController: new LogController({ disableRequestLogging: true }),
     trustProxy: config.TRUSTED_PROXIES,
     bodyLimit: 5 * 1024 * 1024,
   }).withTypeProvider<ZodTypeProvider>();
@@ -162,6 +165,24 @@ export async function buildApp(services: Services): Promise<{
   app.decorateRequest('user', null);
   app.decorateRequest('worker', null);
   app.decorateRequest('account', null);
+
+  app.addHook('onResponse', async (req, reply) => {
+    // Asked all day long, and nothing came of it.
+    const idle = (req.url === '/api/health' && reply.statusCode === 200) || (req.url === '/api/worker/jobs/claim' && reply.statusCode === 204);
+    req.log[idle ? 'debug' : 'info'](
+      {
+        method: req.method,
+        // Without the query: it can hold sign-in codes and what someone searched for.
+        path: req.url.split('?')[0],
+        status: reply.statusCode,
+        ms: Math.round(reply.elapsedTime),
+        ip: req.ip,
+        app: req.headers['user-agent']?.slice(0, 200),
+        ...(req.user ? { user: { id: req.user.id, name: req.user.name } } : {}),
+      },
+      'request',
+    );
+  });
 
   app.setErrorHandler((error, req, reply) => {
     const err = error as Error & { statusCode?: number; code?: string };

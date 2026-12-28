@@ -18,6 +18,8 @@ project, control the data in it. The project operates no service and receives no
 - **Checks of your photos:** whether each one is dark or blurry, and a short code that recognises
   the same picture. Both are worked out on your server.
 - **Users of the server:** email, name, password hash, session tokens.
+- **A log of the last two weeks:** each request with its time, path, network address, user and
+  app version, and errors. Not what was searched for, sent or answered.
 
 ## What it does not store
 

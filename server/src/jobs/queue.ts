@@ -335,6 +335,19 @@ export class JobQueue {
     return Number(rows[0]!.today) >= perDay || Number(rows[0]!.recent) > 0;
   }
 
+  /** Someone asks for what is still to be done: it goes before the scheduled work. Null: there is no such job. */
+  async hurry(dedupeKey: string): Promise<Job | null> {
+    return (
+      (await this.db
+        .updateTable('job')
+        .set({ priority: sql<number>`greatest(priority, ${ASKED_FOR}::int)` })
+        .where('dedupe_key', '=', dedupeKey)
+        .where('status', 'in', ['queued', 'running'])
+        .returningAll()
+        .executeTakeFirst()) ?? null
+    );
+  }
+
   async cancel(jobId: string): Promise<Job | null> {
     return (
       (await this.db
@@ -349,7 +362,10 @@ export class JobQueue {
     );
   }
 
-  /** Put a failed or cancelled job back in the queue with a fresh attempt budget. */
+  /**
+   * Put a failed or cancelled job back in the queue with a fresh attempt budget. A take-down remembers
+   * that it may have worked, so that "sold" isn't taken for a buyer, and doesn't wait for the quiet hours to end.
+   */
   async retry(jobId: string): Promise<Job | null> {
     return (
       (await this.db
@@ -359,7 +375,8 @@ export class JobQueue {
           attempts: 0,
           run_after: new Date(),
           finished_at: null,
-          error: null,
+          error: sql`CASE WHEN type = 'delist' AND (error->>'acted')::boolean THEN ${json({ acted: true })}::jsonb END`,
+          priority: sql<number>`CASE WHEN type = 'delist' THEN greatest(priority, ${ASKED_FOR}::int) ELSE priority END`,
           updated_at: new Date(),
         })
         .where('id', '=', jobId)

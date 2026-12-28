@@ -53,6 +53,11 @@ class _AlertCard extends ConsumerWidget {
   const _AlertCard({super.key, required this.alert});
   final Alert alert;
 
+  void _refresh(WidgetRef ref) => ref
+    ..invalidate(alertsProvider)
+    ..invalidate(alertListProvider)
+    ..invalidate(statsProvider);
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final (title, icon, urgency) = describeAlert(alert.kind);
@@ -93,6 +98,18 @@ class _AlertCard extends ConsumerWidget {
                         spacing: 8,
                         runSpacing: 8,
                         children: [
+                          if (alert.kind == 'delist_failed' && alert.jobId != null)
+                            AsyncButton(
+                              label: 'Try again',
+                              kind: ButtonKind.outlined,
+                              onPressed: () async {
+                                await ref.read(apiProvider).jobs.retryJob(id: alert.jobId!);
+                                _refresh(ref);
+                                if (context.mounted) {
+                                  showMessage(context, 'Trying again. You get a new alert if it fails.');
+                                }
+                              },
+                            ),
                           if (destination != null)
                             OutlinedButton(onPressed: () => context.go(destination.$2), child: Text(destination.$1)),
                           AsyncButton(
@@ -101,10 +118,7 @@ class _AlertCard extends ConsumerWidget {
                             kind: ButtonKind.text,
                             onPressed: () async {
                               await ref.read(apiProvider).alerts.resolveAlert(id: alert.id);
-                              ref
-                                ..invalidate(alertsProvider)
-                                ..invalidate(alertListProvider)
-                                ..invalidate(statsProvider);
+                              _refresh(ref);
                             },
                           ),
                         ],

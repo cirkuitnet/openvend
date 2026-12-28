@@ -15,11 +15,14 @@ services:
     environment:
       DATABASE_URL: postgres://openvend:${DB_PASSWORD:?set DB_PASSWORD in .env}@db:5432/openvend
       UPLOAD_DIR: /data/uploads
+      # The last two weeks. `docker compose logs` starts over with every update.
+      LOG_DIR: /data/logs
       WORKER_TOKEN_FILE: /data/worker/token
       # Quiet hours are in this time zone.
       TZ: ${TZ:-America/New_York}
     volumes:
       - uploads:/data/uploads
+      - logs:/data/logs
       - worker-token:/data/worker
     ports:
       # This machine only by default. For access from outside, see docs/remote-access.md.
@@ -89,5 +92,6 @@ services:
 volumes:
   db:
   uploads:
+  logs:
   worker-token:
   worker-profiles:

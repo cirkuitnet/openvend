@@ -200,7 +200,7 @@ class ItemsClient {
     return models.Item.fromJson(response.data as Map<String, Object?>);
   }
 
-  /// Record a sale by hand (in person, an untracked marketplace, or a tracked listing). When the item sells out, every other live listing is queued for delisting.
+  /// Record a sale by hand (in person, an untracked marketplace, or a tracked listing). When the item sells out, every other live listing is queued for delisting. So is the one it sold on, where OpenVend marks things sold through a browser: the marketplace may not know yet.
   Future<models.SoldResult> markItemSold({
     Map<String, Object?> extra = const {},
     CancelToken? cancelToken,

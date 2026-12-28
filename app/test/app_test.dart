@@ -1331,7 +1331,7 @@ void main() {
     await t.tap(find.text('Mark sold').last);
     await t.pumpAndSettle();
     expect(server.sent('POST /api/items/$itemId/sold'), {'quantity': 1, 'priceCents': 6550, 'listingId': null});
-    expect(find.text('Marked sold. Taking down 1 other listing.'), findsOneWidget);
+    expect(find.text('Marked sold. Taking down 1 listing.'), findsOneWidget);
   });
 
   testWidgets('lists ask for small photos', (t) async {
