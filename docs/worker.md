@@ -133,8 +133,8 @@ It is off by default.
 
 Change the pace per account under **Settings**.
 
-**The first import** shows its progress under the account. Facebook doesn't tell OpenVend how many
-listings there are, so enter a rough number to see how far along it is. The page can only be read
+**The first import** shows under the account how many listings it has read so far. Facebook doesn't say
+how many there are, so there is no percentage. The page can only be read
 from the top, so reading it in daily parts means scrolling past the same listings again and again.
 You can still choose that under **Settings → First import** while it is under way. A visit ends after
 90 minutes at the latest. If that wasn't enough, the next one is a day later, and asking for another

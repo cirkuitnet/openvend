@@ -1640,50 +1640,55 @@ void main() {
     });
   });
 
-  testWidgets('a long first import shows how far it is and when it will be done', (t) async {
+  group('a long first import', () {
     final soon = DateTime.now().add(const Duration(minutes: 1)).toUtc();
-    Map<String, Object?> importing(int? estimate) => accountJson({
-      'marketplace': 'facebook',
-      'label': "Robin's Facebook",
-      'listingEstimate': estimate,
-      'importProgress': {
-        'importing': true,
-        'running': false,
-        'scanned': 1240,
-        'listingsPerDay': 500,
-        'nextAt': soon.toIso8601String(),
-        'finishAt': estimate == null ? null : soon.add(const Duration(days: 1)).toIso8601String(),
-        'photosLeft': 480,
-        'photosDoneAt': soon.add(const Duration(hours: 2)).toIso8601String(),
-        'detailsLeft': 0,
-        'detailsRead': 0,
-        'detailsDoneAt': null,
-        'detailsRunning': false,
-      },
-    });
-    server
-      ..on('GET /api/accounts', [importing(null)])
+    void importing({required bool running}) => server
+      ..on('GET /api/accounts', [
+        accountJson({
+          'marketplace': 'facebook',
+          'label': "Robin's Facebook",
+          'importProgress': {
+            'importing': true,
+            'running': running,
+            'scanned': 1240,
+            'listingsPerDay': 500,
+            'nextAt': running ? null : soon.toIso8601String(),
+            'finishAt': null,
+            'photosLeft': 480,
+            'photosDoneAt': soon.add(const Duration(hours: 2)).toIso8601String(),
+            'detailsLeft': 0,
+            'detailsRead': 0,
+            'detailsDoneAt': null,
+            'detailsRunning': false,
+          },
+        }),
+      ])
       ..on('GET /api/workers', <Object?>[]);
-    await t.pumpApp(server);
-    await t.tap(find.text('Marketplaces'));
-    await t.pumpAndSettle();
-    expect(find.text('First import: 1,240 listings read'), findsOneWidget);
-    expect(find.text('480 photos left to download, ready in about 2 hours'), findsOneWidget);
-    expect(find.text('Import listings'), findsNothing);
-    expect(find.byType(LinearProgressIndicator), findsNothing);
 
-    await t.tap(find.text('Add a total to see how far it is'));
-    await t.pumpAndSettle();
-    await enter(t, 'Listings on Facebook', '3,000');
-    server
-      ..on('PATCH /api/accounts/$accountId', importing(3000))
-      ..on('GET /api/accounts', [importing(3000)]);
-    await t.tap(find.text('Save'));
-    await t.pumpAndSettle();
-    expect(server.sent('PATCH /api/accounts/$accountId'), {'listingEstimate': 3000});
-    expect(find.text('First import: 1,240 of about 3,000 listings read'), findsOneWidget);
-    expect(t.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, closeTo(0.413, 0.001));
-    expect(find.text('Done tomorrow, up to 500 more a day, next any minute'), findsOneWidget);
+    testWidgets('shows how far it is, without asking for a total', (t) async {
+      importing(running: false);
+      await t.pumpApp(server);
+      await t.tap(find.text('Marketplaces'));
+      await t.pumpAndSettle();
+      expect(find.text('First import: 1,240 listings read so far'), findsOneWidget);
+      expect(find.text('Up to 500 more a day, next any minute'), findsOneWidget);
+      expect(find.text('480 photos left to download, ready in about 2 hours'), findsOneWidget);
+      expect(find.text('Import listings'), findsNothing);
+      expect(find.textContaining('total'), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+    });
+
+    testWidgets('moves while it reads', (t) async {
+      importing(running: true);
+      await t.pumpApp(server);
+      await t.tap(find.text('Marketplaces'));
+      // The bar keeps moving, so the page never settles.
+      for (var i = 0; i < 5; i++) {
+        await t.pump(const Duration(milliseconds: 300));
+      }
+      expect(find.text('Reading now, up to 500 more a day'), findsOneWidget);
+      expect(t.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, isNull);
+    });
   });
 
   testWidgets('a phone gets the bottom bar, and only admins see users and workers', (t) async {

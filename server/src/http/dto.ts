@@ -353,7 +353,7 @@ export const AccountDto = z.object({
   settings: z.record(z.string(), z.unknown()),
   salesCheckedUntil: nullableDate,
   lastImportAt: nullableDate,
-  /** About how many listings the account has, as told by a person. */
+  /** How many listings a person said there are. The app no longer asks; versions before 2026-12-28 need the field. */
   listingEstimate: z.number().int().nullable(),
   /** The first import on a marketplace that is read slowly. Null when there is none, or it is done. */
   importProgress: ImportProgressDto.nullable(),
