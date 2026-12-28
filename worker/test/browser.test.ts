@@ -597,7 +597,7 @@ it('turns passkeys down at once, so the page can offer something else', async ()
     const { port } = server.address() as AddressInfo;
     res.setHeader('content-type', 'text/html');
     if (req.url === '/') return res.end(`<script>location = 'http://localhost:${port}/ask'</script>`);
-    res.end(`<title>asking</title><script>
+    res.end(`<title>asking</title><h1>Use your passkey</h1><script>
       const challenge = new Uint8Array(32);
       const outcome = (p) => p.then(() => 'worked', (e) => e.name);
       (async () => {
@@ -624,11 +624,13 @@ it('turns passkeys down at once, so the page can offer something else', async ()
       return null;
     },
   };
-  const signIn: LiveSignIn = new LiveSignIn(stub, { live() {}, notice() {}, field() {}, picture: () => signIn.ack() }, null, { width: 900, height: 640 });
+  const notices: (string | null)[] = [];
+  const signIn: LiveSignIn = new LiveSignIn(stub, { live() {}, notice: (m) => notices.push(m), field() {}, picture: () => signIn.ack() }, null, { width: 900, height: 640 });
   const giveUp = setTimeout(() => signIn.abort(), 12_000);
   const user = await browsers.use(randomUUID(), (c) => signIn.run(c));
   clearTimeout(giveUp);
   server.closeAllConnections();
   server.close();
+  expect(notices).toEqual([expect.stringContaining('Try another way')]);
   expect({ user, last: titles.at(-1) }).toEqual({ user: '1', last: 'NotAllowedError NotAllowedError' });
 });

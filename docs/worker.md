@@ -15,7 +15,7 @@ If Facebook signs you out later, the account shows **Sign in again**. If it want
 check, the account pauses and shows **Open Facebook**. Both open the same window.
 
 Passkeys don't work in that browser: they stay on your own devices. If Facebook asks for one, choose
-**Try another way** and use a code.
+**Try another way** and use a code. The window says so when Facebook asks.
 
 To paste, press Ctrl+V (Cmd+V on a Mac) or right-click the page. On a phone, use the **Paste** button or press
 long on the page. In the phone apps the keyboard opens when you tap a field, and can offer saved passwords and

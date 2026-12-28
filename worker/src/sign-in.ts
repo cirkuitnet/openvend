@@ -9,6 +9,8 @@ const CHECK_MS = 1000;
 const SETTLED = 3;
 /** Some pages take a moment to put the cursor in the field that was clicked. */
 const CLICK_MS = 2000;
+/** Short: on a phone it takes room from the page. */
+const NO_PASSKEYS = "Passkeys don't work here. Choose “Try another way” on the page and use a code.";
 /** A page that is loading or stuck doesn't answer. */
 const LOOK_MS = 1000;
 
@@ -36,6 +38,7 @@ export class LiveSignIn {
   private clickedAt = 0;
   private clicks = 0;
   private looking = false;
+  private notice: string | null = null;
   private lookAgain = false;
   private readonly aborted = new AbortController();
 
@@ -72,12 +75,13 @@ export class LiveSignIn {
     while (!this.signal.aborted) {
       await new Promise((r) => setTimeout(r, CHECK_MS));
       void this.look();
+      void this.explainPasskeys();
       const now = await this.adapter.signedInUser({ context, page: this.page });
       agreed = now && now === user ? agreed + 1 : 0;
       user = now;
       if (!user || agreed < SETTLED - 1) continue;
       if (!this.expectedUser || user === this.expectedUser) return user;
-      this.events.notice(
+      this.tell(
         "That's a different user than the one this account belongs to, so OpenVend signed it out here. To add that user, close this and connect it as a new account.",
       );
       await context.clearCookies();
@@ -135,6 +139,23 @@ export class LiveSignIn {
   refresh(): void {
     this.field = undefined;
     this.do(() => this.stream());
+  }
+
+  private tell(notice: string | null): void {
+    if (notice === this.notice) return;
+    this.notice = notice;
+    this.events.notice(notice);
+  }
+
+  /** The button for a passkey seems to do nothing here (see declinePasskeys), so say what to do instead. */
+  private async explainPasskeys(): Promise<void> {
+    if (this.notice && this.notice !== NO_PASSKEYS) return;
+    // Not next to a password field: there the password is the other way.
+    const asks = await answer(
+      this.page.evaluate(() => /passkey/i.test(document.body?.innerText ?? '') && !document.querySelector('input[type=password]')),
+    );
+    if (asks === undefined || this.signal.aborted || (this.notice && this.notice !== NO_PASSKEYS)) return;
+    this.tell(asks ? NO_PASSKEYS : null);
   }
 
   /** Not in the queue below: a page that is loading must not hold up the input. */
@@ -224,9 +245,7 @@ async function focusedField(page: Page): Promise<LiveField | null | undefined> {
 }
 
 async function fieldIn(frame: Frame): Promise<LiveField | 'frame' | null | undefined> {
-  let timer: NodeJS.Timeout | undefined;
-  const tooLong = new Promise<undefined>((r) => (timer = setTimeout(r, LOOK_MS, undefined)));
-  const found = frame.evaluate((): LiveField | 'frame' | null => {
+  return answer(frame.evaluate((): LiveField | 'frame' | null => {
     if (!document.hasFocus()) return null;
     let el = document.activeElement;
     while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
@@ -241,7 +260,13 @@ async function fieldIn(frame: Frame): Promise<LiveField | 'frame' | null | undef
     if (type === 'email' || fills.includes('username') || fills.includes('email')) return 'username';
     if (type === 'number' || type === 'tel' || inputMode === 'numeric' || inputMode === 'tel') return 'number';
     return el.form?.querySelector('input[type=password]') ? 'username' : 'text';
-  });
+  }));
+}
+
+/** What the page says, or undefined when it is loading, stuck or gone. */
+async function answer<T>(found: Promise<T>): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const tooLong = new Promise<undefined>((r) => (timer = setTimeout(r, LOOK_MS, undefined)));
   try {
     return await Promise.race([found, tooLong]);
   } catch {
