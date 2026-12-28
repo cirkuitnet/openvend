@@ -53,6 +53,7 @@ export class MarketplaceRegistry {
   private readonly descriptors = new Map<string, MarketplaceDescriptor>();
   private readonly adapters = new Map<string, ServerAdapter>();
   private readonly forms = new Map<string, ListingForm>();
+  private readonly categoryNames = new Map<string, Readonly<Record<string, string>>>();
   private readonly unavailable: { descriptor: MarketplaceDescriptor; setup: ServerSetup }[] = [];
 
   registerServerAdapter<Ctx>(adapter: ServerAdapter<Ctx>): this {
@@ -62,9 +63,15 @@ export class MarketplaceRegistry {
     return this;
   }
 
-  registerWorkerMarketplace(descriptor: MarketplaceDescriptor & { executor: 'worker' }, form?: ListingForm): this {
+  /** `categoryNames`: by the marketplace's own ids, where its pages give only those. */
+  registerWorkerMarketplace(
+    descriptor: MarketplaceDescriptor & { executor: 'worker' },
+    form?: ListingForm,
+    categoryNames?: Readonly<Record<string, string>>,
+  ): this {
     this.descriptors.set(descriptor.id, descriptor);
     if (form) this.forms.set(descriptor.id, form);
+    if (categoryNames) this.categoryNames.set(descriptor.id, categoryNames);
     return this;
   }
 
@@ -88,6 +95,10 @@ export class MarketplaceRegistry {
 
   serverAdapter(id: string): ServerAdapter | undefined {
     return this.adapters.get(id);
+  }
+
+  categoryName(id: string, categoryId: string | undefined): string | undefined {
+    return categoryId === undefined ? undefined : this.categoryNames.get(id)?.[categoryId];
   }
 
   hasForm(id: string): boolean {

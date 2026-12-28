@@ -42,7 +42,8 @@ risk is yours to weigh.
 
 "Your listings" shows only titles, prices and covers. Once the first import has read
 that list, OpenVend opens each unsold listing once and copies its description, all its photos, its
-condition, and its category, brand and size where Facebook has them.
+condition, and its category, brand and size where Facebook has them. An item in "Miscellaneous" gets no
+category.
 
 - It fills in what is empty on the item. What someone wrote stays. Photos are added only while
   the item has none, or just the cover from the import.

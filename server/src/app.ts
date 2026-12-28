@@ -38,6 +38,7 @@ import { SignInHub } from './live/hub.js';
 import { Sealer } from './lib/crypto.js';
 import { LoginProviders } from './login/provider.js';
 import { EbayAdapter, ebayDescriptor } from './marketplaces/ebay/adapter.js';
+import { FACEBOOK_CATEGORY_NAMES } from './marketplaces/facebook/categories.js';
 import { facebookForm } from './marketplaces/facebook/listing.js';
 import { MarketplaceRegistry, facebookDescriptor } from './marketplaces/registry.js';
 import { accountRoutes } from './routes/accounts.js';
@@ -105,7 +106,7 @@ export function createServices(
   const ebay = config.ebay ? new EbayAdapter({ config: config.ebay, db, sealer, photos, fetch: fetchImpl }) : null;
   if (ebay) registry.registerServerAdapter(ebay);
   else registry.registerUnavailable(ebayDescriptor, EBAY_SETUP);
-  registry.registerWorkerMarketplace(facebookDescriptor, facebookForm);
+  registry.registerWorkerMarketplace(facebookDescriptor, facebookForm, FACEBOOK_CATEGORY_NAMES);
   const inventory = new InventoryService(db, queue, registry);
   const importer = new Importer(inventory);
   const details = new DetailsService(db, queue, registry, inventory);

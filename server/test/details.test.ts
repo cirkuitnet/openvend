@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import type { Services } from '../src/app.js';
+import { up as fillCategoryNames } from '../src/db/migrations/0025_category_names.js';
 import { hashToken } from '../src/lib/crypto.js';
 import { detailsDoneAt, detailsEveryMs, detailsToday } from '../src/jobs/pacing.js';
 import type { Scheduler } from '../src/jobs/scheduler.js';
@@ -166,6 +167,25 @@ it('opening listings never holds back a take-down', async () => {
   await claim('delist');
   await s.inventory.recordManualSale((await listing('L0')).item_id!, {});
   expect((await claim('delist')).status).toBe(200);
+});
+
+it("puts Facebook's category number into words", async () => {
+  await visit();
+  await list(['A', 'B', 'C', 'D']);
+  await t.db.updateTable('item').set({ category: 'Mine' }).where('id', '=', (await listing('B')).item_id!).execute();
+  await scheduler.tick();
+  const toys = { categoryId: '606456512821491' };
+  await finish(await visit(), { details: [details('A', toys), details('B', toys), details('C', { categoryId: '1' }), details('D', { ...toys, category: 'Lego' })] });
+  const categories = async () => Object.fromEntries(await Promise.all(['A', 'B', 'C', 'D'].map(async (id) => [id, (await itemOf(id)).category])));
+  expect(await categories()).toEqual({ A: 'Toys & Games', B: 'Mine', C: null, D: 'Lego' });
+
+  // Listings read before the names were known.
+  await t.db.updateTable('item').set({ category: null }).where('id', '=', (await listing('A')).item_id!).execute();
+  const { category: _, ...data } = (await listing('A')).data;
+  await t.db.updateTable('listing').set({ data: JSON.stringify(data) }).where('external_id', '=', 'A').execute();
+  await fillCategoryNames(t.db as never);
+  expect(await categories()).toEqual({ A: 'Toys & Games', B: 'Mine', C: null, D: 'Lego' });
+  expect((await listing('A')).data).toMatchObject({ category: 'Toys & Games', extra: toys });
 });
 
 it('fills in what is empty and leaves alone what someone wrote', async () => {
