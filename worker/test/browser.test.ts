@@ -42,6 +42,7 @@ beforeEach(() => {
   fb.filters = true;
   fb.onSold = fb.onRenew = null;
   fb.itemButton = true;
+  fb.buttonAfterMs = 0;
   fb.renewed.length = fb.relisted.length = 0;
   fb.sellingPage = null;
   fb.details = {};
@@ -458,6 +459,19 @@ describe('an account with many listings', () => {
         fb.details['9'] = '/marketplace/item/8/';
         expect(await delist('9')).toMatchObject({ outcome: 'ended' });
         expect(fb.clicked).toEqual(['5', '9']);
+      });
+
+      it('waits for a button that comes late', async () => {
+        own('300');
+        fb.buttonAfterMs = 350;
+        expect(await delist('300', {}, 100)).toMatchObject({ outcome: 'ended' });
+        expect(fb.clicked).toEqual(['300']);
+        expect(fb.asked).toEqual([]);
+      });
+
+      it('says so when the listing is gone', async () => {
+        await expect(delist('300', {}, 100)).rejects.toMatchObject({ code: 'not_found', message: expect.stringContaining("isn't available any more") });
+        expect(fb.clicked).toEqual([]);
       });
 
       it("doesn't take the click for proof, and looks at the list when the page won't say", async () => {

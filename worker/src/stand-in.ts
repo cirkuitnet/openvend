@@ -50,6 +50,8 @@ export interface FakeFacebook {
   details: Record<string, Record<string, unknown> | string>;
   /** Whether those pages have the button to mark the listing sold, or available again. */
   itemButton: boolean;
+  /** How long its buttons take to appear. */
+  buttonAfterMs: number;
   /** Ids of the listing pages that were opened. */
   opened: string[];
   /** The form for a new listing. */
@@ -231,7 +233,7 @@ export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFa
     const all = kept(status);
     return { nodes: all.slice(from, from + fb.pageSize), ...(fb.saysMore ? { page_info: { has_next_page: from + fb.pageSize < all.length || (!!status && status === fb.stuck) } } : {}) };
   };
-  const fb: Omit<FakeFacebook, 'origin' | 'close'> = { posted: [], listings: [], emptyText: true, user: '1000123', pageSize: 20, scrollsInside: false, saysMore: false, active: undefined, inactive: [], stuck: null, filters: true, onMore: null, onSold: null, onRenew: null, renewed: [], relisted: [], clicked: [], answers: [], sellingPage: null, details: {}, itemButton: true, opened: [], published: [], form: newForm(), asked: [], onChange: null, onReset: null };
+  const fb: Omit<FakeFacebook, 'origin' | 'close'> = { posted: [], listings: [], emptyText: true, user: '1000123', pageSize: 20, scrollsInside: false, saysMore: false, active: undefined, inactive: [], stuck: null, filters: true, onMore: null, onSold: null, onRenew: null, renewed: [], relisted: [], clicked: [], answers: [], sellingPage: null, details: {}, itemButton: true, buttonAfterMs: 0, opened: [], published: [], form: newForm(), asked: [], onChange: null, onReset: null };
   const server: Server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://x');
     const signedIn = /xs=/.test(req.headers.cookie ?? '');
@@ -318,6 +320,10 @@ export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFa
          <script>
            ${ASK_WHERE_IT_SOLD}
            const sell = document.getElementById('sell');
+           if (sell && ${fb.buttonAfterMs}) {
+             sell.hidden = true;
+             setTimeout(() => (sell.hidden = false), ${fb.buttonAfterMs});
+           }
            if (sell) sell.onclick = async () => { await post({ sold: '${item}' }); ask(); };
          </script>
          <script type="application/json">${JSON.stringify({ data: { target: { id: item, ...rest }, related: [other] } })}</script>

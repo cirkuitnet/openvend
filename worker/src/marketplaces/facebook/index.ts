@@ -283,9 +283,9 @@ export class FacebookAdapter implements BrowserAdapter {
     await this.open(page, '/');
     await this.pause(3, 7, signal);
     await this.check(ctx);
-    const { state, button } = await this.ownPage(ctx, externalId);
+    const { state, button, gone } = await this.ownPage(ctx, externalId);
     if (state === 'sold') return ALREADY_SOLD;
-    if (state !== 'unsold') return this.delistFromList(ctx, payload);
+    if (state !== 'unsold') return this.delistFromList(ctx, payload, gone);
 
     await button.scrollIntoViewIfNeeded({ timeout: 10_000 });
     await this.pause(1.5, 3.5, signal);
@@ -306,7 +306,7 @@ export class FacebookAdapter implements BrowserAdapter {
   }
 
   /** Opens a listing's own page, to see whether it is sold. Another page, or one that has changed, is unclear. */
-  private async ownPage(ctx: PageContext, externalId: string): Promise<{ state: 'sold' | 'unsold' | 'unclear'; button: Locator }> {
+  private async ownPage(ctx: PageContext, externalId: string): Promise<{ state: 'sold' | 'unsold' | 'unclear'; button: Locator; gone?: boolean }> {
     const { page, signal } = ctx;
     const button = page.getByRole('button', { name: /^Mark as sold/ });
     const details = new DetailsCollector(externalId);
@@ -322,20 +322,25 @@ export class FacebookAdapter implements BrowserAdapter {
         log('facebook listing page: opened a different one');
         return { state: 'unclear', button };
       }
-      const [unsold, sold] = await Promise.all([button.count(), page.getByRole('button', { name: /^Mark as available/ }).count()]);
+      const available = page.getByRole('button', { name: /^Mark as available/ });
+      const notThere = page.getByText(/(listing|content) isn.t available|listing is no longer available/i);
+      // The buttons may come later than the rest.
+      await button.or(available).or(notThere).first().waitFor({ timeout: Math.max(20_000 * this.pace, 500) }).catch(() => {});
+      const [unsold, sold] = await Promise.all([button.count(), available.count()]);
       // With several, there is no telling whose they are.
       if (unsold === 1 && !sold) return { state: 'unsold', button };
       if (!unsold && (sold === 1 || listing.get(externalId)?.status === 'sold')) return { state: 'sold', button };
       const visible = (await Promise.all((await button.all()).map((b) => b.isVisible()))).filter(Boolean).length;
       log(`facebook listing page: unclear, ${unsold} "Mark as sold" (${visible} visible), ${sold} "Mark as available", the data says ${listing.get(externalId)?.status ?? 'nothing'}`);
-      return { state: 'unclear', button };
+      const gone = !unsold && !sold && !details.details && (await notThere.count()) > 0;
+      return { state: 'unclear', button, gone };
     } finally {
       for (const stop of stops) stop();
     }
   }
 
   /** Buttons there only name the title, so with two listings of the same title a person has to do it. */
-  private async delistFromList(ctx: PageContext, { externalId, maxListings }: DelistPayload): Promise<DelistResult> {
+  private async delistFromList(ctx: PageContext, { externalId, maxListings }: DelistPayload, gone = false): Promise<DelistResult> {
     const { page, signal } = ctx;
     const until = (c: ListingCollector) => ({ enough: () => c.has(externalId) || c.size >= (maxListings ?? Infinity) });
     const before = new ListingCollector(this.linkOrigin);
@@ -344,6 +349,7 @@ export class FacebookAdapter implements BrowserAdapter {
     if (end === 'no listings') throw new AdapterError('not_found', 'Facebook shows no listings at all');
     const listing = before.get(externalId);
     if (!listing && end === 'stuck') throw stalled(before);
+    if (!listing && gone) throw new AdapterError('not_found', "Facebook says it isn't available any more. It may have been deleted");
     if (!listing) throw new AdapterError('not_found', `It isn't among the ${before.size} listings OpenVend looked through`);
     if (listing.status === 'sold') return ALREADY_SOLD;
 
