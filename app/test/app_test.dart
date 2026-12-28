@@ -1507,6 +1507,17 @@ void main() {
         ]);
         live.sent.clear();
 
+        // Without a cursor in the page the text would vanish, so say what to do.
+        live.tell({'type': 'field', 'field': null, 'clicked': false});
+        await t.pump();
+        await t.tap(find.text('Paste'));
+        await t.pump();
+        await t.pump();
+        expect(find.text('Tap a field first, then paste.'), findsOneWidget);
+        expect(inputs(), isEmpty);
+        live.tell({'type': 'field', 'field': 'password', 'clicked': true});
+        await t.pump();
+
         copied = null;
         await t.tap(find.text('Paste'));
         await t.pump();

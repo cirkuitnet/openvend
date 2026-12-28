@@ -388,6 +388,9 @@ class LiveBrowserViewState extends State<LiveBrowserView> {
   /// Workers before December 28, 2026 don't tell.
   bool _knowsFields = false;
 
+  /// The page has no cursor anywhere, so text would go nowhere.
+  bool _noField = false;
+
   final _menu = ContextMenuController();
   Timer? _longPress;
   bool _pressedLong = false;
@@ -441,6 +444,7 @@ class LiveBrowserViewState extends State<LiveBrowserView> {
     if (!mounted) return;
     setState(() {
       _field = field ?? _field;
+      _noField = field == null;
       _knowsFields = true;
     });
     // A phone's browser opens the keyboard only right at a tap, and this comes later.
@@ -469,6 +473,7 @@ class LiveBrowserViewState extends State<LiveBrowserView> {
 
   /// Pastes where the cursor is, or [at] a place in the page.
   Future<void> _paste([Offset? at]) async {
+    if (at == null && _noField) return showMessage(context, 'Tap a field first, then paste.');
     String? text;
     try {
       text = await readClipboard();
