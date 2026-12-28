@@ -181,7 +181,7 @@ export class Importer {
         // Summary-only results (known listings) omit detail fields; keep what we had.
         data: json({
           ...prev.data,
-          ...stripUndefined(ext),
+          ...dataOf(ext),
           photoUrls: photosOf(prev, ext),
         }),
         last_seen_at: new Date(),
@@ -190,6 +190,7 @@ export class Importer {
         updated_at: new Date(),
         ...(ext.quantity !== undefined && ext.status === prev.status ? { quantity: ext.quantity } : {}),
         ...(ext.listedAt ? { listed_at: ext.listedAt } : {}),
+        ...(ext.position ? { list_position: ext.position } : {}),
         ...(ext.renewal ? importedRenewal(!!prev.renew_requested_at, ext.renewal) : {}),
       })
       .where('id', '=', prev.id)
@@ -222,7 +223,8 @@ export class Importer {
       currency: ext.price?.currency ?? null,
       quantity: ext.quantity ?? null,
       sku: ext.sku ?? null,
-      data: json(stripUndefined(ext)),
+      data: json(dataOf(ext)),
+      list_position: ext.position ?? null,
       listed_at: ext.listedAt ?? null,
       ...(ext.renewal ? renewalColumns(ext.renewal) : {}),
     };
@@ -304,6 +306,11 @@ export class Importer {
 function photosOf(prev: Listing, ext: ExternalListing): string[] {
   const known = (prev.data.photoUrls as string[] | undefined) ?? [];
   return !ext.photoUrls.length || (prev.details_read_at && ext.photoUrls.length < known.length) ? known : ext.photoUrls;
+}
+
+/** What to keep of a listing as it came. */
+function dataOf({ position: _, ...ext }: ExternalListing): Partial<ExternalListing> {
+  return stripUndefined(ext);
 }
 
 function stripUndefined<T extends object>(o: T): Partial<T> {

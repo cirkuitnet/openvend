@@ -18,6 +18,7 @@ import {
 } from '@openvend/contract';
 import { log } from '../../log.js';
 import type { BrowserAdapter, PageContext } from '../adapter.js';
+import { CoverKeeper } from './covers.js';
 import { CREATE_ITEM, CreateForm } from './create.js';
 import { DASHBOARD, DashboardCollector } from './dashboard.js';
 import { DetailsCollector } from './details.js';
@@ -32,6 +33,8 @@ const MAX_VISIT_MS = 90 * 60_000;
 const SETTLE_MS = 5000;
 /** Listings per save, as many as the server takes at once. */
 const MAX_PART = 500;
+/** Photos to hand over at once. */
+const COVERS = 20;
 
 /** How far down the list to look for a listing that just went up. New ones come first. */
 const RECENT = 40;
@@ -81,6 +84,7 @@ export class FacebookAdapter implements BrowserAdapter {
     const dashboard = await this.readDashboard(ctx);
     // Sold ones are read too unless they are left out, and they aren't in that number.
     const expected = payload.unsoldOnly ? dashboard.exact || null : null;
+    const covers = new CoverKeeper(new Set(payload.knownExternalIds));
     const save = async () => {
       if (!ctx.report) return true;
       const fresh = collector.take(SETTLE_MS * this.pace);
@@ -90,6 +94,14 @@ export class FacebookAdapter implements BrowserAdapter {
           collector.putBack([...part, ...fresh]);
           return false;
         }
+        covers.saved(part);
+      }
+      while (ctx.reportCovers && !covers.refused) {
+        const some = covers.take(COVERS);
+        if (!some.length) break;
+        // Not worth holding up the import for, a second time.
+        covers.refused = !(await ctx.reportCovers(some));
+        if (!covers.refused) covers.sent += some.length;
       }
       return true;
     };
@@ -99,6 +111,7 @@ export class FacebookAdapter implements BrowserAdapter {
     };
     let end: ReadEnd = 'no listings';
     let confirmed = true;
+    const stopKeeping = covers.listen(ctx.page);
     try {
       for (const [i, only] of (payload.unsoldOnly ? UNSOLD : ['']).entries()) {
         if (i) collector.nextList();
@@ -122,7 +135,11 @@ export class FacebookAdapter implements BrowserAdapter {
       // Keep what was read before Facebook objected or someone needed the browser.
       await save();
       throw err;
+    } finally {
+      stopKeeping();
     }
+    await save();
+    log(`facebook covers: ${covers.sent} of ${collector.size} listings, the rest is downloaded`);
     if (collector.unclear) {
       throw new AdapterError('error', "Couldn't tell which of your listings are sold: Facebook's page looks different than expected.");
     }

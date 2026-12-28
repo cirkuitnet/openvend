@@ -230,6 +230,8 @@ export interface ListingTable {
   /** The marketplace didn't renew it: not again before this, whatever it says. */
   renew_retry_at: Timestamp | null;
   listed_at: Timestamp | null;
+  /** Its place in the marketplace's own list, the newest first. Null: not known. */
+  list_position: number | null;
   first_seen_at: CreatedAt;
   last_seen_at: UpdatedAt;
   ended_at: Timestamp | null;

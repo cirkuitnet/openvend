@@ -48,7 +48,7 @@ condition, and its category, brand and size where Facebook has them.
   the item has none, or just the cover from the import.
 - It opens 10 listings per visit, spread over the day, up to 300 a day. It starts
   with 100 on the first day and 200 on the second. 3,000 listings take about 11 days.
-  The account shows how far it is and when it should be done. Later on, new listings go first.
+  The account shows how far it is and when it should be done. The newest listings go first, in the order of Facebook's own list.
 - Change the pace or switch it off under **Marketplaces → Settings → Copy descriptions and photos**.
   That choice appears once the account's worker is new enough.
 - A listing under review waits until you have decided what it belongs to.
@@ -128,7 +128,7 @@ It is off by default.
 | New listings | At most 10 a day, evenly between 9 AM and 9 PM |
 | Marking sold | At most 20 in 24 hours, 10 minutes apart |
 | Renewing | At most 50 in 24 hours, up to 10 per visit. To find one you asked for, it may read the whole list. |
-| Photos | One every 15 seconds, one at a time |
+| Photos | One every 15 seconds, one at a time. First photos that the list showed during an import needn't be downloaded. |
 | Quiet hours | 11 PM to 7 AM (time zone: `TZ` in `.env`). What you ask for yourself still runs. |
 
 Change the pace per account under **Settings**.

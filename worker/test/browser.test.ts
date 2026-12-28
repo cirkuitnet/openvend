@@ -225,6 +225,45 @@ describe('an account with many listings', () => {
     expect(await importing({})).toMatchObject({ scanned: 60, confirmed: true });
   });
 
+  it('hands over the photos the page shows, of new listings that were saved', async () => {
+    fb.listings = titles(0, 40).map((id) => ({
+      id,
+      marketplace_listing_title: `Thing ${id}`,
+      is_sold: false,
+      is_live: true,
+      primary_listing_photo: { image: { uri: `${fb.origin}/photo/${id}` } },
+    }));
+    const saved = new Set<string>();
+    const covers = new Map<string, Buffer>();
+    const places = new Map<string, number | undefined>();
+    await run((ctx) =>
+      adapter.importListings(
+        {
+          ...ctx,
+          report: async (part) => {
+            for (const l of part) (saved.add(l.externalId), places.set(l.externalId, l.position));
+            return true;
+          },
+          reportCovers: async (some) => {
+            for (const c of some) {
+              expect(saved).toContain(c.externalId);
+              expect(c.url).toBe(`${fb.origin}/photo/${c.externalId}`);
+              expect(covers.has(c.externalId)).toBe(false);
+              covers.set(c.externalId, c.body);
+            }
+            return true;
+          },
+        },
+        { accountId: account, knownExternalIds: ['3'] },
+      ),
+    );
+    expect(covers.size).toBeGreaterThan(30);
+    expect(covers.has('3')).toBe(false);
+    expect(covers.get('1')!.subarray(1, 4).toString()).toBe('PNG');
+    // In the order of the list, the newest first.
+    expect([1, 2, 40].map((n) => places.get(String(n)))).toEqual([1, 2, 40]);
+  });
+
   it('leaves out what is not for sale, and says how many there will be', async () => {
     fb.listings = titles(0, 70).map((id) => ({ id, marketplace_listing_title: `Thing ${id}`, is_sold: Number(id) > 50, is_pending: id === '7', is_live: true }));
     fb.saysMore = true;

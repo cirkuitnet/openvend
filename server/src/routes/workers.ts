@@ -1,4 +1,4 @@
-import { AdapterError, ClaimRequest, ClaimedJob, CompleteRequest, FailRequest, HeartbeatRequest, type PostListingPayload, ProgressRequest } from '@openvend/contract';
+import { AdapterError, ClaimRequest, ClaimedJob, CompleteRequest, CoversRequest, FailRequest, HeartbeatRequest, type PostListingPayload, ProgressRequest } from '@openvend/contract';
 import type { FastifyPluginAsyncZod, ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Services } from '../app.js';
@@ -238,6 +238,30 @@ export const workerRoutes =
             return { ok: true as const };
           }
           if (!(await jobs.progress(job, owner(req.worker!.id), req.body))) throw new HttpError(409, 'Lease lost');
+          return { ok: true as const };
+        },
+      );
+
+      w.post(
+        '/worker/jobs/:id/covers',
+        {
+          bodyLimit: 32 * 1024 * 1024,
+          schema: {
+            operationId: 'workerJobCovers',
+            tags: ['worker protocol'],
+            description: 'First photos of listings that a running import has saved, as the browser showed them. Optional: the server downloads what is missing.',
+            params: IdParams,
+            body: CoversRequest,
+            response: { 200: Ok },
+          },
+        },
+        async (req) => {
+          const job = await ownedRunningJob(req.params.id, req.worker!.id);
+          if (job.type !== 'import_listings') throw new HttpError(422, 'Only for imports');
+          for (const { externalId, url, data } of req.body.covers) {
+            // One that can't be read is downloaded like any other.
+            await s.photos.keepCover(job.account_id!, externalId, url, Buffer.from(data, 'base64')).catch((err: unknown) => req.log.warn(err, 'cover not kept'));
+          }
           return { ok: true as const };
         },
       );

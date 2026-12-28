@@ -102,6 +102,16 @@ export class JobLoop {
       save({ listings, scanned, ...(expected === undefined ? {} : { expected }) });
     const reportDetails: PageContext['reportDetails'] = (details, unread) => save({ details, unread });
     const reportRenewed: PageContext['reportRenewed'] = (renewed, refused) => save({ renewed, refused });
+    const reportCovers: PageContext['reportCovers'] = async (covers) => {
+      try {
+        await this.post(`/${job.id}/covers`, { covers: covers.map(({ body, ...c }) => ({ ...c, data: body.toString('base64') })) });
+        return true;
+      } catch (err) {
+        callOff(err);
+        log(`couldn't hand over photos: ${errorText(err)}`);
+        return false;
+      }
+    };
     let acted = false;
     const acting = () => {
       visit.signal.throwIfAborted();
@@ -135,7 +145,7 @@ export class JobLoop {
       const result = await this.browsers.use(job.accountId, async (context) => {
         visit.signal.throwIfAborted();
         const page = context.pages()[0] ?? (await context.newPage());
-        const work = perform(adapter, job, { lastTry: job.attempt >= IMPORT_TRIES, context, page, signal: visit.signal, report, reportDetails, reportRenewed, acting, publishing, photo });
+        const work = perform(adapter, job, { lastTry: job.attempt >= IMPORT_TRIES, context, page, signal: visit.signal, report, reportCovers, reportDetails, reportRenewed, acting, publishing, photo });
         return this.watched(work, page, visit, () => acted);
       });
       await this.deliver(`/${job.id}/complete`, { result });

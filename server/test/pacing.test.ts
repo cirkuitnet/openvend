@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Services } from '../src/app.js';
 import { hashToken } from '../src/lib/crypto.js';
@@ -318,6 +319,28 @@ describe('the first import', () => {
 it('sales checks read only the top of the list', async () => {
   await scheduler.tick();
   expect((await claim('check_sales')).body.payload.maxListings).toBe(250);
+});
+
+it('takes first photos from the worker, and downloads only the others', async () => {
+  await scheduler.tick();
+  const job = (await claim()).body;
+  const [a, b, twin] = [...listings(0, 2), { ...listings(0, 1)[0]!, externalId: 'twin' }];
+  await post(`/worker/jobs/${job.id}/progress`, { listings: [a, b, twin], scanned: 3 });
+  const data = (await sharp({ create: { width: 64, height: 48, channels: 3, background: '#357' } }).jpeg().toBuffer()).toString('base64');
+  const cover = (l: { externalId: string; photoUrls: string[] }, more = {}) => ({ externalId: l.externalId, url: l.photoUrls[0], data, ...more });
+  const send = (...covers: unknown[]) => post(`/worker/jobs/${job.id}/covers`, { covers });
+  // Not the photo of that listing, not a listing of ours, not a picture.
+  expect((await send(cover(a!, { url: 'https://photos.example/other.jpg' }), cover(a!, { externalId: 'x' }), cover(a!, { data: 'aGVsbG8=' }))).status).toBe(200);
+  const stored = () => t.db.selectFrom('photo').select('bytes').where('storage_key', 'is not', null).execute();
+  const waiting = () => t.db.selectFrom('job').select('id').where('type', '=', 'fetch_photo').where('status', '=', 'queued').execute();
+  expect(await stored()).toHaveLength(0);
+  expect(await waiting()).toHaveLength(3);
+  expect((await send(cover(a!), cover(twin!))).status).toBe(200);
+  expect(await stored()).toHaveLength(1);
+  expect(await waiting()).toHaveLength(1);
+  expect(await t.db.selectFrom('listing').select('external_id').where('cover_stored', '=', true).execute()).toEqual([{ external_id: 'twin' }]);
+  await post(`/worker/jobs/${job.id}/complete`, { result: { listings: [], scanned: 3, reachedEnd: true, complete: false } });
+  expect((await send(cover(b!))).status).toBe(409);
 });
 
 it('downloads one photo at a time, spaced out, and takes a break when told to slow down', async () => {

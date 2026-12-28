@@ -55,7 +55,9 @@ export class ListingCollector extends PageData {
     const before = Date.now() - settleMs;
     const ids = [...this.changed].filter(([id, at]) => at <= before && this.saysIfSold(id)).map(([id]) => id);
     for (const id of ids) this.changed.delete(id);
-    return ids.map((id) => this.found.get(id)!);
+    if (!ids.length) return [];
+    const places = new Map([...this.found.keys()].map((id, i) => [id, i + 1]));
+    return ids.map((id) => ({ ...this.found.get(id)!, position: places.get(id)! }));
   }
 
   /** Whether a listing said if it is sold, or is a draft. */

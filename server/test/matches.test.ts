@@ -123,8 +123,9 @@ describe('listings under review', () => {
   it('leaves it to a person when the photo is not proof', async () => {
     const photo = await picture(1);
     await bringIn(ebay, ext('E1', 'Nike running shirt blue M', photo));
+    await bringIn(facebook, ext('F1', 'Nike running shirt blue', photo));
     // Photographed once, listed in another size.
-    await bringIn(facebook, ext('F1', 'Nike running shirt blue L', photo));
+    await t.db.updateTable('listing').set({ title: 'Nike running shirt blue L' }).where('external_id', '=', 'F1').execute();
     expect((await short())[0]!.slice(2)).toEqual(['photo+title', false]);
 
     // Two listings on one account, one item.
@@ -156,6 +157,17 @@ describe('listings under review', () => {
     expect((await list()).matches.find((m) => m.from.kind === 'listing')).toMatchObject({ reasons: ['photo', 'title'], suggested: false });
     for (const n of [2, 3]) await twin(n);
     expect((await list()).matches.find((m) => m.from.kind === 'listing')).toMatchObject({ reasons: ['title'], suggested: false });
+  });
+
+  it('makes another size an item of its own, and still asks when the photo is the same', async () => {
+    const photo = await picture(1);
+    await bringIn(ebay, ext('E1', 'Nike running shirt blue M', photo));
+    await bringIn(facebook, ext('F1', 'Nike running shirt blue L', photo));
+    expect(await items()).toHaveLength(2);
+    const [match, ...others] = (await list()).matches;
+    expect(others).toEqual([]);
+    expect(match).toMatchObject({ from: { kind: 'item' }, suggested: false });
+    expect(match!.reasons).toContain('photo');
   });
 
   it('does not tick two listings of one account for the same item', async () => {

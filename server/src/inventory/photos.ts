@@ -1,8 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { AdapterError } from '@openvend/contract';
 import sharp from 'sharp';
-import type { Database } from '../db/index.js';
+import { type Database, json } from '../db/index.js';
 import { sha256Hex } from '../lib/crypto.js';
 import { checkPhoto } from './photo-check.js';
 
@@ -169,6 +170,11 @@ export class PhotoStore {
     const [url] = (listing.data.photoUrls as string[] | undefined) ?? [];
     if (!url) return { skipped: 'no photo' };
     const { body } = await this.download(url);
+    await this.writeCover(listingId, body);
+    return { bytes: body.length };
+  }
+
+  private async writeCover(listingId: string, body: Buffer): Promise<void> {
     const { fingerprint } = await checkPhoto(body);
     const path = this.path(coverKey(listingId));
     await mkdir(dirname(path), { recursive: true });
@@ -181,7 +187,46 @@ export class PhotoStore {
       .executeTakeFirst();
     // Someone decided while it was on its way.
     if (!kept.numUpdatedRows) await rm(path, { force: true });
-    return { bytes: body.length };
+  }
+
+  /** The first photo of a listing, which a worker's browser had already loaded. Then nobody has to download it. */
+  async keepCover(accountId: string, externalId: string, url: string, body: Buffer): Promise<boolean> {
+    const listing = await this.db
+      .selectFrom('listing')
+      .selectAll()
+      .where('account_id', '=', accountId)
+      .where('external_id', '=', externalId)
+      .executeTakeFirst();
+    if (!listing || (listing.data.photoUrls as string[] | undefined)?.[0] !== url) return false;
+    const type = await sharp(body).metadata().then((m) => `image/${m.format}`, () => '');
+    if (!isSupportedImageType(type)) return false;
+    let waiting: string;
+    if (listing.link_state === 'review') {
+      if (listing.cover_stored) return false;
+      await this.writeCover(listing.id, body);
+      waiting = `cover:${listing.id}`;
+    } else {
+      const photo = await this.db
+        .selectFrom('photo')
+        .select(['id', 'item_id'])
+        .where('item_id', '=', listing.item_id)
+        .where('source_url', '=', url)
+        .where('storage_key', 'is', null)
+        .executeTakeFirst();
+      if (!photo) return false;
+      await this.write(photo.item_id, photo.id, body, type);
+      waiting = `photo:${photo.id}`;
+    }
+    // Its `error` and `updated_at` stay: they say when the photo host asked us to slow down.
+    const now = new Date();
+    await this.db
+      .updateTable('job')
+      .set({ status: 'succeeded', result: json({ bytes: body.length }), finished_at: now })
+      .where('type', '=', 'fetch_photo')
+      .where('dedupe_key', '=', waiting)
+      .where('status', '=', 'queued')
+      .execute();
+    return true;
   }
 
   coverPath(listingId: string): string {
@@ -220,7 +265,7 @@ export class PhotoStore {
 
 /** Written next to its place first, so nobody gets half a file. */
 async function writeSmall(from: string | Buffer, to: string): Promise<void> {
-  const part = `${to}.part`;
+  const part = `${to}.${randomUUID()}.part`;
   try {
     await sharp(from)
       .rotate()

@@ -82,6 +82,42 @@ export function measuresDiffer(a: string, b: string): boolean {
   return [...x].some((m) => !y.has(m)) && [...y].some((m) => !x.has(m));
 }
 
+/** The clothing sizes a text names, each spelled one way: "X-Large", "Extra Large" and "XL" are all xl. */
+function letterSizes(text: string): Set<string> {
+  const words = normalizeText(
+    text
+      .replace(/['’]s\b/gi, '')
+      // Not sizes: L.L.Bean, H&M.
+      .replace(/\b\w(?:\s*[.&]\s*\w)+\b/g, ' '),
+  )
+    .replace(/\bextra (?=(?:extra |small|large))/g, 'x')
+    .replace(/\b(x+) (?=x|small\b|large\b)/g, '$1')
+    .replace(/(?<=\bx*)small\b/g, 's')
+    .replace(/(?<=\bx*)large\b/g, 'l')
+    .replace(/\bmedium\b/g, 'm')
+    .replace(/\b(\d) ?xl?\b/g, (_, n: string) => (Number(n) < 9 ? `${'x'.repeat(Number(n))}l` : ' '))
+    .split(' ');
+  return new Set(words.filter((w) => /^(?:x*[sl]|m)$/.test(w)));
+}
+
+/** The one "32x30" in a text. */
+function dimensions(text: string): string | null {
+  const all = [...text.matchAll(/\b(\d{2,3})\s*[x×]\s*(\d{2,3})\b/gi)].map((m) => [m[1], m[2]].sort().join('x'));
+  return all.length === 1 ? all[0]! : null;
+}
+
+/**
+ * Do both name one size, and not the same? Much stricter than `measuresDiffer`, which only unticks a
+ * suggestion: who isn't asked here may sell the same thing twice. So other numbers don't count, since
+ * one title may have the model and the other the capacity.
+ */
+export function sizesDiffer(a: string, b: string): boolean {
+  const [x, y] = [letterSizes(a), letterSizes(b)];
+  if (x.size === 1 && y.size === 1 && [...x][0] !== [...y][0]) return true;
+  const [p, q] = [dimensions(a), dimensions(b)];
+  return p !== null && q !== null && p !== q;
+}
+
 export function sameText(a: string | null | undefined, b: string | null | undefined): boolean | null {
   if (!a || !b) return null;
   return normalizeText(a) === normalizeText(b);
@@ -142,6 +178,8 @@ export function decideMatch(listing: ExternalListing, items: readonly MatchableI
   const title = normalizeText(listing.title);
   const candidates = items
     .filter((i) => !i.sameImport || normalizeText(i.title) === title)
+    // The same shirt in M and L.
+    .filter((i) => !sizesDiffer(listing.size ?? '', i.size ?? '') && !sizesDiffer(listing.title, i.title))
     .map((i) => scoreCandidate(listing, i))
     .filter((c) => c.score >= REVIEW_THRESHOLD)
     .sort((a, b) => b.score - a.score)

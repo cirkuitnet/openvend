@@ -59,6 +59,8 @@ export const ExternalListing = z.object({
   photoUrls: z.array(z.url()).max(50).default([]),
   listedAt: z.iso.datetime({ offset: true }).optional(),
   renewal: ListingRenewal.optional(),
+  /** Its place in the marketplace's own list, the newest first, from 1. */
+  position: z.number().int().positive().optional(),
   /** The OpenVend item this listing was posted from, where the marketplace kept a note of it. */
   itemId: z.uuid().optional(),
   /** Small marketplace-specific extras the adapter wants back later (e.g. listing format). */

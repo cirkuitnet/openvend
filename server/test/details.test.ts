@@ -138,6 +138,24 @@ it('waits for the first visit to read the list, then opens a few at a time up to
   expect(seen).toHaveLength(40);
 });
 
+it('starts at the top of the list, with what is new', async () => {
+  await visit();
+  const read = (names: string[]) =>
+    t.db.transaction().execute((trx) =>
+      s.importer.apply(
+        trx,
+        accountId,
+        { listings: names.map((id, i) => ({ externalId: id, status: 'active' as const, title: `Thing ${id}`, photoUrls: [], position: i + 1 })), complete: false, reachedEnd: true, confirmed: true },
+        { source: 'worker' },
+      ),
+    );
+  await read(ids(0, 30));
+  await read(['new', ...ids(0, 30)]);
+  await scheduler.tick();
+  expect((await visit()).payload.externalIds.slice(0, 4)).toEqual(['new', 'L0', 'L1', 'L2']);
+  expect((await listing('new')).data).not.toHaveProperty('position');
+});
+
 it('opening listings never holds back a take-down', async () => {
   await list(ids(0, 3));
   await set({ settings: JSON.stringify({ quietHours: null, detailsPerDay: 3, takeDown: true, delistsPerDay: 1 }) });

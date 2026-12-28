@@ -343,11 +343,14 @@ links automatically. Otherwise items are scored on title token overlap (Sørense
 reseller filler words like *NWT*, *EUC*, *vintage* dropped), brand, size and price. Scores
 ≥ 0.5 go to review with the top three candidates; below that, a new item is created.
 Listings from the same import are only compared by exact title: a shop is full of similar things.
+Items that clearly name another size (M and L, 32x30 and 34x30) are left out. Other numbers don't count:
+one title may have the model and the other the capacity, and an item missed here can sell twice.
 Fuzzy matches never link on their own, because a wrong link turns into a wrong delist.
 
 `server/src/inventory/matches.ts` puts together what the Review screen shows: listings under review, and
 the pairs of items from [Duplicates](#duplicates). A `fetch_photo` job stores the cover of a listing
-under review in `covers/` until someone decides. Its fingerprint is compared with every photo of the
+under review in `covers/` until someone decides. A worker can hand over first photos its browser had
+loaded (`POST /worker/jobs/:id/covers`), which saves those jobs. Its fingerprint is compared with every photo of the
 items for sale when someone opens the screen, because photos arrive later than titles, on either side.
 An item found by its photo comes before those found by their title. On more than three items it counts as
 a stock photo.

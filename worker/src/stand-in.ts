@@ -328,6 +328,13 @@ export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFa
              const div = document.createElement('div');
              div.style.height = '120px';
              div.append(l.marketplace_listing_title);
+             const photo = l.primary_listing_photo?.image?.uri;
+             if (photo) {
+               const img = document.createElement('img');
+               img.style.height = '40px';
+               img.src = photo;
+               div.append(img);
+             }
              if (!l.is_sold) {
                const b = document.createElement('button');
                b.textContent = 'Mark as sold';
@@ -359,6 +366,10 @@ export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFa
          </script>
          ${fb.emptyText && !length ? `<p>${nothing}</p>` : ''}${fb.scrollsInside ? '' : '<div style="height:1500px"></div>'}`,
       );
+    }
+    if (url.pathname.startsWith('/photo/')) {
+      const [, data] = picture(Number(url.pathname.slice(7))).image.uri.split(',');
+      return res.writeHead(200, { 'content-type': 'image/png' }).end(Buffer.from(data!, 'base64'));
     }
     if (url.pathname === '/start-over' && req.method === 'POST' && fb.onReset) {
       fb.onReset();

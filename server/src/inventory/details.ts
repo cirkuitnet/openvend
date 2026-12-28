@@ -105,11 +105,12 @@ export class DetailsService {
     `.execute(this.db);
     const limit = Math.min(pacing.detailsPerVisit, today - Number(rows[0]!.n));
     if (limit <= 0) return [];
-    // New ones first, so that they don't wait for a long backlog.
+    // New ones first, so that they don't wait for a long backlog. They are at the top of the marketplace's list.
     const listings = await this.wanted(account.id)
       .select('external_id')
       .where((eb) => eb.or([eb('details_tried_at', 'is', null), eb('details_tried_at', '<', new Date(now.getTime() - RETRY_MS))]))
       .orderBy('details_tries')
+      .orderBy('list_position', (o) => o.asc().nullsLast())
       .orderBy('created_at', 'desc')
       .orderBy('id')
       .limit(limit)

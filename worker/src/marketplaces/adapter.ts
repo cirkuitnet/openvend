@@ -1,6 +1,13 @@
 import type { ExternalListingInput, ListingDetailsInput, MarketplaceActions, MarketplaceJobType, RenewListingsResult } from '@openvend/contract';
 import type { BrowserContext, Page } from 'playwright';
 
+/** The first photo of a listing, as the browser loaded it. */
+export interface Cover {
+  externalId: string;
+  url: string;
+  body: Buffer;
+}
+
 export interface PageContext {
   context: BrowserContext;
   page: Page;
@@ -19,6 +26,8 @@ export interface PageContext {
   photo?(id: string): Promise<Buffer>;
   /** Save part of an import, with how many listings there will be if that is known. Resolves to false if that didn't work: send those listings again. */
   report?(listings: ExternalListingInput[], scanned: number, expected?: number | null): Promise<boolean>;
+  /** Hand over first photos of listings that `report` saved. */
+  reportCovers?(covers: Cover[]): Promise<boolean>;
   /** The same for listings that were renewed, and for the details of a listing. */
   reportRenewed?(renewed: RenewListingsResult['renewed'], refused: string[]): Promise<boolean>;
   reportDetails?(details: ListingDetailsInput[], unread: string[]): Promise<boolean>;

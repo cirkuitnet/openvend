@@ -321,6 +321,22 @@ export const ProgressRequest = z.union([
   z.object({ publishing: z.literal(true) }),
 ]);
 export type ProgressRequest = z.infer<typeof ProgressRequest>;
+/** POST /api/worker/jobs/:id/covers. First photos the browser showed during an import, so that the server needn't download them again. */
+export const CoversRequest = z.object({
+  covers: z
+    .array(
+      z.object({
+        externalId: z.string().min(1).max(200),
+        /** Where it came from, as in the listing's `photoUrls`. */
+        url: z.url(),
+        /** The file, in base64. */
+        data: z.base64().max(1_400_000),
+      }),
+    )
+    .min(1)
+    .max(20),
+});
+export type CoversRequest = z.infer<typeof CoversRequest>;
 /** POST /api/worker/jobs/:id/heartbeat */
 export const HeartbeatRequest = z.object({
   /** Extend the lease by this many seconds from now. */
