@@ -53,6 +53,8 @@ export interface RenewRules {
   /** Renew at most this many in 24 hours, and this many per visit. */
   perDay: number;
   perVisit: number;
+  /** It offers only this many at a time: of those that can be renewed, the ones listed last. The next move up as these are renewed. */
+  offers?: number;
 }
 
 /** How a listing should read on a marketplace. */

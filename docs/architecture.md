@@ -125,6 +125,7 @@ day, how many per visit. `server/src/inventory/renew.ts` does the rest for all o
 
 - A listing can be renewed when the marketplace said so at the last import (`ExternalListing.renewal`),
   or else when it is `afterDays` old, counted from its last renewal.
+- `offers` in the rules is for a marketplace that only offers the newest few of those. The rest count as not ready.
 - `renewable=true` on `GET /items` finds what is ready and not in line yet, on accounts that don't renew by
   themselves. `itemsToRenew` in `/stats` counts the same, or is 0 once the day's limit is used up.
 - What a person asked for goes first (`renew_requested_at`), in visits of its own that don't wait for

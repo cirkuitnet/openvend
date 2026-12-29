@@ -141,7 +141,8 @@ export const facebookDescriptor = {
   price: { wholeUnits: true, minCents: 100 },
   listingsUrl: 'https://www.facebook.com/marketplace/you/selling',
   // Seven days is what its pages say. How often is up to Facebook: guides say five times.
-  renew: { afterDays: 7, perDay: 50, perVisit: 10 },
+  // Its window shows 20, the newest first, and there is no other place to renew one. Seen on a real account.
+  renew: { afterDays: 7, perDay: 50, perVisit: 10, offers: 20 },
   asks: 'Category and condition. If you skip this, OpenVend fills them in from the item.',
   text: {
     // Seen in use. Facebook doesn't document a limit.

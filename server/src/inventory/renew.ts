@@ -78,19 +78,44 @@ export class RenewService {
       .where(sql<SqlBool>`COALESCE(listing.renewals_left, 1) > 0`);
   }
 
-  /** What a selection could have renewed on an account. `next`: when the first of the others can be. */
+  /** Of an account's listings, those that can be renewed now: old enough, and among the ones the marketplace offers. */
+  private due(db: Database, account: Account, rules: RenewRules) {
+    return this.up(db, account.id)
+      .where(sql<SqlBool>`${renewableAt(rules)} <= now()`)
+      .$if(rules.offers !== undefined, (q) => q.where('listing.id', 'in', this.offered(db, account.id, rules)));
+  }
+
+  /** What the marketplace offers, going by what it said about each listing. Whether we want to renew those doesn't matter to it. */
+  private offered(db: Database, accountId: string, rules: RenewRules) {
+    return db
+      .selectFrom('listing')
+      .select('listing.id')
+      .where('listing.account_id', '=', accountId)
+      .where('listing.status', '=', 'active')
+      .where(sql<SqlBool>`COALESCE(listing.renewals_left, 1) > 0`)
+      .where(sql<SqlBool>`${oldEnoughAt(rules)} <= now()`)
+      .orderBy(newestFirst)
+      .limit(rules.offers!);
+  }
+
+  /** What a selection could have renewed on an account. `next`: when the first of the others can be, if they only have to get older. */
   async summary(account: Account, itemIds: string[]): Promise<{ canRenew: boolean; toRenew: number; next: Date | null }> {
     const rules = account.status === 'connected' ? await this.rules(account) : null;
     if (!rules) return { canRenew: false, toRenew: 0, next: null };
     const at = renewableAt(rules);
-    const row = await this.up(this.db, account.id)
-      .where('item.id', '=', sql<string>`ANY(${itemIds}::uuid[])`)
-      .select([sql<number>`(count(*) FILTER (WHERE ${at} <= now()))::int`.as('due'), sql<Date | null>`min(${at}) FILTER (WHERE ${at} > now())`.as('next')])
+    const selected = sql<string>`ANY(${itemIds}::uuid[])`;
+    const { due } = await this.due(this.db, account, rules)
+      .where('item.id', '=', selected)
+      .select(sql<number>`count(*)::int`.as('due'))
       .executeTakeFirstOrThrow();
-    return { canRenew: true, toRenew: row.due, next: row.next };
+    const { old, next } = await this.up(this.db, account.id)
+      .where('item.id', '=', selected)
+      .select([sql<number>`(count(*) FILTER (WHERE ${at} <= now()))::int`.as('old'), sql<Date | null>`min(${at}) FILTER (WHERE ${at} > now())`.as('next')])
+      .executeTakeFirstOrThrow();
+    return { canRenew: true, toRenew: due, next: old > due ? null : next };
   }
 
-  /** Put the listings of these items in line, where they are old enough. */
+  /** Put the listings of these items in line, where they can be renewed now. */
   async request(itemIds: string[], listingIds?: string[]): Promise<{ listings: number }> {
     let listings = 0;
     for (const account of await this.connected()) {
@@ -100,9 +125,8 @@ export class RenewService {
         .updateTable('listing')
         // One that waits already keeps its place.
         .set({ renew_requested_at: sql`COALESCE(renew_requested_at, now())`, renew_error: null, updated_at: new Date() })
-        .where('id', 'in', this.up(this.db, account.id)
+        .where('id', 'in', this.due(this.db, account, rules)
           .where('item.id', '=', sql<string>`ANY(${itemIds}::uuid[])`)
-          .where(sql<SqlBool>`${renewableAt(rules)} <= now()`)
           .$if(!!listingIds, (q) => q.where('listing.id', '=', sql<string>`ANY(${listingIds}::uuid[])`))
           .select('listing.id'))
         .executeTakeFirst();
@@ -128,9 +152,8 @@ export class RenewService {
     for (const account of await this.connected()) {
       const rules = await this.rules(account);
       if (!rules || rules.automatic) continue;
-      const due = await this.up(this.db, account.id)
+      const due = await this.due(this.db, account, rules)
         .where('listing.renew_requested_at', 'is', null)
-        .where(sql<SqlBool>`${renewableAt(rules)} <= now()`)
         .select('item.id')
         .execute();
       if (!due.length) continue;
@@ -172,9 +195,8 @@ export class RenewService {
     const wanted = await due
       .where('listing.renew_requested_at', 'is not', null)
       .orderBy('listing.renew_requested_at')
-      // Many asked for at once: the oldest first.
-      .orderBy(renewableAt(rules))
-      .orderBy('listing.id')
+      // Many asked for at once: in the marketplace's own order.
+      .orderBy(newestFirst)
       .limit(max)
       .execute();
     // Not in the same visit: they would use up what is left of the day before the others are found.
@@ -286,11 +308,17 @@ export class RenewService {
   }
 }
 
-/** When a listing can be renewed: as the marketplace said, or else going by its age. */
-const renewableAt = (rules: RenewRules): RawBuilder<Date> => sql<Date>`GREATEST(listing.renew_retry_at, COALESCE(
+/** The marketplace's own order. Listings that weren't opened yet have no date, only their place in its list. */
+const newestFirst = sql`listing.listed_at DESC NULLS LAST, listing.list_position ASC NULLS LAST, listing.id`;
+
+/** When a listing is old enough: as the marketplace said, or else going by its age. */
+const oldEnoughAt = (rules: RenewRules): RawBuilder<Date> => sql<Date>`COALESCE(
   listing.renewable_at,
   COALESCE(listing.renewed_at, listing.listed_at, listing.first_seen_at) + make_interval(days => ${rules.afterDays})
-))`;
+)`;
+
+/** When to renew it: not right after a try that failed. */
+const renewableAt = (rules: RenewRules): RawBuilder<Date> => sql<Date>`GREATEST(listing.renew_retry_at, ${oldEnoughAt(rules)})`;
 
 /** An import says when a listing can be renewed. Someone who waits for that needn't any more if it was done by hand, or never will be. */
 export function importedRenewal(waits: boolean, renewal: ListingRenewal) {

@@ -37,7 +37,7 @@ Future<void> renewSelected(BuildContext context) => attempt(context, () async {
     showMessage(
       context,
       next == null
-          ? 'None of these can be renewed.'
+          ? 'None of these can be renewed right now.'
           : 'Too early to renew these. The first can be on ${shortDate(next)}.',
     );
     return;
@@ -84,5 +84,5 @@ Future<void> renewListing(BuildContext context, Listing listing) => attempt(cont
   refreshInventory(container.invalidate);
   container.invalidate(accountsProvider);
   if (!context.mounted) return;
-  showMessage(context, done.listings > 0 ? 'In line to be renewed.' : "It's too early to renew this listing.");
+  showMessage(context, done.listings > 0 ? 'In line to be renewed.' : "This listing can't be renewed right now.");
 });

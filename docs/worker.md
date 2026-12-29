@@ -120,11 +120,9 @@ To have it done by itself, choose how many a day under **Marketplaces → Settin
 It is off by default.
 
 - Facebook says when each listing can be renewed. On the account we looked at, that was after 7 days.
-- The worker uses Facebook's own "Renew listings" window, which shows 20 at a time. One you asked for that
-  isn't in it is tried on its own page. It counts as renewed only when Facebook says so.
+- Facebook offers only 20 at a time: the most recently listed of those that are ready. As they are renewed, the
+  next ones move up. OpenVend shows the same ones as ready. A listing counts as renewed only when Facebook says so.
 - It never uses **Relist**, which deletes a listing and posts it again.
-- The window works on real listings. Renewing from a listing's own page has only been tested against a
-  stand-in for Facebook.
 
 ## Going easy on Facebook
 

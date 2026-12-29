@@ -124,6 +124,7 @@ it('renews by itself only where that is on, evenly over the day and up to its li
   await pass(1);
   expect(await visit()).toBeNull();
   // What someone asks for doesn't wait, and gets a visit of its own.
+  await t.db.updateTable('listing').set({ listed_at: new Date() }).where('external_id', '=', 'L30').execute();
   await renew('L30');
   const asked = await visit();
   expect(asked.payload).toMatchObject({ wanted: ['L30'], others: [] });
@@ -219,4 +220,32 @@ it('does in quiet hours only what someone asked for', async () => {
   expect(await visit()).toBeNull();
   await renew('A');
   expect((await visit()).payload).toMatchObject({ wanted: ['A'], others: [] });
+});
+
+it('counts only the newest 20 as ready, and the next ones once those are renewed', async () => {
+  await imported(ids(24), { inDays: 0, left: 5 });
+  // Dates for the first 22, L00 the newest. The other two are known only by their place in the list.
+  await sql`UPDATE listing SET listed_at = now() - interval '30 days' - substr(external_id, 2)::int * interval '1 hour' WHERE external_id < 'L22'`.execute(t.db);
+  await sql`UPDATE listing SET list_position = CASE external_id WHEN 'L22' THEN 2 ELSE 1 END WHERE external_id >= 'L22'`.execute(t.db);
+  const ready = async () => {
+    const items = (await call('GET', '/items?renewable=true&limit=50')).items as { id: string }[];
+    const rows = await t.db.selectFrom('listing').select('external_id').where('item_id', 'in', items.map((i) => i.id)).orderBy('external_id').execute();
+    return rows.map((r) => r.external_id);
+  };
+  expect(await ready()).toEqual(ids(20));
+  expect((await call('GET', '/stats')).itemsToRenew).toBe(20);
+  expect(await summary('L19', 'L20')).toMatchObject({ toRenew: 1 });
+  expect(await summary('L20', 'L23')).toMatchObject({ toRenew: 0, renewNext: null });
+  expect(await renew('L20')).toEqual({ listings: 0 });
+
+  // What waits, or didn't work today, still takes a place at Facebook.
+  expect(await renew('L00', 'L01')).toEqual({ listings: 2 });
+  await sql`UPDATE listing SET renew_retry_at = now() + interval '1 day' WHERE external_id = 'L02'`.execute(t.db);
+  expect(await ready()).toEqual(ids(20).slice(3));
+
+  const state = async (...done: string[]) => sql`UPDATE listing SET renewable_at = now() + interval '7 days', renew_requested_at = null WHERE external_id = ANY(${done}::text[])`.execute(t.db);
+  await state('L00', 'L01');
+  expect(await ready()).toEqual(ids(22).slice(3));
+  await state('L03');
+  expect(await ready()).toEqual([...ids(22).slice(4), 'L23']);
 });

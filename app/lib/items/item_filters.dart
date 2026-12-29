@@ -372,7 +372,10 @@ class _FiltersDialogState extends ConsumerState<_FiltersDialog> {
         if (_renewable || ref.watch(renewsByHandProvider))
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const TipTitle('Only ready to renew', 'Old enough to move back up. Select some, then choose Renew.'),
+            title: const TipTitle(
+              'Only ready to renew',
+              'Old enough to move back up. Facebook offers 20 at a time, the newest first.',
+            ),
             value: _renewable,
             onChanged: (v) => setState(() => _renewable = v),
           ),

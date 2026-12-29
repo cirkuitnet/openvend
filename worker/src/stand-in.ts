@@ -50,8 +50,6 @@ export interface FakeFacebook {
   details: Record<string, Record<string, unknown> | string>;
   /** Whether those pages have the button to mark the listing sold, or available again. */
   itemButton: boolean;
-  /** Whether they have the button to renew the listing, once it can be renewed. */
-  renewButton: boolean;
   /** How long its buttons take to appear. */
   buttonAfterMs: number;
   /** Ids of the listing pages that were opened. */
@@ -235,7 +233,7 @@ export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFa
     const all = kept(status);
     return { nodes: all.slice(from, from + fb.pageSize), ...(fb.saysMore ? { page_info: { has_next_page: from + fb.pageSize < all.length || (!!status && status === fb.stuck) } } : {}) };
   };
-  const fb: Omit<FakeFacebook, 'origin' | 'close'> = { posted: [], listings: [], emptyText: true, user: '1000123', pageSize: 20, scrollsInside: false, saysMore: false, active: undefined, inactive: [], stuck: null, filters: true, onMore: null, onSold: null, onRenew: null, renewed: [], relisted: [], clicked: [], answers: [], sellingPage: null, details: {}, itemButton: true, renewButton: true, buttonAfterMs: 0, opened: [], published: [], form: newForm(), asked: [], onChange: null, onReset: null };
+  const fb: Omit<FakeFacebook, 'origin' | 'close'> = { posted: [], listings: [], emptyText: true, user: '1000123', pageSize: 20, scrollsInside: false, saysMore: false, active: undefined, inactive: [], stuck: null, filters: true, onMore: null, onSold: null, onRenew: null, renewed: [], relisted: [], clicked: [], answers: [], sellingPage: null, details: {}, itemButton: true, buttonAfterMs: 0, opened: [], published: [], form: newForm(), asked: [], onChange: null, onReset: null };
   const server: Server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://x');
     const signedIn = /xs=/.test(req.headers.cookie ?? '');
@@ -317,12 +315,9 @@ export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFa
       const other = { id: '999', redacted_description: { text: 'Someone else’s' }, listing_photos: [{ image: { uri: 'https://photos.example/other.jpg' } }] };
       const isSold = fb.listings.find((l) => l.id === item)?.is_sold;
       const button = fb.itemButton === false ? '' : isSold ? '<button>Mark as available</button>' : '<button id="sell">Mark as sold</button>';
-      const mine = fb.listings.find((l) => l.id === item);
-      const canRenew = fb.renewButton && !!mine && !mine.is_sold && (mine.marketplace_bump_info as { days_until_next_bump?: number } | undefined)?.days_until_next_bump === 0;
-      const again = canRenew ? '<button id="renew">Renew listing</button><button id="relist">Relist this item</button>' : '';
       const late = JSON.stringify({ data: { target: { id: item, listing_photos }, related: [other] } });
       return page(
-        `<h1>${String(rest.marketplace_listing_title ?? 'Listing')}</h1><p>${(rest.redacted_description as { text?: string } | undefined)?.text ?? ''}</p>${button}${again}
+        `<h1>${String(rest.marketplace_listing_title ?? 'Listing')}</h1><p>${(rest.redacted_description as { text?: string } | undefined)?.text ?? ''}</p>${button}
          <script>
            ${ASK_WHERE_IT_SOLD}
            const sell = document.getElementById('sell');
@@ -331,10 +326,6 @@ export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFa
              setTimeout(() => (sell.hidden = false), ${fb.buttonAfterMs});
            }
            if (sell) sell.onclick = async () => { await post({ sold: '${item}' }); ask(); };
-           const renew = document.getElementById('renew');
-           if (renew) renew.onclick = async () => { await (await post({ renew: '${item}' })).text(); renew.remove(); };
-           const relist = document.getElementById('relist');
-           if (relist) relist.onclick = () => post({ relist: '${item}' });
          </script>
          <script type="application/json">${JSON.stringify({ data: { target: { id: item, ...rest }, related: [other] } })}</script>
          <script>fetch('/api/graphql/?data=' + encodeURIComponent(${JSON.stringify(late)}), { method: 'POST' })</script><div style="height:1500px"></div>`,
@@ -374,13 +365,6 @@ export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFa
                b.setAttribute('aria-label', 'Mark as sold ' + l.marketplace_listing_title);
                b.onclick = async () => { await post({ sold: l.id }); ask(); };
                div.append(b);
-               if (l.marketplace_bump_info?.days_until_next_bump === 0) {
-                 const r = document.createElement('button');
-                 r.textContent = 'Renew listing';
-                 r.setAttribute('aria-label', 'Renew listing ' + l.marketplace_listing_title);
-                 r.onclick = async () => { await (await post({ renew: l.id })).text(); r.remove(); };
-                 div.append(r);
-               }
              }
              main.append(div);
            };
@@ -465,7 +449,7 @@ const BLANKET = {
   },
 };
 
-export const detailsOf = (id: number, text: string, condition: string, cover = picture(id)) => ({
+const detailsOf = (id: number, text: string, condition: string, cover = picture(id)) => ({
   redacted_description: { text },
   attribute_data: [{ attribute_name: 'Condition', label: condition }],
   listing_photos: [cover, picture(id + 500)],
