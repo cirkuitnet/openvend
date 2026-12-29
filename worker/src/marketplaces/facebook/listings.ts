@@ -1,5 +1,5 @@
 import type { ExternalListingInput, ListingRenewal, ListingStatus, Money } from '@openvend/contract';
-import { type Json, PageData, imageOf, isObject } from './page-data.js';
+import { type Json, PageData, imageOf, isObject, picturesIn } from './page-data.js';
 
 /** Collects the seller's listings, as summed up on "Your listings". */
 export class ListingCollector extends PageData {
@@ -10,6 +10,9 @@ export class ListingCollector extends PageData {
   private readonly changed = new Map<string, number>();
   /** Lists that listings came in, by field name: how many entries so far, and whether there are more. */
   private readonly lists = new Map<string, { entries: number; more: boolean | null }>();
+
+  /** How many listings came with which pictures. The list may have larger covers than the one we take. */
+  readonly pictures = new Map<string, number>();
 
   /** Facebook's own filter on the list being read says whether they are pending. */
   private pendingList: boolean | undefined;
@@ -88,6 +91,7 @@ export class ListingCollector extends PageData {
     this.addList(o, field);
     if (typeof o.id !== 'string' || !/^\d+$/.test(o.id)) return;
     if (!isListing(o)) return;
+    for (const p of picturesIn(o)) this.pictures.set(p, (this.pictures.get(p) ?? 0) + 1);
     const prev = this.found.get(o.id);
     const state = this.states.get(o.id) ?? {};
     for (const key of STATE) if (typeof o[key] === 'boolean') state[key] = o[key];

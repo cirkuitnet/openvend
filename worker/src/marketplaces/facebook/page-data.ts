@@ -67,6 +67,22 @@ export abstract class PageData {
   }
 }
 
+/**
+ * Which pictures an object has, and how large, without their addresses: "primary_listing_photo.image 261x261".
+ * The size is what the data says, or else what the address asks for.
+ */
+export function picturesIn(o: Json, path = '', depth = 4): string[] {
+  return Object.entries(o).flatMap(([key, value]) => {
+    const here = path ? `${path}.${key}` : key;
+    if (Array.isArray(value)) return value.slice(0, 1).flatMap((v) => (isObject(v) && depth ? picturesIn({ '0': v }, here, depth - 1) : []));
+    if (!isObject(value)) return [];
+    const inside = depth ? picturesIn(value, here, depth - 1) : [];
+    if (typeof value.uri !== 'string') return inside;
+    const size = value.width && value.height ? `${Number(value.width)}x${Number(value.height)}` : (/[sp](\d+x\d+)/.exec(value.uri)?.[1] ?? 'of unknown size');
+    return [`${here} ${size}`, ...inside];
+  });
+}
+
 /** The address of a photo object's image. */
 export function imageOf(photo: unknown): string | undefined {
   const image = isObject(photo) && isObject(photo.image) ? photo.image : undefined;

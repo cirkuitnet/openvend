@@ -17,6 +17,13 @@ describe('Facebook page data', () => {
     ]);
   });
 
+  it('notes which pictures the list has, without their addresses', () => {
+    const c = new ListingCollector();
+    const at = (size: string) => ({ image: { uri: `https://photos.example/a.jpg?stp=dst-jpg_s${size}&oh=secret` } });
+    c.addJson(JSON.stringify([1, 2].map((id) => ({ id: `${id}`, marketplace_listing_title: 'Lamp', is_sold: false, primary_listing_photo: at('261x260'), listing_photos: [{ full: { uri: 'https://x.example/b', width: 960, height: 720 } }] }))));
+    expect([...c.pictures]).toEqual([['primary_listing_photo.image 261x260', 2], ['listing_photos.0.full 960x720', 2]]);
+  });
+
   it('tells which listings are pending: by what they say, or else by the filter', () => {
     const c = new ListingCollector();
     c.startList(false);

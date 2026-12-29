@@ -158,6 +158,8 @@ export class FacebookAdapter implements BrowserAdapter {
     }
     await save();
     log(`facebook covers: ${covers.sent} of ${collector.size} listings, the rest is downloaded`);
+    const pictures = [...collector.pictures].sort((a, b) => b[1] - a[1]).slice(0, 12);
+    if (pictures.length) log(`facebook pictures in the list: ${pictures.map(([what, n]) => `${what} (${n})`).join(', ')}`);
     if (collector.unclear) {
       throw new AdapterError('error', "Couldn't tell which of your listings are sold: Facebook's page looks different than expected.");
     }

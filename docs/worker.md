@@ -49,7 +49,8 @@ category.
   the item has none, or just the cover from the import.
 - It opens 10 listings per visit, spread over the day, up to 300 a day. It starts
   with 100 on the first day and 200 on the second. 3,000 listings take about 11 days.
-  The account shows how far it is and when it should be done. The newest listings go first, in the order of Facebook's own list.
+  The account shows how far it is and when it should be done. Listings of items you also want to sell somewhere else go first, then the newest,
+  in the order of Facebook's own list.
 - Change the pace or switch it off under **Marketplaces → Settings → Copy descriptions and photos**.
   That choice appears once the account's worker is new enough.
 - A listing under review waits until you have decided what it belongs to.

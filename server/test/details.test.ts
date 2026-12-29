@@ -163,6 +163,16 @@ it('starts at the top of the list, with what is new', async () => {
   expect((await listing('new')).data).not.toHaveProperty('position');
 });
 
+it('opens those first that are wanted on another marketplace', async () => {
+  await visit();
+  await list(ids(0, 30));
+  const other = await t.db.insertInto('marketplace_account').values({ marketplace: 'ebay', label: 'E', status: 'connected' }).returning('id').executeTakeFirstOrThrow();
+  const { item_id } = await listing('L20');
+  await t.db.insertInto('item_marketplace').values({ item_id: item_id!, account_id: other.id, enabled: true }).onConflict((c) => c.columns(['item_id', 'account_id']).doUpdateSet({ enabled: true })).execute();
+  await scheduler.tick();
+  expect((await visit()).payload.externalIds[0]).toBe('L20');
+});
+
 it('opening listings never holds back a take-down', async () => {
   await list(ids(0, 3));
   await set({ settings: JSON.stringify({ quietHours: null, detailsPerDay: 3, takeDown: true, delistsPerDay: 1 }) });

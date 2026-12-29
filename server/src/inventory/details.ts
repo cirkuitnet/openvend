@@ -110,6 +110,8 @@ export class DetailsService {
       .select('external_id')
       .where((eb) => eb.or([eb('details_tried_at', 'is', null), eb('details_tried_at', '<', new Date(now.getTime() - RETRY_MS))]))
       .orderBy('details_tries')
+      // Someone wants these on another marketplace too, which takes the photos and details that only the page has.
+      .orderBy(sql`EXISTS (SELECT 1 FROM item_marketplace m WHERE m.item_id = listing.item_id AND m.enabled AND m.account_id <> listing.account_id)`, 'desc')
       .orderBy('list_position', (o) => o.asc().nullsLast())
       .orderBy('created_at', 'desc')
       .orderBy('id')
