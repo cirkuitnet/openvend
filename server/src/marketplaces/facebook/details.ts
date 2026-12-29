@@ -1,3 +1,4 @@
+import type { ListingDetails } from '@openvend/contract';
 import type { FACEBOOK_CATEGORIES } from './listing.js';
 
 /**
@@ -30,3 +31,19 @@ export const FACEBOOK_CATEGORY_NAMES: Readonly<Record<string, (typeof FACEBOOK_C
   '676772489112490': 'Musical Instruments',
   '393860164117441': 'Antiques & Collectibles',
 };
+
+/**
+ * Facebook names a size after what it is of: "Women's Regular Size", "Men's Size", "Hat Size".
+ * Where a listing has several, one for the waist counts last.
+ */
+export function facebookSize(attributes: Readonly<Record<string, string>> = {}): string | undefined {
+  const rank = (name: string) => (/^size$/i.test(name) ? 0 : /\bwaist\b/i.test(name) ? 2 : 1);
+  const names = Object.keys(attributes).filter((name) => /\bsize$/i.test(name));
+  names.sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1));
+  return names[0] && attributes[names[0]]?.slice(0, 100);
+}
+
+export const facebookDetails = ({ categoryId, attributes }: Pick<ListingDetails, 'categoryId' | 'attributes'>) => ({
+  category: categoryId === undefined ? undefined : FACEBOOK_CATEGORY_NAMES[categoryId],
+  size: facebookSize(attributes),
+});

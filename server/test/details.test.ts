@@ -2,7 +2,9 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import type { Services } from '../src/app.js';
 import { up as fillCategoryNames } from '../src/db/migrations/0025_category_names.js';
+import { up as fillSizes } from '../src/db/migrations/0028_sizes.js';
 import { hashToken } from '../src/lib/crypto.js';
+import { facebookSize } from '../src/marketplaces/facebook/details.js';
 import { detailsDoneAt, detailsEveryMs, detailsToday } from '../src/jobs/pacing.js';
 import type { Scheduler } from '../src/jobs/scheduler.js';
 import { FetchMock, type TestDb, createTestDb, seedFacebookAccount, testApp, testServices } from './helpers.js';
@@ -186,6 +188,33 @@ it("puts Facebook's category number into words", async () => {
   await fillCategoryNames(t.db as never);
   expect(await categories()).toEqual({ A: 'Toys & Games', B: 'Mine', C: null, D: 'Lego' });
   expect((await listing('A')).data).toMatchObject({ category: 'Toys & Games', extra: toys });
+});
+
+it('knows a size under the names Facebook gives it', async () => {
+  expect(facebookSize({ Condition: 'New', 'Hat Style': 'Beanie', 'Sleeve Length': 'Long' })).toBeUndefined();
+  expect(facebookSize({ "Women's Waist Size": '24', "Women's Regular Size": '4' })).toBe('4');
+  expect(facebookSize({ "Women's Waist Size": '24' })).toBe('24');
+  expect(facebookSize({ 'Hat Size': 'OSFM', Size: 'M' })).toBe('M');
+
+  await visit();
+  await list(['A', 'B', 'C']);
+  const of = async (id: string) => (await listing(id)).item_id!;
+  await t.db.updateTable('item').set({ size: 'Mine' }).where('id', '=', await of('B')).execute();
+  await scheduler.tick();
+  const large = { attributes: { Color: 'Red', "Men's Size": 'L' } };
+  await finish(await visit(), { details: [details('A', large), details('B', large), details('C', { attributes: { Color: 'Red' } })] });
+  const sizes = async () => [(await itemOf('A')).size, (await itemOf('B')).size, (await itemOf('C')).size];
+  expect(await sizes()).toEqual(['L', 'Mine', null]);
+
+  // Listings read before the names were known.
+  await t.db.updateTable('item').set({ size: null }).where('id', '=', await of('A')).execute();
+  for (const id of ['A', 'B']) {
+    const { size: _, ...data } = (await listing(id)).data;
+    await t.db.updateTable('listing').set({ data: JSON.stringify(data) }).where('external_id', '=', id).execute();
+  }
+  await fillSizes(t.db as never);
+  expect(await sizes()).toEqual(['L', 'Mine', null]);
+  expect((await listing('A')).data).toMatchObject({ size: 'L', extra: large });
 });
 
 it('fills in what is empty and leaves alone what someone wrote', async () => {

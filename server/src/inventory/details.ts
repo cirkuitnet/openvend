@@ -188,10 +188,8 @@ export class DetailsService {
       .executeTakeFirst();
     if (!listing) return;
     const now = new Date();
-    const { canMarkSold, categoryId, attributes, externalId: _, ...fields } = d;
+    const { canMarkSold, categoryId, attributes, externalId: _, ...fields } = this.registry.completeDetails(listing.marketplace, d);
     const extra = Object.fromEntries(Object.entries({ canMarkSold, categoryId, attributes }).filter(([, v]) => v !== undefined));
-    const category = fields.category ?? this.registry.categoryName(listing.marketplace, categoryId);
-    if (category) fields.category = category;
     const before = listing.data as Partial<ExternalListing>;
     const data: Partial<ExternalListing> = {
       ...before,

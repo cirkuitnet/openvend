@@ -1,5 +1,5 @@
 import { type Kysely, sql } from 'kysely';
-import { FACEBOOK_CATEGORY_NAMES } from '../../marketplaces/facebook/categories.js';
+import { FACEBOOK_CATEGORY_NAMES } from '../../marketplaces/facebook/details.js';
 
 /** Listings opened before the names were known kept only their category's number. */
 export async function up(db: Kysely<unknown>): Promise<void> {

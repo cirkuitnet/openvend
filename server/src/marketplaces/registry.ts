@@ -1,4 +1,4 @@
-import type { ListingField, MarketplaceActions, MarketplaceDescriptor, MarketplaceJobType, PostingDetails } from '@openvend/contract';
+import type { ListingDetails, ListingField, MarketplaceActions, MarketplaceDescriptor, MarketplaceJobType, PostingDetails } from '@openvend/contract';
 import type { Account } from '../db/schema.js';
 
 /** An adapter that runs inside the server, usually against an official API. */
@@ -23,6 +23,9 @@ export interface ItemFacts {
 
 /** What a marketplace asks about an item, with what a person answered completed from what the item says. */
 export type ListingForm = (item: ItemFacts, chosen: PostingDetails) => { fields: ListingField[]; details: PostingDetails };
+
+/** Works out fields the marketplace gives only in its own terms. */
+export type DetailsCompleter = (details: ListingDetails) => { category?: string | undefined; size?: string | undefined };
 
 export interface PreparedForm {
   fields: ListingField[];
@@ -53,7 +56,7 @@ export class MarketplaceRegistry {
   private readonly descriptors = new Map<string, MarketplaceDescriptor>();
   private readonly adapters = new Map<string, ServerAdapter>();
   private readonly forms = new Map<string, ListingForm>();
-  private readonly categoryNames = new Map<string, Readonly<Record<string, string>>>();
+  private readonly completers = new Map<string, DetailsCompleter>();
   private readonly unavailable: { descriptor: MarketplaceDescriptor; setup: ServerSetup }[] = [];
 
   registerServerAdapter<Ctx>(adapter: ServerAdapter<Ctx>): this {
@@ -63,15 +66,14 @@ export class MarketplaceRegistry {
     return this;
   }
 
-  /** `categoryNames`: by the marketplace's own ids, where its pages give only those. */
   registerWorkerMarketplace(
     descriptor: MarketplaceDescriptor & { executor: 'worker' },
     form?: ListingForm,
-    categoryNames?: Readonly<Record<string, string>>,
+    complete?: DetailsCompleter,
   ): this {
     this.descriptors.set(descriptor.id, descriptor);
     if (form) this.forms.set(descriptor.id, form);
-    if (categoryNames) this.categoryNames.set(descriptor.id, categoryNames);
+    if (complete) this.completers.set(descriptor.id, complete);
     return this;
   }
 
@@ -97,8 +99,10 @@ export class MarketplaceRegistry {
     return this.adapters.get(id);
   }
 
-  categoryName(id: string, categoryId: string | undefined): string | undefined {
-    return categoryId === undefined ? undefined : this.categoryNames.get(id)?.[categoryId];
+  /** What a listing's page says about it, with what follows from the marketplace's own ids and names. */
+  completeDetails(id: string, details: ListingDetails): ListingDetails {
+    const more = Object.entries(this.completers.get(id)?.(details) ?? {}).filter(([, v]) => v);
+    return { ...Object.fromEntries(more), ...details };
   }
 
   hasForm(id: string): boolean {
