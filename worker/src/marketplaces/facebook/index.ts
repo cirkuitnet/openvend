@@ -70,6 +70,16 @@ const MAX_SOLD = 1000;
 /** How reading the list ended: at its end, by a limit of ours, or because Facebook stopped loading. */
 type ReadEnd = 'end' | 'stopped' | 'stuck' | 'no listings';
 
+/** For the log: the names of a page's buttons that act on a listing. Only the first words, without titles. */
+async function actionsOn(page: PageContext['page']): Promise<string> {
+  const names = await page
+    .getByRole('button')
+    .evaluateAll((all) => all.map((b) => (b.getAttribute('aria-label') ?? b.textContent ?? '').trim()))
+    .catch(() => [] as string[]);
+  const known = names.flatMap((name) => /^(re-?new|re-?list|delete & relist|boost|bump|mark as|edit|more|manage|confirm|continue|next)\b( (listing|item|sold|pending|available|options))*/i.exec(name)?.[0] ?? []);
+  return `buttons: ${[...new Set(known)].join(', ') || 'none known'}`;
+}
+
 /**
  * Facebook Marketplace. It opens "Your listings" or a listing, scrolls, and reads. It clicks "Mark as sold"
  * and the questions that follow, clicks "Renew", and fills in the form for a new listing, where someone switched
@@ -550,8 +560,7 @@ export class FacebookAdapter implements BrowserAdapter {
 
   /**
    * Facebook has a window with listings that can be renewed, 20 at a time. What a person asked for and
-   * isn't among those is looked up in "Your listings", where such a listing has the same button. In all
-   * of them: the old ones are at the end.
+   * isn't among those is tried on its own page.
    */
   async renewListings(ctx: PageContext, { wanted, others, max }: RenewListingsPayload): Promise<RenewListingsResultInput> {
     const { page, signal } = ctx;
@@ -611,29 +620,28 @@ export class FacebookAdapter implements BrowserAdapter {
       }
 
       const missing = wanted.some((id) => left.has(id)) ? wanted.filter((id) => left.has(id)) : done ? [] : others.slice(0, max);
-      if (!missing.length) return result;
-      const list = new ListingCollector(this.linkOrigin);
-      const end = await this.read(ctx, list, { enough: () => missing.every((id) => list.has(id)) }, { fromHome: false });
-      const titles = list.listings.map((l) => l.title).join('\n');
+      let without = 0;
       for (const id of missing) {
-        if (done >= max) break;
-        const l = list.get(id);
-        if (!l && end === 'stuck') continue;
-        const same = l ? list.listings.filter((o) => squash(o.title) === squash(l.title) && o.status !== 'sold') : [];
-        // As with "Mark as sold", the button names the title.
-        const button = page.getByRole('button', { name: new RegExp(`^Renew( listing)? ${escape(squash(l?.title ?? ''))}$`) });
-        if (!l || l.status === 'sold' || same.length !== 1 || (await button.count()) !== 1) {
+        // Facebook doesn't have the button there, so don't open the rest.
+        if (done >= max || without >= 3) break;
+        const { button, title } = await this.renewButton(ctx, id);
+        if (!button) {
+          without++;
+          left.delete(id);
           result.refused.push(id);
+          await save();
           continue;
         }
-        await renew(id, titles, async () => {
+        without = 0;
+        await renew(id, title, async () => {
           await button.scrollIntoViewIfNeeded({ timeout: 10_000 });
           await button.click({ timeout: 10_000 });
-          return answers.saysRenewed(id, Math.max(15_000 * this.pace, 1500));
+          const renewed = await answers.saysRenewed(id, Math.max(15_000 * this.pace, 1500));
+          if (!renewed) log(`facebook listing page: no answer to "Renew", ${await actionsOn(page)}`);
+          return renewed;
         });
       }
-      // Not again by itself: some may have been renewed.
-      if (end === 'stuck' && missing.some((id) => !list.has(id))) throw stalled(list, 'error');
+      if (without >= 3) result.refused.push(...missing.filter((id) => left.has(id)));
       return result;
     } catch (e) {
       // What was done counts, whatever came after.
@@ -641,6 +649,32 @@ export class FacebookAdapter implements BrowserAdapter {
       throw e;
     } finally {
       stop();
+    }
+  }
+
+  /** "Renew" on a listing's own page, if Facebook has it there. `title`: what the seller wrote on that page. */
+  private async renewButton(ctx: PageContext, externalId: string): Promise<{ button: Locator | null; title: string }> {
+    const { page, signal } = ctx;
+    const details = new DetailsCollector(externalId);
+    const listing = new ListingCollector(this.linkOrigin);
+    const stops = [details.listen(page), listing.listen(page)];
+    try {
+      await this.open(page, `/marketplace/item/${externalId}/`);
+      await this.pause(4, 8, signal);
+      await details.addPage(page);
+      await listing.addPage(page);
+      const title = listing.listings.map((l) => l.title).concat(details.details?.description ?? []).join('\n');
+      await this.check(ctx, listing, title);
+      // Not "Relist", which deletes the listing and posts it again.
+      const button = page.getByRole('button', { name: /^Renew( listing)?$/i }).filter({ visible: true });
+      const here = new URL(page.url()).pathname.includes(`/${externalId}`);
+      if (here) await button.first().waitFor({ timeout: Math.max(20_000 * this.pace, 500) }).catch(() => {});
+      const n = await button.count();
+      if (here && n === 1) return { button, title };
+      log(`facebook listing page: ${here ? `${n} "Renew"` : 'opened a different one'}, ${await actionsOn(page)}`);
+      return { button: null, title };
+    } finally {
+      for (const stop of stops) stop();
     }
   }
 
@@ -756,13 +790,11 @@ export class FacebookAdapter implements BrowserAdapter {
   }
 }
 
-const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 /** Spaces as the browser reads them out in a button's name. */
 const squash = (title: string) => title.replace(/\s+/g, ' ').trim();
 
-const stalled = (c: ListingCollector, code: 'transient' | 'error' = 'transient') =>
-  new AdapterError(code, `Facebook stopped loading your listings after the first ${c.size}.`);
+const stalled = (c: ListingCollector) =>
+  new AdapterError('transient', `Facebook stopped loading your listings after the first ${c.size}.`);
 
 /** How far down the page is, and any part of it that scrolls by itself, at a point in the window. */
 const placeAt = (page: PageContext['page'], x: number, y: number) =>

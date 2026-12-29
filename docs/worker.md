@@ -120,10 +120,11 @@ To have it done by itself, choose how many a day under **Marketplaces → Settin
 It is off by default.
 
 - Facebook says when each listing can be renewed. On the account we looked at, that was after 7 days.
-- The worker uses Facebook's own "Renew listings" window, and counts a listing as renewed only when
-  Facebook says so.
+- The worker uses Facebook's own "Renew listings" window, which shows 20 at a time. One you asked for that
+  isn't in it is tried on its own page. It counts as renewed only when Facebook says so.
 - It never uses **Relist**, which deletes a listing and posts it again.
-- So far this has only been tested against a stand-in for Facebook.
+- The window works on real listings. Renewing from a listing's own page has only been tested against a
+  stand-in for Facebook.
 
 ## Going easy on Facebook
 
@@ -135,7 +136,7 @@ It is off by default.
 | Copying details | Up to 300 listings a day (100 on the first day, 200 on the second), 10 per visit, 15 to 45 seconds between them. Listings put up or marked sold that day count too. |
 | New listings | At most 10 a day, evenly between 9 AM and 9 PM |
 | Marking sold | At most 20 in 24 hours, 10 minutes apart |
-| Renewing | At most 50 in 24 hours, up to 10 per visit. To find one you asked for, it may read the whole list. |
+| Renewing | At most 50 in 24 hours, up to 10 per visit. |
 | Photos | One every 15 seconds, one at a time. First photos that the list showed during an import needn't be downloaded. |
 | Quiet hours | 11 PM to 7 AM (time zone: `TZ` in `.env`). What you ask for yourself still runs. |
 

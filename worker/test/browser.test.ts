@@ -11,7 +11,7 @@ import { JobLoop } from '../src/jobs.js';
 import type { BrowserAdapter, PageContext } from '../src/marketplaces/adapter.js';
 import { FacebookAdapter } from '../src/marketplaces/facebook/index.js';
 import { LiveSignIn } from '../src/sign-in.js';
-import { type FakeFacebook, fakeFacebook, newForm, renewal } from '../src/stand-in.js';
+import { type FakeFacebook, detailsOf, fakeFacebook, newForm, renewal } from '../src/stand-in.js';
 
 let fb: FakeFacebook;
 let adapter: FacebookAdapter;
@@ -555,6 +555,9 @@ describe('an account with many listings', () => {
     const old = (n: number) => {
       for (const l of fb.listings.slice(0, n)) l.marketplace_bump_info = renewal(0);
     };
+    const pages = (...ids: string[]) => {
+      for (const id of ids) fb.details[id] = detailsOf(Number(id), 'As pictured.', 'Used - Good');
+    };
     const numbers = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => String(from + i));
 
     it('renews what was asked for first, then others Facebook offers, and nothing else', async () => {
@@ -585,15 +588,30 @@ describe('an account with many listings', () => {
       expect(result.more).not.toBe(false);
     });
 
-    it('finds one that is further down in the list', async () => {
+    it('renews one that is not in the window on its own page', async () => {
       old(60);
-      fb.listings[44]!.marketplace_listing_title = 'Vase (blue) 5" + lid?';
+      pages('45', '50', '51', '390');
+      fb.listings[44]!.marketplace_listing_title = 'Unusual Activity, a novel';
+      // The same title is no problem there.
       fb.listings[49]!.marketplace_listing_title = 'Thing 50';
-      fb.listings[50]!.marketplace_listing_title = 'Thing  50';
-      const result = await renew({ wanted: ['45', '50', '390'] });
-      expect(fb.renewed).toEqual(['45']);
-      expect(result).toMatchObject({ renewed: [{ externalId: '45' }], refused: ['50', '390'] });
+      fb.listings[50]!.marketplace_listing_title = 'Thing 50';
+      const result = await renew({ wanted: ['45', '390', '50'] });
+      expect(fb.renewed).toEqual(['45', '50']);
+      expect(fb.relisted).toEqual([]);
+      expect(result).toMatchObject({ renewed: [{ externalId: '45' }, { externalId: '50' }], refused: ['390'] });
       expect(result.more).not.toBe(false);
+    });
+
+    it('opens no more pages when they turn out not to have the button', async () => {
+      old(60);
+      pages('45', '46', '47', '48', '49');
+      fb.renewButton = false;
+      const refused: string[] = [];
+      const result = await renew({ wanted: numbers(45, 49) }, { reportRenewed: async (_, ids) => !!refused.push(...ids) });
+      expect(fb.opened).toEqual(numbers(45, 47));
+      expect([...refused, ...(result.refused ?? [])]).toEqual(numbers(45, 49));
+      expect(fb.renewed).toEqual([]);
+      expect(fb.relisted).toEqual([]);
     });
 
     it('takes only what is up for renewal, and says when there is nothing', async () => {
