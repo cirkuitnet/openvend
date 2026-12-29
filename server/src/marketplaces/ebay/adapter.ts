@@ -11,16 +11,21 @@ import {
   type MarketplaceDescriptor,
   type PostListingPayload,
   type PostListingResult,
+  type PostingDetails,
 } from '@openvend/contract';
+import { sql } from 'kysely';
+import { AiError } from '../../ai/models.js';
+import type { AiService } from '../../ai/service.js';
 import type { EbayConfig } from '../../config.js';
-import type { Database } from '../../db/index.js';
+import { type Database, json } from '../../db/index.js';
 import type { Account } from '../../db/schema.js';
 import { type PhotoStore, photoForListing } from '../../inventory/photos.js';
 import type { Sealer } from '../../lib/crypto.js';
 import type { ServerAdapter } from '../registry.js';
 import { EbayCatalog } from './catalog.js';
 import { EbayClient, EbayTradingError, escapeXml } from './client.js';
-import { ebayPostingSettings, inWords, itemXml, listingUuid, prepareListing } from './listing.js';
+import { EbayFiller, JOB_WAITS_MS } from './fill.js';
+import { NO_CONDITION, type PreparedListing, ebayPostingSettings, inWords, itemXml, listingUuid, prepareListing } from './listing.js';
 import { type OrdersPage, type TradingItem, mapItem, mapListingStatus, mapOrder } from './mapping.js';
 import type { EbayCredentials } from './oauth.js';
 import { ShippingServices } from './policies.js';
@@ -80,6 +85,7 @@ export interface EbayAdapterDeps {
   db: Database;
   sealer: Sealer;
   photos: Pick<PhotoStore, 'read'>;
+  ai: AiService;
   fetch?: typeof fetch;
 }
 
@@ -99,10 +105,13 @@ export class EbayAdapter implements ServerAdapter<EbayContext> {
 
   /** eBay's categories and what it asks in each. */
   readonly catalog: EbayCatalog;
+  /** Answers what eBay asks with a connected AI. */
+  readonly filler: EbayFiller;
   readonly shippingServices = new ShippingServices();
 
   constructor(private readonly deps: EbayAdapterDeps) {
     this.catalog = new EbayCatalog(deps.config, deps.fetch);
+    this.filler = new EbayFiller(deps.db, deps.ai, this.catalog, deps.photos);
   }
 
   readyToPost(account: Pick<Account, 'settings'>): boolean {
@@ -214,8 +223,9 @@ export class EbayAdapter implements ServerAdapter<EbayContext> {
     if (payload.price.currency !== ctx.currency) {
       throw new AdapterError('unsupported', `The price is in ${payload.price.currency}, but this eBay site sells in ${ctx.currency}`);
     }
-    const { details, missing } = await prepareListing(this.catalog, payload, payload.details ?? {});
-    if (missing.length) throw new AdapterError('unsupported', `eBay needs ${inWords(missing)}. Edit the item to add it under eBay details`);
+    const { details, missing } = await this.answers(payload);
+    const open = [...missing, ...(details.check ?? [])];
+    if (open.length) throw new AdapterError('unsupported', `eBay needs ${inWords(open)}`, { needsDetails: true });
 
     const photoUrls: string[] = [];
     for (const id of payload.photoIds.slice(0, MAX_PHOTOS)) {
@@ -242,12 +252,82 @@ export class EbayAdapter implements ServerAdapter<EbayContext> {
     } catch (err) {
       if (!(err instanceof EbayTradingError)) throw err;
       if (!err.errorCodes.includes(SAME_UUID)) {
+        const lacks = /^The item specific (.+?) is missing/.exec(err.explanation)?.[1];
+        if (lacks) await this.insist(payload, lacks);
+        if (lacks) throw new AdapterError('unsupported', `eBay needs ${lacks}`, { needsDetails: true, cause: err });
         if (err.code !== 'error' && err.code !== 'rate_limited') throw err;
         throw new AdapterError(err.code, err.explanation, { ...err.options, cause: err });
       }
       id = await this.madeBefore(ctx, err);
     }
     return { externalId: id, url: ctx.client.viewItemUrl(id), extra: { listingType: 'FixedPriceItem' } };
+  }
+
+  /** What eBay asks, answered from what a person chose and the item says, and by a connected AI. */
+  private async answers(payload: PostListingPayload): Promise<PreparedListing> {
+    // An earlier try may have left the AI's answers there.
+    const chosen = (await this.choice(payload)) ?? payload.details ?? {};
+    const facts = {
+      title: payload.title,
+      description: payload.description,
+      brand: payload.brand,
+      size: payload.size,
+      condition: payload.condition,
+      category: payload.category,
+      attributes: await this.filler.attributes(payload.itemId),
+    };
+    const prepared = await prepareListing(this.catalog, facts, chosen);
+    if (chosen.aiFilled || !(await this.filler.isOn())) return prepared;
+    try {
+      const filled = await this.filler.fill(facts, chosen, payload.photoIds, JOB_WAITS_MS);
+      await this.remember(payload, chosen, filled.details);
+      return filled;
+    } catch (err) {
+      if (!(err instanceof AiError)) throw err;
+      // It may be off for an hour. That is no reason to ask a person about every item in line.
+      const asksPerson = !prepared.form || err.lasting || prepared.missing.includes(NO_CONDITION);
+      if (asksPerson || !prepared.missing.length) return prepared;
+      throw new AdapterError('transient', `eBay needs ${inWords(prepared.missing)}, and the AI that could fill it in didn't answer. ${err.message}`, {
+        needsDetails: true,
+      });
+    }
+  }
+
+  private async choice({ itemId, accountId }: PostListingPayload): Promise<PostingDetails | null> {
+    const row = await this.deps.db.selectFrom('item_marketplace').select('details').where('item_id', '=', itemId).where('account_id', '=', accountId).executeTakeFirst();
+    return row?.details ?? null;
+  }
+
+  /**
+   * Keeps what the AI said, for the next try and for people to see. Only that: what the item itself says
+   * is looked up each time, since someone may still correct it. Unless someone chose something else meanwhile.
+   */
+  private async remember({ itemId, accountId }: PostListingPayload, chosen: PostingDetails, filled: PostingDetails): Promise<void> {
+    const { conditionId: _, aspects = {}, suggested = [], ...rest } = filled;
+    const kept: PostingDetails = {
+      ...rest,
+      ...(chosen.conditionId ? { conditionId: chosen.conditionId } : {}),
+      aspects: { ...chosen.aspects, ...Object.fromEntries(Object.entries(aspects).filter(([name]) => suggested.includes(name))) },
+      ...(suggested.length ? { suggested } : {}),
+    };
+    await this.save(itemId, accountId, chosen, kept);
+  }
+
+  private async save(itemId: string, accountId: string, before: PostingDetails, details: PostingDetails): Promise<void> {
+    await this.deps.db
+      .updateTable('item_marketplace')
+      .set({ details: json(details) })
+      .where('item_id', '=', itemId)
+      .where('account_id', '=', accountId)
+      .where(sql<boolean>`COALESCE(details, '{}'::jsonb) = ${json(before)}::jsonb`)
+      .execute();
+  }
+
+  /** eBay wants an answer its own list doesn't call required. The form asks for it from now on. */
+  private async insist({ itemId, accountId, details }: PostListingPayload, name: string): Promise<void> {
+    const chosen = (await this.choice({ itemId, accountId } as PostListingPayload)) ?? details ?? {};
+    const { aiFilled: _, ...rest } = chosen;
+    await this.save(itemId, accountId, chosen, { ...rest, alsoRequired: [...new Set([...(chosen.alsoRequired ?? []), name])] });
   }
 
   /** An earlier try did go through. The listing it made, unless that has ended since. */

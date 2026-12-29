@@ -14,6 +14,8 @@ What you get:
 - **Text for each marketplace.** Under **Sell on**, choose **Write different text per marketplace**,
   then **Suggest text for each marketplace**. It rewords your title and description the way each one
   reads best and keeps to its title length. It adds no facts, and what you wrote yourself stays.
+- **eBay's questions.** Fills in the category, item specifics and an estimated weight, and marks what it
+  wrote. You check its guesses before the item goes up. See [eBay](ebay.md).
 - **Search in your own words.** "Winter coats under $50 that have been up for two months" sets the
   search, filters and order for you. You see what it set and can change it.
 
@@ -93,6 +95,8 @@ To the provider you chose, and nobody else:
   and lose hidden data such as where they were taken.
 - **For the text of each marketplace**: the title, description, brand, size, condition and category on
   the form, and which marketplaces are switched on. No photos.
+- **For eBay's questions**: the same as for a listing, what the marketplace an item was copied from says
+  about it, and eBay's own questions and categories. This also happens when an item goes up, once per item.
 - **To compare two things that may be the same**: the title, size and first photo of each, made smaller in
   the same way.
 - **For a search**: the sentence, the names of your marketplaces and your tags. Not your items.

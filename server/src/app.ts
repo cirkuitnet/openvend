@@ -110,7 +110,8 @@ export function createServices(
   const queue = new JobQueue(db);
   const registry = new MarketplaceRegistry();
   const photos = new PhotoStore(db, config.UPLOAD_DIR, fetchImpl);
-  const ebay = config.ebay ? new EbayAdapter({ config: config.ebay, db, sealer, photos, fetch: fetchImpl }) : null;
+  const ai = new AiService(db, sealer, fetchImpl);
+  const ebay = config.ebay ? new EbayAdapter({ config: config.ebay, db, sealer, photos, ai, fetch: fetchImpl }) : null;
   if (ebay) registry.registerServerAdapter(ebay);
   else registry.registerUnavailable(ebayDescriptor, EBAY_SETUP);
   registry.registerWorkerMarketplace(facebookDescriptor, facebookForm, facebookDetails);
@@ -119,7 +120,6 @@ export function createServices(
   const details = new DetailsService(db, queue, registry, inventory);
   const duplicates = new Duplicates(db, photos);
   const matches = new Matches(db, inventory, duplicates, photos);
-  const ai = new AiService(db, sealer, fetchImpl);
   const posting = new PostingService(db, queue, registry, inventory, details, matches);
   const renew = new RenewService(db, queue, registry);
   const jobs = new JobService(db, queue, registry, inventory, importer, posting, details, renew);

@@ -82,6 +82,14 @@ export const PostingDetails = z.object({
   aspects: z.record(z.string().min(1).max(100), z.array(z.string().min(1).max(200)).max(50)).optional(),
   /** With its packaging, where shipping is charged by weight. */
   weightOz: z.number().int().positive().max(100_000).optional(),
+  /** What the AI answered and nobody has looked at: `category`, `weight`, or the name of an aspect. */
+  suggested: z.array(z.string().max(100)).max(100).optional(),
+  /** Of those, required answers that are only a guess. The item waits until a person has seen them. */
+  check: z.array(z.string().max(100)).max(100).optional(),
+  /** The AI has answered this form, so an empty field is one it left empty, or that a person emptied. */
+  aiFilled: z.boolean().optional(),
+  /** Aspects the marketplace insisted on although its own list calls them optional, or doesn't have them. */
+  alsoRequired: z.array(z.string().max(100)).max(50).optional(),
 });
 export type PostingDetails = z.infer<typeof PostingDetails>;
 

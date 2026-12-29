@@ -208,7 +208,9 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
     final id = c.account.marketplace;
     final ask = specialMarketplaces[id]?.askDetails ?? showListingDetails;
     final answers = await ask(context, id, (
+      id: _choices.item?.id,
       title: title,
+      description: c.ownDescription ?? known(widget.description),
       brand: known(widget.brand),
       size: known(widget.size),
       condition: known(widget.condition),

@@ -95,6 +95,33 @@
             "minimum": 0,
             "exclusiveMinimum": true,
             "maximum": 100000
+          },
+          "suggested": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          "check": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          "aiFilled": {
+            "type": "boolean"
+          },
+          "alsoRequired": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            }
           }
         }
       },
@@ -341,6 +368,54 @@
         },
         "required": [
           "name"
+        ]
+      },
+      "PrepareEbayListingBody": {
+        "type": "object",
+        "properties": {
+          "itemId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 100000
+          },
+          "brand": {
+            "nullable": true,
+            "type": "string",
+            "maxLength": 200
+          },
+          "size": {
+            "nullable": true,
+            "type": "string",
+            "maxLength": 100
+          },
+          "condition": {
+            "nullable": true,
+            "type": "string",
+            "maxLength": 200
+          },
+          "category": {
+            "nullable": true,
+            "type": "string",
+            "maxLength": 500
+          },
+          "details": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PostingDetailsInput"
+              }
+            ]
+          }
+        },
+        "required": [
+          "title"
         ]
       },
       "MarketplaceChoice": {
@@ -1068,6 +1143,33 @@
             "minimum": 0,
             "exclusiveMinimum": true,
             "maximum": 100000
+          },
+          "suggested": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          "check": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          "aiFilled": {
+            "type": "boolean"
+          },
+          "alsoRequired": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            }
           }
         }
       },
@@ -1159,6 +1261,9 @@
           "mayBeUp": {
             "type": "boolean"
           },
+          "needsDetails": {
+            "type": "boolean"
+          },
           "canListNow": {
             "type": "boolean"
           },
@@ -1191,6 +1296,7 @@
           "missing",
           "error",
           "mayBeUp",
+          "needsDetails",
           "canListNow",
           "posting",
           "waitsFor",
@@ -3126,12 +3232,17 @@
           },
           "message": {
             "type": "string"
+          },
+          "needsDetails": {
+            "default": false,
+            "type": "boolean"
           }
         },
         "required": [
           "kind",
           "accounts",
-          "fields"
+          "fields",
+          "needsDetails"
         ]
       },
       "ItemToFix": {
@@ -7827,6 +7938,9 @@
                       },
                       "acted": {
                         "type": "boolean"
+                      },
+                      "needsDetails": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -8586,43 +8700,38 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "title": {
-                    "type": "string",
-                    "maxLength": 500
-                  },
-                  "brand": {
-                    "nullable": true,
-                    "type": "string",
-                    "maxLength": 200
-                  },
-                  "size": {
-                    "nullable": true,
-                    "type": "string",
-                    "maxLength": 100
-                  },
-                  "condition": {
-                    "nullable": true,
-                    "type": "string",
-                    "maxLength": 200
-                  },
-                  "category": {
-                    "nullable": true,
-                    "type": "string",
-                    "maxLength": 500
-                  },
-                  "details": {
-                    "allOf": [
-                      {
-                        "$ref": "#/components/schemas/PostingDetailsInput"
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "title"
-                ]
+                "$ref": "#/components/schemas/PrepareEbayListingBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EbayForm"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/marketplaces/ebay/fill": {
+      "post": {
+        "operationId": "fillEbayListing",
+        "tags": [
+          "ebay"
+        ],
+        "description": "Like prepareEbayListing, but the connected AI also answers what is still empty, from the text and the photos the item has, and estimates the weight. Its answers are named in `details.suggested`. Saves nothing and lists nothing.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrepareEbayListingBody"
               }
             }
           }

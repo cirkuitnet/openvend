@@ -9,18 +9,31 @@ import '../widgets/states.dart';
 import 'listing_field.dart';
 
 /// What the form says about an item, for a marketplace to find a category and answers from.
-typedef ItemFacts = ({String title, String? brand, String? size, String? condition, String? category});
+/// [id] is null for one that isn't saved yet.
+typedef ItemFacts = ({
+  String? id,
+  String title,
+  String? description,
+  String? brand,
+  String? size,
+  String? condition,
+  String? category,
+});
 
 /// What someone settled on, and what the marketplace still asks for.
 typedef ListingAnswers = ({PostingDetailsInput details, List<String> missing});
 
 /// Asks what a marketplace wants to know about an item. Null when cancelled.
+///
+/// With [onSave], the item goes up with these answers: it takes no less than what the marketplace needs, and
+/// stays open while they are saved and when that fails.
 typedef AskDetails = Future<ListingAnswers?> Function(
   BuildContext context,
   String marketplace,
   ItemFacts facts,
-  PostingDetailsInput? details,
-);
+  PostingDetailsInput? details, {
+  Future<void> Function(ListingAnswers answers)? onSave,
+});
 
 /// The last part of "Clothing > Women > Coats".
 String categoryLeaf(String path) => path.split(' > ').last;

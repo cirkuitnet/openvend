@@ -198,6 +198,8 @@ export const ItemMarketplaceDto = z.object({
   error: z.string().nullable(),
   /** It failed, but may be up all the same. Someone has to look, and say so with settleListing. */
   mayBeUp: z.boolean(),
+  /** It failed because the marketplace asks something nobody answered. Its details settle it. */
+  needsDetails: z.boolean(),
   /** Whether "List now" would do something. */
   canListNow: z.boolean(),
   /** It is going up right now. */
@@ -221,6 +223,7 @@ export const toItemMarketplaceDto = (c: ItemChoice): z.infer<typeof ItemMarketpl
   missing: c.missing,
   error: c.postError,
   mayBeUp: c.mayBeUp,
+  needsDetails: c.needsDetails,
   canListNow: c.canListNow,
   posting: c.posting,
   waitsFor: c.waitsFor,

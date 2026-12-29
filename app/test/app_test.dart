@@ -319,6 +319,7 @@ void main() {
       'error': error,
       'missing': <Object?>[],
       'mayBeUp': false,
+      'needsDetails': false,
       'canListNow': canListNow,
       'posting': posting,
       'waitsFor': waitsFor,
@@ -873,7 +874,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('Regular'));
       await t.pumpAndSettle();
-      await t.tap(find.text('More item specifics'));
+      await t.tap(find.text('More details'));
       await t.pumpAndSettle();
       await enter(t, 'Color', '');
       await enter(t, 'Pounds', '2');
@@ -902,6 +903,65 @@ void main() {
           },
           'weightOz': 40,
         },
+      });
+    });
+
+    testWidgets('the AI answers what eBay asks, and marks what is only a guess', (t) async {
+      final empty = {
+        ...form,
+        'details': <String, Object?>{'categoryId': '63862', 'categoryName': 'Coats'},
+      };
+      server
+        ..on('GET /api/ai', {'draft': true, 'autoDraft': false, 'search': true, 'adapt': true})
+        ..on('POST /api/marketplaces/ebay/prepare', empty)
+        ..on('POST /api/marketplaces/ebay/fill', {
+          ...form,
+          'missing': <String>[],
+          'details': {
+            'categoryId': '63862',
+            'categoryName': 'Coats',
+            'conditionId': '3000',
+            'aspects': {
+              'Brand': ['Pendleton'],
+              'Size Type': ['Regular'],
+            },
+            'weightOz': 39,
+            'suggested': ['Brand', 'Size Type', 'weight'],
+            'check': ['Brand'],
+            'aiFilled': true,
+          },
+        })
+        ..on('GET /api/items/$itemId', detail())
+        ..on('POST /api/items', itemJson());
+      await t.pumpApp(server, size: const Size(1200, 2400));
+      await t.tap(find.text('Add item'));
+      await t.pumpAndSettle();
+      await enter(t, 'Title', 'Coat');
+      await t.tap(find.text('eBay details'));
+      await t.pumpAndSettle();
+      expect(find.widgetWithText(TextFormField, 'Regular'), findsOneWidget);
+      expect(find.text('Just a guess. Please check.'), findsOneWidget);
+      expect(find.text('Estimated'), findsOneWidget);
+      await t.enterText(find.widgetWithText(TextFormField, 'Brand').last, 'Woolrich');
+      await enter(t, 'Ounces', '9');
+      await t.pumpAndSettle();
+      expect(find.text('Just a guess. Please check.'), findsNothing);
+      expect(find.text('Estimated'), findsNothing);
+      await t.tap(find.text('Done'));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(FilledButton, 'Add item'));
+      await t.pumpAndSettle();
+      final sent = ((server.sent('POST /api/items')! as Map)['marketplaces'] as List).first as Map;
+      expect(sent['details'], {
+        'categoryId': '63862',
+        'categoryName': 'Coats',
+        'conditionId': '3000',
+        'aspects': {
+          'Brand': ['Woolrich'],
+          'Size Type': ['Regular'],
+        },
+        'weightOz': 41,
+        'aiFilled': true,
       });
     });
 

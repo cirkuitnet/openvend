@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import sharp from 'sharp';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Services } from '../src/app.js';
 import type { ServerJobRunner } from '../src/jobs/runner.js';
 import type { Scheduler } from '../src/jobs/scheduler.js';
@@ -124,6 +124,137 @@ async function round(): Promise<void> {
 const sent = () => mock.tradingCalls('AddFixedPriceItem').map((c) => c.body);
 const FULL = { aspects: { 'Size Type': ['Regular'] } };
 
+/** A connected AI. `answer` gets what it was asked, and gives the form's answers. */
+async function connectAi(answer: (question: { system: string; text: string; photos: number }) => object | Response) {
+  await t.db.insertInto('ai_settings').values({ provider: 'custom', base_url: 'http://ai.test/v1', model: 'm', reads_photos: true, auto_draft: true, smart_search: true }).execute();
+  mock
+    .on((r) => r.url.host === 'ai.test' && r.method === 'GET', () => json({ object: 'list', data: [{ id: 'm', object: 'model' }] }))
+    .on(
+      (r) => r.url.host === 'ai.test' && r.method === 'POST',
+      (r) => {
+        const [system, user] = JSON.parse(r.body).messages;
+        const out = answer({ system: system.content, text: user.content.at(-1).text, photos: user.content.length - 1 });
+        if (out instanceof Response) return out;
+        return json({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(out) } }] });
+      },
+    );
+}
+
+describe('with a connected AI', () => {
+  afterEach(async () => {
+    await t.db.deleteFrom('ai_settings').execute();
+  });
+
+  it('answers what eBay asks and estimates the weight, then lists the item', async () => {
+    let asked = '';
+    await connectAi(({ text, photos }) => {
+      asked = text;
+      expect(photos).toBe(1);
+      return {
+        answers: [
+          { field: 'size type', values: ['regular'], from: 'photo' },
+          { field: 'Season', values: ['Winter'], from: 'guess' },
+          { field: 'Made up', values: ['x'], from: 'text' },
+        ],
+        weightOz: 38.2,
+      };
+    });
+    const id = await add(undefined);
+    await round();
+    expect(asked).toContain('Size Type (REQUIRED): Regular | Plus');
+    // Already known, so not asked.
+    expect(asked).not.toContain('- Department');
+    expect(sent()[0]).toContain('<Name>Size Type</Name><Value>Regular</Value>');
+    expect(sent()[0]).toContain('unit="oz">7<');
+    // Nobody needs a guess where eBay can do without.
+    expect(sent()[0]).not.toContain('Season');
+    expect(await on(id)).toMatchObject({ state: 'listed', details: { weightOz: 39, suggested: ['Size Type', 'weight'], aiFilled: true } });
+    // Only what the AI said is kept, so someone can still correct the item.
+    expect((await on(id)).details.aspects).toEqual({ 'Size Type': ['Regular'] });
+  });
+
+  it('leaves a guess to a person, with the answer ready', async () => {
+    let asked = 0;
+    await connectAi(() => (asked++, { answers: [{ field: 'Size Type', values: ['Regular'], from: 'text' }, { field: 'Brand', values: ['Patagonia'], from: 'photo' }], weightOz: null }));
+    const id = await add(undefined, { brand: null, title: 'Wool Coat Women' });
+    await round();
+    expect(sent()).toHaveLength(0);
+    expect(await on(id)).toMatchObject({ state: 'failed', error: 'eBay needs Brand', needsDetails: true });
+    // The form opens with what the AI said before.
+    const form = await call('POST', '/marketplaces/ebay/prepare', { itemId: id, title: 'Wool Coat Women', size: 'M', condition: 'Used - Like New', details: (await on(id)).details });
+    expect(form).toMatchObject({ missing: [], details: { check: ['Brand'], aspects: { Brand: ['Patagonia'], Size: ['M'] }, suggested: ['Brand', 'Size Type'] } });
+    // Someone who looked at it settles it.
+    const { suggested: _, check: __, ...details } = form.details;
+    await call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: ebay, enabled: true, details }] });
+    await round();
+    expect((await on(id)).state).toBe('listed');
+    expect(asked).toBeLessThanOrEqual(2); // Category and form, once.
+  });
+
+  it('lets a corrected item go before what the AI found', async () => {
+    await connectAi(() => ({ answers: [], weightOz: null }));
+    const form = await call('POST', '/marketplaces/ebay/prepare', {
+      title: 'Wool Coat Women', brand: 'Patagonia', details: { categoryId: '63862', aspects: { Brand: ['Unbranded'], 'Size Type': ['Plus'] }, suggested: ['Brand', 'Size Type'], check: ['Brand', 'Size Type'], aiFilled: true },
+    });
+    expect(form.details).toMatchObject({ aspects: { Brand: ['Patagonia'] }, suggested: ['Size Type'], check: ['Size Type'] });
+  });
+
+  it('does not take any number in the text for a size', async () => {
+    await connectAi(() => ({ answers: [{ field: 'Size', values: ['L'], from: 'photo' }, { field: 'Size Type', values: ['Regular'], from: 'photo' }], weightOz: null }));
+    const ask = (description: string) => call('POST', '/marketplaces/ebay/fill', { title: 'Wool Coat Women', brand: 'Patagonia', description, condition: 'Used' });
+    const isGuess = async (text: string) => { const d = (await ask(text)).details; return !d.aspects.Size || !!d.check?.includes('Size'); };
+    expect(await isGuess('Fits in an L shaped box')).toBe(true);
+    expect(await isGuess('Lovely, size L')).toBe(false);
+  });
+
+  it('suggests "Unbranded" for a thing without a brand, and keeps what a person chose', async () => {
+    await connectAi(() => ({ answers: [{ field: 'Size Type', values: ['Plus'], from: 'photo' }, { field: 'Color', values: ['Gray'], from: 'photo' }], weightOz: 500 }));
+    const form = await call('POST', '/marketplaces/ebay/fill', {
+      title: 'Wool Coat Women', size: 'M', condition: 'Used', details: { categoryId: '63862', weightOz: 20, aspects: { 'Size Type': ['Regular'], Color: [] } },
+    });
+    // It may have one that can't be seen, so a person has to look.
+    expect(form).toMatchObject({ details: { check: ['Brand'], weightOz: 20, aspects: { Brand: ['Unbranded'], 'Size Type': ['Regular'] }, suggested: ['Brand'] } });
+    expect(form.details.aspects).not.toHaveProperty('Color');
+  });
+
+  it('picks the category that fits, not the first one for the words in the title', async () => {
+    mock.on((r) => r.url.pathname.endsWith('/get_category_suggestions'), () =>
+      json({ categorySuggestions: [{ category: { categoryId: '1', categoryName: 'Posters' } }, { category: { categoryId: '63862', categoryName: 'Coats' } }] }),
+    );
+    await connectAi(({ text }) => (text.includes('Categories:') ? { id: '63862' } : { answers: [], weightOz: null }));
+    const form = await call('POST', '/marketplaces/ebay/fill', { title: 'Coat' });
+    expect(form.details).toMatchObject({ categoryId: '63862', categoryName: 'Coats', suggested: expect.arrayContaining(['category']) });
+  });
+
+  it('goes on without the AI when it is off, and says so to someone who asks for it', async () => {
+    await connectAi(() => new Response('no', { status: 500 }));
+    const id = await add(FULL);
+    await round();
+    expect((await on(id)).state).toBe('listed');
+    // One that needs it waits for it, before anyone is asked.
+    await t.db.deleteFrom('job').execute();
+    const other = await add(undefined, { sku: null });
+    await round();
+    expect(await on(other)).toMatchObject({ state: 'waiting', waitsFor: 'retry' });
+    // A wrong key doesn't pass, so that item goes to a person and the next one gets its turn.
+    await t.db.deleteFrom('job').execute();
+    await t.db.updateTable('item_marketplace').set({ post_error: null }).execute();
+    mock.on((r) => r.url.host === 'ai.test' && r.method === 'POST', () => new Response('no', { status: 401 }));
+    await round();
+    expect(await on(other)).toMatchObject({ state: 'failed', needsDetails: true });
+    const res = await app.inject({ method: 'POST', url: '/api/marketplaces/ebay/fill', headers, payload: { title: 'Coat' } });
+    expect(res.statusCode).toBe(424);
+  });
+
+  it("takes the marketplace's own words for color and material", async () => {
+    const id = await add(FULL, { title: 'Coat for Women' });
+    const fb = await t.db.insertInto('marketplace_account').values({ marketplace: 'facebook', label: 'F', status: 'connected' }).returning('id').executeTakeFirstOrThrow();
+    await t.db.insertInto('listing').values({ item_id: id, account_id: fb.id, marketplace: 'facebook', external_id: 'f1', status: 'active', title: 'Coat', link_state: 'linked', data: JSON.stringify({ extra: { attributes: { Color: 'gray' } } }) } as never).execute();
+    const form = await call('POST', '/marketplaces/ebay/prepare', { itemId: id, title: 'Coat for Women' });
+    expect(form.details.aspects).toMatchObject({ Color: ['Gray'] });
+  });
+});
+
 describe('posting to eBay', () => {
   it('sends the item with its photos, policies, category and specifics', async () => {
     const id = await add({ ...FULL, weightOz: 40 });
@@ -179,7 +310,7 @@ describe('posting to eBay', () => {
     expect(await on(id)).toMatchObject({ state: 'failed', error: expect.stringContaining('eBay needs a condition and Size Type') });
     // The item is what has to change, so it isn't offered to try again as it is.
     const res = await app.inject({ method: 'GET', url: '/api/items/to-fix', headers });
-    expect(res.json()).toMatchObject({ failed: 0, items: [{ id, fixes: [{ kind: 'item' }] }] });
+    expect(res.json()).toMatchObject({ failed: 0, items: [{ id, fixes: [{ kind: 'item', needsDetails: true }] }] });
   });
 
   it('lists once when an answer gets lost', async () => {
@@ -228,11 +359,15 @@ describe('posting to eBay', () => {
     expect(await t.db.selectFrom('item').select('id').execute()).toHaveLength(1);
   });
 
-  it("shows eBay's reason when it says no", async () => {
+  it("shows what eBay finds missing", async () => {
     mock.trading('AddFixedPriceItem', () => tradingError('AddFixedPriceItem', '21919303', 'The item specific Fabric Type is missing.'));
     const id = await add(FULL);
     await round();
-    expect(await on(id)).toMatchObject({ state: 'failed', error: 'The item specific Fabric Type is missing.' });
+    expect(await on(id)).toMatchObject({ state: 'failed', error: 'eBay needs Fabric Type', needsDetails: true });
+    // It isn't in the category's list, but the form has it now.
+    const form = await call('POST', '/marketplaces/ebay/prepare', { itemId: id, title: 'Coat', details: (await on(id)).details });
+    expect(form.aspects).toContainEqual(expect.objectContaining({ name: 'Fabric Type', required: true }));
+    expect(form.missing).toContain('Fabric Type');
   });
 
   it('waits out a selling limit without blaming the item', async () => {

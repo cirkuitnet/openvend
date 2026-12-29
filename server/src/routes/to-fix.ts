@@ -34,6 +34,8 @@ const ProblemDto = z
     fields: z.array(ListingFieldDto),
     titleMax: z.number().int().optional(),
     message: z.string().optional(),
+    /** For `item`: the marketplace asks something that nobody answered yet. */
+    needsDetails: z.boolean().default(false),
   })
   .meta({ id: 'Fix' });
 
@@ -49,6 +51,7 @@ const toProblemDto = (p: Problem): z.infer<typeof ProblemDto> => ({
   fields: p.field ? [p.field] : [],
   titleMax: p.kind === 'title' ? (p.titleMax ?? undefined) : undefined,
   message: p.message ?? undefined,
+  needsDetails: p.needsDetails,
 });
 
 const ToFixPage = z

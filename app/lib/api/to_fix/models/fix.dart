@@ -11,6 +11,7 @@ class Fix {
     required this.fields,
     this.titleMax,
     this.message,
+    required this.needsDetails,
     this.additionalProperties = const {},
   });
 
@@ -24,6 +25,7 @@ class Fix {
         .toList(),
     titleMax: json.containsKey("titleMax") ? json["titleMax"] as int : null,
     message: json.containsKey("message") ? json["message"] as String : null,
+    needsDetails: json["needsDetails"] as bool,
     additionalProperties: {
       for (final entry in json.entries)
         if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -40,7 +42,9 @@ class Fix {
 
   final String? message;
 
-  static const _knownKeys = <String>{"kind", "accounts", "fields", "titleMax", "message"};
+  final bool needsDetails;
+
+  static const _knownKeys = <String>{"kind", "accounts", "fields", "titleMax", "message", "needsDetails"};
 
   final Map<String, Object?> additionalProperties;
 
@@ -52,5 +56,6 @@ class Fix {
     "fields": this.fields.map((item) => item.toJson()).toList(),
     if (this.titleMax != null) "titleMax": this.titleMax,
     if (this.message != null) "message": this.message,
+    "needsDetails": this.needsDetails,
   };
 }

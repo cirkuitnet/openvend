@@ -2,9 +2,11 @@
 
 import '../../items/models/posting_details_input.dart';
 
-class PrepareEbayListingRequest {
-  const PrepareEbayListingRequest({
+class PrepareEbayListingBody {
+  const PrepareEbayListingBody({
+    this.itemId,
     required this.title,
+    this.description,
     this.brand,
     this.size,
     this.condition,
@@ -13,8 +15,10 @@ class PrepareEbayListingRequest {
     this.additionalProperties = const {},
   });
 
-  factory PrepareEbayListingRequest.fromJson(Map<String, Object?> json) => PrepareEbayListingRequest(
+  factory PrepareEbayListingBody.fromJson(Map<String, Object?> json) => PrepareEbayListingBody(
+    itemId: json.containsKey("itemId") ? json["itemId"] as String : null,
     title: json["title"] as String,
+    description: json.containsKey("description") ? json["description"] as String : null,
     brand: json.containsKey("brand") ? (value: json["brand"] as String?) : null,
     size: json.containsKey("size") ? (value: json["size"] as String?) : null,
     condition: json.containsKey("condition") ? (value: json["condition"] as String?) : null,
@@ -26,7 +30,11 @@ class PrepareEbayListingRequest {
     },
   );
 
+  final String? itemId;
+
   final String title;
+
+  final String? description;
 
   final ({String? value})? brand;
 
@@ -38,14 +46,25 @@ class PrepareEbayListingRequest {
 
   final PostingDetailsInput? details;
 
-  static const _knownKeys = <String>{"title", "brand", "size", "condition", "category", "details"};
+  static const _knownKeys = <String>{
+    "itemId",
+    "title",
+    "description",
+    "brand",
+    "size",
+    "condition",
+    "category",
+    "details",
+  };
 
   final Map<String, Object?> additionalProperties;
 
   Map<String, Object?> toJson() => {
     for (final entry in additionalProperties.entries)
       if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
+    if (this.itemId != null) "itemId": this.itemId,
     "title": this.title,
+    if (this.description != null) "description": this.description,
     if (this.brand case final record?) "brand": record.value,
     if (this.size case final record?) "size": record.value,
     if (this.condition case final record?) "condition": record.value,

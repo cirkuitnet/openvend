@@ -188,7 +188,7 @@ Map<String, Object?> statsJson([Map<String, Object?> changes = const {}]) => {
 
 /// Stands in for the server at the HTTP layer, so the generated client is tested too.
 class FakeServer implements HttpClientAdapter {
-  final Map<String, Reply Function(RequestOptions r)> routes = {
+  final Map<String, FutureOr<Reply> Function(RequestOptions r)> routes = {
     'GET /api/auth/status': (_) => (200, {'setupRequired': false}),
     'GET /api/auth/me': (_) => (200, sam),
     'GET /api/stats': (_) => (200, statsJson()),
@@ -228,7 +228,7 @@ class FakeServer implements HttpClientAdapter {
     calls.add(options);
     final handler = routes['${options.method} ${options.path}'];
     final (status, body) =
-        handler?.call(options) ?? (404, {'error': 'not_found', 'message': 'no fake for ${options.path}'});
+        await handler?.call(options) ?? (404, {'error': 'not_found', 'message': 'no fake for ${options.path}'});
     return ResponseBody.fromString(
       jsonEncode(body),
       status,

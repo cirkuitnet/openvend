@@ -13,6 +13,7 @@ class Stickers extends ThemeExtension<Stickers> {
     required this.onIdle,
     required this.live,
     required this.pending,
+    required this.doubt,
   });
 
   /// For sale: the yellow price sticker.
@@ -31,6 +32,9 @@ class Stickers extends ThemeExtension<Stickers> {
   final Color live;
   final Color pending;
 
+  /// Text about something to look at twice. A dot may be paler than text.
+  final Color doubt;
+
   static const light = Stickers(
     price: Color(0xFFFDDC3A),
     onPrice: Color(0xFF0F2913),
@@ -40,6 +44,7 @@ class Stickers extends ThemeExtension<Stickers> {
     onIdle: Color(0xFF485346),
     live: Color(0xFF368944),
     pending: Color(0xFFC77700),
+    doubt: Color(0xFF8F5500),
   );
 
   static const dark = Stickers(
@@ -51,6 +56,7 @@ class Stickers extends ThemeExtension<Stickers> {
     onIdle: Color(0xFFC8CCC0),
     live: Color(0xFF63C270),
     pending: Color(0xFFF0A940),
+    doubt: Color(0xFFF0A940),
   );
 
   @override

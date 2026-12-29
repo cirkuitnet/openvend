@@ -95,7 +95,7 @@ export 'ebay/models/ebay_shipping_terms.dart';
 export 'ebay/models/ebay_shipping_terms_cost.dart';
 export 'ebay/models/ebay_shipping_terms_input.dart';
 export 'ebay/models/ebay_shipping_terms_input_cost.dart';
-export 'ebay/models/prepare_ebay_listing_request.dart';
+export 'ebay/models/prepare_ebay_listing_body.dart';
 export 'ebay/models/update_ebay_policy_request.dart';
 export 'items/items_client.dart';
 export 'items/models/cancel_sale_result.dart';

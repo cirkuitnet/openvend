@@ -8,6 +8,7 @@ import '../core/data.dart';
 import '../core/errors.dart';
 import '../core/format.dart';
 import '../core/marketplaces.dart';
+import '../marketplaces/fill_in.dart';
 import '../marketplaces/listing_field.dart';
 import '../theme.dart';
 import '../widgets/buttons.dart';
@@ -97,6 +98,18 @@ class FixControl extends ConsumerWidget {
           title: fix.accounts.first.ownTitle ?? item.title,
           accountId: fix.accounts.first.accountId,
           marketplace: fix.accounts.first.marketplace,
+        ),
+      ),
+      FixKind.item when fix.needsDetails && canFillIn(fix.accounts.first.marketplace) => button(
+        'Fill in',
+        () => attempt(
+          context,
+          () => fillInDetails(
+            context,
+            itemId: item.id,
+            accountId: fix.accounts.first.accountId,
+            marketplace: fix.accounts.first.marketplace,
+          ),
         ),
       ),
       FixKind.item => button('Edit item', () => context.go('/items/${item.id}/edit')),

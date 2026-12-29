@@ -193,6 +193,13 @@ What nobody filled in, OpenVend takes from the item's own fields and eBay's cate
 when the item goes up. If eBay requires something neither one says, the item isn't listed and
 shows up under **To fix** with what is missing.
 
+With a model connected under [AI features](ai.md), it reads the item's text and photos and fills in the
+rest: the category, what eBay asks, and an estimate of the packed weight, rounded up. What it wrote is
+marked. A required answer that is only a guess, such as a brand it couldn't read, isn't listed: the item
+waits under **To fix**, and **Fill in** opens the form with the guess ready to check. Correct the item's
+own brand or size and that goes before what the model found. The weight only matters with a shipping
+policy that charges by weight, so check it there.
+
 Clothes and shoes need a size from eBay's own list, because eBay blocks listings with any other. The usual
 spellings are matched ("medium" becomes M); for the rest, someone picks one.
 

@@ -18,6 +18,7 @@ class ItemMarketplace {
     required this.missing,
     required this.error,
     required this.mayBeUp,
+    required this.needsDetails,
     required this.canListNow,
     required this.posting,
     required this.waitsFor,
@@ -58,6 +59,7 @@ class ItemMarketplace {
       missing: (json["missing"] as List<Object?>).map((item) => item as String).toList(),
       error: json["error"] as String?,
       mayBeUp: json["mayBeUp"] as bool,
+      needsDetails: json["needsDetails"] as bool,
       canListNow: json["canListNow"] as bool,
       posting: json["posting"] as bool,
       waitsFor: WaitReason.fromJson(json["waitsFor"]),
@@ -94,6 +96,8 @@ class ItemMarketplace {
 
   final bool mayBeUp;
 
+  final bool needsDetails;
+
   final bool canListNow;
 
   final bool posting;
@@ -117,6 +121,7 @@ class ItemMarketplace {
     "missing",
     "error",
     "mayBeUp",
+    "needsDetails",
     "canListNow",
     "posting",
     "waitsFor",
@@ -141,6 +146,7 @@ class ItemMarketplace {
     "missing": this.missing.map((item) => item).toList(),
     "error": this.error,
     "mayBeUp": this.mayBeUp,
+    "needsDetails": this.needsDetails,
     "canListNow": this.canListNow,
     "posting": this.posting,
     "waitsFor": this.waitsFor.toJson(),

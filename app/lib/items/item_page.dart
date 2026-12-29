@@ -8,6 +8,7 @@ import '../core/api.dart';
 import '../core/data.dart';
 import '../core/format.dart';
 import '../core/marketplaces.dart';
+import '../marketplaces/fill_in.dart';
 import '../theme.dart';
 import '../to_fix/check_dialog.dart';
 import '../widgets/buttons.dart';
@@ -613,6 +614,19 @@ class _PlannedRow extends ConsumerWidget {
                 marketplace: choice.marketplace,
               ),
               child: const Text('Check'),
+            )
+          : choice.needsDetails && canFillIn(choice.marketplace)
+          ? TextButton(
+              onPressed: () => attempt(
+                context,
+                () => fillInDetails(
+                  context,
+                  itemId: item.id,
+                  accountId: choice.accountId,
+                  marketplace: choice.marketplace,
+                ),
+              ),
+              child: const Text('Fill in'),
             )
           : failed
           ? TextButton(

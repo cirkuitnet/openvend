@@ -40,6 +40,8 @@ export interface Problem {
   field: ListingField | null;
   titleMax: number | null;
   message: string | null;
+  /** Answering the marketplace's questions settles it. */
+  needsDetails: boolean;
 }
 
 /** Items that are meant to go up somewhere and can't until a person does something. */
@@ -73,7 +75,7 @@ export class ToFix {
       for (const row of rows) {
         const here = { account, details: row.details ?? {}, title: row.ownTitle };
         const add = (kind: FixKind, more: Partial<Problem> = {}) => {
-          const problem: Problem = { kind, accounts: [here], field: null, titleMax: null, message: null, ...more };
+          const problem: Problem = { kind, accounts: [here], field: null, titleMax: null, message: null, needsDetails: false, ...more };
           const known = found.get(row.itemId);
           const same = known?.find((p) => sameProblem(p, problem));
           if (same) same.accounts.push(here);
@@ -91,7 +93,7 @@ export class ToFix {
             message: need === 'photo' && row.hasPhoto ? `The photos are too small. One side needs ${minSide} pixels or more` : null,
           });
         } else if (row.state === 'failed') {
-          add(failure?.aboutItem ? 'item' : 'failed', { message: row.postError });
+          add(failure?.aboutItem || failure?.needsDetails ? 'item' : 'failed', { message: row.postError, needsDetails: failure?.needsDetails ?? false });
         } else {
           for (const field of unanswered.get(row.itemId) ?? []) add('field', { field });
         }

@@ -13,7 +13,7 @@ import { resolveAlerts } from '../inventory/alerts.js';
 import { sha256Hex } from '../lib/crypto.js';
 import { EbayAdapter, ebayDescriptor } from '../marketplaces/ebay/adapter.js';
 import { EbayClient, EbayRestError } from '../marketplaces/ebay/client.js';
-import { prepareListing } from '../marketplaces/ebay/listing.js';
+import { type PreparedListing, prepareListing } from '../marketplaces/ebay/listing.js';
 import { EbayPolicy, EbayPolicyDraft, EbayShippingService, PolicyChangedError, createPolicy, listPolicies, suggestPolicies, updatePolicy } from '../marketplaces/ebay/policies.js';
 import { authorizeUrl, exchangeCode, parsePastedAuthResponse } from '../marketplaces/ebay/oauth.js';
 
@@ -46,6 +46,28 @@ const EbayFormDto = z.object({
       .meta({ id: 'EbayAspect' }),
   ),
 }).meta({ id: 'EbayForm' });
+
+const toFormDto = ({ form, details, missing }: PreparedListing): z.infer<typeof EbayFormDto> => ({
+  details,
+  missing,
+  conditions: form?.conditions ?? [],
+  aspects: form?.aspects ?? [],
+});
+
+const PrepareBody = z
+  .object({
+    /** An item that is here already: its photos, and what it was copied from, say more about it. */
+    itemId: z.uuid().optional(),
+    title: z.string().max(500),
+    /** Only for the AI. */
+    description: z.string().max(100_000).optional(),
+    brand: z.string().max(200).nullable().optional(),
+    size: z.string().max(100).nullable().optional(),
+    condition: z.string().max(200).nullable().optional(),
+    category: z.string().max(500).nullable().optional(),
+    details: PostingDetailsDto.optional(),
+  })
+  .meta({ id: 'PrepareEbayListingBody' });
 
 /** eBay's trouble, in words the app can show. Not 502: Cloudflare puts its own error page in place of those. */
 async function asking<T>(work: () => Promise<T>): Promise<T> {
@@ -373,23 +395,39 @@ export const ebayRoutes =
           operationId: 'prepareEbayListing',
           tags: ['ebay'],
           description: 'What eBay asks about an item, with the answers OpenVend would give. Saves nothing and lists nothing.',
-          body: z.object({
-            title: z.string().max(500),
-            brand: z.string().max(200).nullable().optional(),
-            size: z.string().max(100).nullable().optional(),
-            condition: z.string().max(200).nullable().optional(),
-            category: z.string().max(500).nullable().optional(),
-            details: PostingDetailsDto.optional(),
-          }),
+          body: PrepareBody,
           response: { 200: EbayFormDto },
         },
         preHandler: requireUser(db),
       },
       async (req) => {
         config();
-        const { details, ...facts } = req.body;
-        const { form, ...prepared } = await asking(() => prepareListing(s.ebay!.catalog, facts, details ?? {}));
-        return { ...prepared, conditions: form?.conditions ?? [], aspects: form?.aspects ?? [] };
+        const { details, itemId, description: _, ...facts } = req.body;
+        const attributes = itemId ? await s.ebay!.filler.attributes(itemId) : undefined;
+        return toFormDto(await asking(() => prepareListing(s.ebay!.catalog, { ...facts, attributes }, details ?? {})));
+      },
+    );
+
+    app.post(
+      '/marketplaces/ebay/fill',
+      {
+        schema: {
+          operationId: 'fillEbayListing',
+          tags: ['ebay'],
+          description:
+            'Like prepareEbayListing, but the connected AI also answers what is still empty, from the text and the photos the item has, ' +
+            'and estimates the weight. Its answers are named in `details.suggested`. Saves nothing and lists nothing.',
+          body: PrepareBody,
+          response: { 200: EbayFormDto },
+        },
+        preHandler: requireUser(db),
+      },
+      async (req) => {
+        config();
+        const { details, itemId, description, ...facts } = req.body;
+        const { filler } = s.ebay!;
+        const [attributes, photoIds] = itemId ? await Promise.all([filler.attributes(itemId), filler.photoIds(itemId)]) : [undefined, []];
+        return toFormDto(await asking(() => filler.fill({ ...facts, description, attributes }, details ?? {}, photoIds)));
       },
     );
 

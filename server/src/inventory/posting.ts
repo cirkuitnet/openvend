@@ -195,6 +195,8 @@ export interface Failure {
   aboutItem: boolean;
   /** The listing may be there all the same. Only a person can tell, so nothing tries it again. */
   mayBeUp: boolean;
+  /** The marketplace asks something that nobody answered yet. */
+  needsDetails: boolean;
 }
 
 /** Everything about one item on one account. */
@@ -206,6 +208,8 @@ export interface ItemChoice extends Choice, Turn {
   missing: string[];
   /** For `failed`. */
   mayBeUp: boolean;
+  /** For `failed`: answering the marketplace's questions settles it. */
+  needsDetails: boolean;
 }
 
 export interface ChoiceInput {
@@ -323,12 +327,14 @@ export class PostingService {
     if (!choice) return null;
     const missing = choice.state === 'waiting' ? ((await this.unanswered(account, [itemId])).get(itemId) ?? []) : [];
     if (missing.length) choice = { ...choice, state: 'needs_details' };
+    const failure = choice.state === 'listed' ? undefined : (await this.failures(account)).get(itemId);
     return {
       ...choice,
       ...(await this.turn(account, choice, now)),
       priceCents: this.priceOn(choice, account),
       missing: missing.map((f) => f.needs!),
-      mayBeUp: choice.state !== 'listed' && ((await this.failures(account)).get(itemId)?.mayBeUp ?? false),
+      mayBeUp: failure?.mayBeUp ?? false,
+      needsDetails: failure?.needsDetails ?? false,
       account,
     };
   }
@@ -354,12 +360,12 @@ export class PostingService {
    * counts whatever happened to the item since: switched off or sold, someone still has to look.
    */
   async failures(account: Pick<Account, 'id' | 'marketplace'>, db: Database = this.db): Promise<Map<string, Failure>> {
-    const { rows } = await sql<{ itemId: string; code: string | null; acted: boolean | null; wanted: boolean }>`
-      SELECT m.item_id AS "itemId", j.code, j.acted, m.enabled AND i.status = 'active' AS wanted
+    const { rows } = await sql<{ itemId: string; code: string | null; acted: boolean | null; needsDetails: boolean | null; wanted: boolean }>`
+      SELECT m.item_id AS "itemId", j.code, j.acted, j.needs_details AS "needsDetails", m.enabled AND i.status = 'active' AS wanted
       FROM item_marketplace m
       JOIN item i ON i.id = m.item_id
       LEFT JOIN (
-        SELECT DISTINCT ON (item_id) item_id, error->>'code' AS code, ${MAY_BE_UP} AS acted
+        SELECT DISTINCT ON (item_id) item_id, error->>'code' AS code, ${MAY_BE_UP} AS acted, (error->>'needsDetails')::boolean AS needs_details
         FROM job WHERE type = 'post_listing' AND account_id = ${account.id} AND status = 'failed'
         ORDER BY item_id, created_at DESC
       ) j ON j.item_id = m.item_id
@@ -372,11 +378,11 @@ export class PostingService {
     `.execute(db);
     const d = this.registry.get(account.marketplace);
     return new Map(
-      rows.flatMap(({ itemId, code, acted, wanted }): [string, Failure][] => {
+      rows.flatMap(({ itemId, code, acted, needsDetails, wanted }): [string, Failure][] => {
         const aboutItem = code === 'unsupported';
         // A worker says when it publishes. An API may have gone through although the answer got lost.
         const mayBeUp = d?.executor === 'server' ? !d.safeToRepost && !aboutItem : (acted ?? false);
-        return wanted || mayBeUp ? [[itemId, { aboutItem, mayBeUp }]] : [];
+        return wanted || mayBeUp ? [[itemId, { aboutItem, mayBeUp, needsDetails: !!needsDetails }]] : [];
       }),
     );
   }
@@ -600,12 +606,16 @@ export class PostingService {
     return account.status === 'connected' && (await this.canList(account)) && (await this.hold(account)) === 'none';
   }
 
-  /** When the account's last post was, and how many there were today. "List now" is outside the pace, so it isn't counted. */
+  /**
+   * When the account's last post was, and how many there were today. "List now" is outside the pace, so it isn't
+   * counted, and neither is an item that never got as far as the marketplace.
+   */
   private async posts(accountId: string, now: Date): Promise<{ last: Date | null; today: number }> {
     const { rows } = await sql<{ last: Date | null; today: string }>`
       SELECT max(created_at) AS last, count(*) FILTER (WHERE created_at >= ${startOfDay(now)}) AS today
       FROM job
       WHERE account_id = ${accountId} AND type = 'post_listing' AND status <> 'cancelled' AND priority < ${LIST_NOW}
+        AND NOT (status = 'failed' AND COALESCE((error->>'needsDetails')::boolean, false))
     `.execute(this.db);
     return { last: rows[0]!.last, today: Number(rows[0]!.today) };
   }

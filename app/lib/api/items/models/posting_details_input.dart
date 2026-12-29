@@ -7,6 +7,10 @@ class PostingDetailsInput {
     this.conditionId,
     this.aspects,
     this.weightOz,
+    this.suggested,
+    this.check,
+    this.aiFilled,
+    this.alsoRequired,
     this.additionalProperties = const {},
   });
 
@@ -20,6 +24,14 @@ class PostingDetailsInput {
           )
         : null,
     weightOz: json.containsKey("weightOz") ? json["weightOz"] as int : null,
+    suggested: json.containsKey("suggested")
+        ? (json["suggested"] as List<Object?>).map((item) => item as String).toList()
+        : null,
+    check: json.containsKey("check") ? (json["check"] as List<Object?>).map((item) => item as String).toList() : null,
+    aiFilled: json.containsKey("aiFilled") ? json["aiFilled"] as bool : null,
+    alsoRequired: json.containsKey("alsoRequired")
+        ? (json["alsoRequired"] as List<Object?>).map((item) => item as String).toList()
+        : null,
     additionalProperties: {
       for (final entry in json.entries)
         if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -36,7 +48,25 @@ class PostingDetailsInput {
 
   final int? weightOz;
 
-  static const _knownKeys = <String>{"categoryId", "categoryName", "conditionId", "aspects", "weightOz"};
+  final List<String>? suggested;
+
+  final List<String>? check;
+
+  final bool? aiFilled;
+
+  final List<String>? alsoRequired;
+
+  static const _knownKeys = <String>{
+    "categoryId",
+    "categoryName",
+    "conditionId",
+    "aspects",
+    "weightOz",
+    "suggested",
+    "check",
+    "aiFilled",
+    "alsoRequired",
+  };
 
   final Map<String, Object?> additionalProperties;
 
@@ -49,5 +79,9 @@ class PostingDetailsInput {
     if (this.aspects != null)
       "aspects": this.aspects?.map((key, item) => MapEntry(key, item.map((item) => item).toList())),
     if (this.weightOz != null) "weightOz": this.weightOz,
+    if (this.suggested != null) "suggested": this.suggested?.map((item) => item).toList(),
+    if (this.check != null) "check": this.check?.map((item) => item).toList(),
+    if (this.aiFilled != null) "aiFilled": this.aiFilled,
+    if (this.alsoRequired != null) "alsoRequired": this.alsoRequired?.map((item) => item).toList(),
   };
 }

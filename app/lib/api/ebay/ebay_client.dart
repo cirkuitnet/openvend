@@ -13,7 +13,7 @@ import 'models/ebay_form.dart' as models show EbayForm;
 import 'models/ebay_policies.dart' as models show EbayPolicies;
 import 'models/ebay_policy.dart' as models show EbayPolicy;
 import 'models/ebay_policy_draft_input.dart' as models show EbayPolicyDraftInput;
-import 'models/prepare_ebay_listing_request.dart' as models show PrepareEbayListingRequest;
+import 'models/prepare_ebay_listing_body.dart' as models show PrepareEbayListingBody;
 import 'models/update_ebay_policy_request.dart' as models show UpdateEbayPolicyRequest;
 
 class EbayClient {
@@ -230,7 +230,7 @@ class EbayClient {
     Map<String, Object?> extra = const {},
     CancelToken? cancelToken,
     Options? options,
-    required models.PrepareEbayListingRequest body,
+    required models.PrepareEbayListingBody body,
   }) async {
     final _options = (options ?? Options()).copyWith(
       method: "POST",
@@ -246,6 +246,34 @@ class EbayClient {
     );
     final response = await _transport.request<dynamic>(
       "/api/marketplaces/ebay/prepare",
+      options: _options,
+      data: convert.jsonEncode(body),
+      cancelToken: cancelToken,
+    );
+    return models.EbayForm.fromJson(response.data as Map<String, Object?>);
+  }
+
+  /// Like prepareEbayListing, but the connected AI also answers what is still empty, from the text and the photos the item has, and estimates the weight. Its answers are named in `details.suggested`. Saves nothing and lists nothing.
+  Future<models.EbayForm> fillEbayListing({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+    required models.PrepareEbayListingBody body,
+  }) async {
+    final _options = (options ?? Options()).copyWith(
+      method: "POST",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      contentType: "application/json",
+      headers: {
+        for (final entry in (options?.headers ?? const <String, Object?>{}).entries)
+          if (entry.key.toLowerCase() != 'content-type') entry.key: entry.value,
+        'Accept': "application/json",
+      },
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/marketplaces/ebay/fill",
       options: _options,
       data: convert.jsonEncode(body),
       cancelToken: cancelToken,

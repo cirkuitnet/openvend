@@ -32,6 +32,8 @@ export interface ItemFacts {
   size?: string | null | undefined;
   condition?: string | null | undefined;
   category?: string | null | undefined;
+  /** What the marketplace it was copied from calls its color, material and so on. */
+  attributes?: Record<string, string> | undefined;
 }
 
 /**
@@ -61,7 +63,7 @@ function conditionFor(text: string | null | undefined, form: CategoryForm): stri
 }
 
 /** Lower case, words only, and "Women's" is "women". */
-function plain(text: string): string {
+export function plain(text: string): string {
   const words = text
     .toLowerCase()
     .replace(/['’]s\b/g, '')
@@ -73,7 +75,7 @@ function plain(text: string): string {
 }
 
 /** The one value of an aspect that a text names. Undefined when it names none, or several. */
-function named(aspect: EbayAspect, text: string): string | undefined {
+export function named(aspect: EbayAspect, text: string): string | undefined {
   const words = plain(text);
   const found = aspect.values.filter((v) => plain(v).trim() && words.includes(plain(v)));
   // "Light Blue" also names "Blue".
@@ -99,17 +101,27 @@ function sizeFor(aspect: EbayAspect, said: string): string | undefined {
   return same ?? named(aspect, size) ?? (aspect.freeText ? size : undefined);
 }
 
+/** What another marketplace says under the same name. */
+function fromAttributes(aspect: EbayAspect, attributes: Record<string, string> = {}): string | undefined {
+  const [, said] = Object.entries(attributes).find(([name]) => plain(name) === plain(aspect.name)) ?? [];
+  if (!said) return undefined;
+  return aspect.values.find((v) => plain(v) === plain(said)) ?? named(aspect, said) ?? (aspect.freeText ? said : undefined);
+}
+
 /** Fill in what the item's own fields already say. Only facts, nothing made up. */
-function aspectsFor(facts: ItemFacts, categoryPath: string, form: CategoryForm, chosen: PostingDetails['aspects']): Record<string, string[]> {
+function aspectsFor(facts: ItemFacts, categoryPath: string, form: CategoryForm, { aspects: chosen, suggested = [] }: PostingDetails): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const a of form.aspects) {
     const mine = chosen?.[a.name];
-    if (mine) {
+    // What the item says itself goes before what the AI found when it said nothing.
+    if (mine && !(mine.length && suggested.includes(a.name))) {
       // An empty list means someone took the suggestion out.
       if (mine.length) out[a.name] = mine;
       continue;
     }
     let value: string | undefined;
+    // Its own brand or size may not be on eBay's list. What it was copied from can't stand in for that.
+    const own = a.name === 'Brand' ? facts.brand?.trim() : /\bsize$/i.test(a.name) ? facts.size?.trim() : '';
     if (a.name === 'Brand') {
       const brand = facts.brand?.trim();
       value = brand ? (a.values.find((v) => v.toLowerCase() === brand.toLowerCase()) ?? (a.freeText ? brand : undefined)) : undefined;
@@ -120,12 +132,24 @@ function aspectsFor(facts: ItemFacts, categoryPath: string, form: CategoryForm, 
     } else if (a.required || a.name === 'Color') {
       value = named(a, facts.title);
     }
+    if (!own) value ??= fromAttributes(a, facts.attributes);
     if (value && value.length <= a.maxLength) out[a.name] = [value];
+    else if (mine) out[a.name] = mine;
   }
   // Ones eBay doesn't list for the category are fine too.
   for (const [name, values] of Object.entries(chosen ?? {})) if (values.length && !(name in out)) out[name] = values;
   return out;
 }
+
+/** eBay's form, with what it asked for on top when it turned the item down. */
+function insisting(form: CategoryForm, names: string[] = []): CategoryForm {
+  if (!names.length) return form;
+  const known = form.aspects.map((a) => (names.includes(a.name) ? { ...a, required: true } : a));
+  const others = names.filter((name) => !form.aspects.some((a) => a.name === name));
+  return { ...form, aspects: [...known, ...others.map((name) => ({ name, required: true, multiple: false, freeText: true, maxLength: 65, values: [] }))] };
+}
+
+export const NO_CONDITION = 'a condition';
 
 export interface PreparedListing {
   details: PostingDetails;
@@ -145,10 +169,14 @@ export async function prepareListing(catalog: EbayCatalog, facts: ItemFacts, cho
     path = [best.path, best.name].filter(Boolean).join(' > ');
     category = { id: best.id, name: path };
   }
-  const form = await catalog.form(category.id!);
+  const form = insisting(await catalog.form(category.id!), chosen.alsoRequired);
   const known = form.conditions.some((c) => c.id === chosen.conditionId);
   const conditionId = known ? chosen.conditionId : conditionFor(facts.condition, form);
-  const aspects = aspectsFor(facts, path, form, chosen.aspects);
+  const aspects = aspectsFor(facts, path, form, chosen);
+  // Marks for answers that are still the AI's.
+  const open = (name: string) => !(name in (chosen.aspects ?? {})) || chosen.aspects?.[name] === aspects[name];
+  const suggested = chosen.suggested?.filter(open);
+  const check = chosen.check?.filter((name) => suggested?.includes(name) && aspects[name]);
   return {
     details: {
       categoryId: category.id,
@@ -156,10 +184,14 @@ export async function prepareListing(catalog: EbayCatalog, facts: ItemFacts, cho
       ...(conditionId ? { conditionId } : {}),
       aspects,
       ...(chosen.weightOz ? { weightOz: chosen.weightOz } : {}),
+      ...(suggested?.length ? { suggested } : {}),
+      ...(check?.length ? { check } : {}),
+      ...(chosen.aiFilled ? { aiFilled: true } : {}),
+      ...(chosen.alsoRequired?.length ? { alsoRequired: chosen.alsoRequired } : {}),
     },
     form,
     missing: [
-      ...(form.conditionRequired && !conditionId ? ['a condition'] : []),
+      ...(form.conditionRequired && !conditionId ? [NO_CONDITION] : []),
       ...form.aspects.filter((a) => a.required && !aspects[a.name]).map((a) => a.name),
     ],
   };

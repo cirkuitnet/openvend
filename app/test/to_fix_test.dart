@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -24,6 +26,7 @@ void main() {
             },
         ],
         'fields': <Object?>[],
+        'needsDetails': false,
         ...more,
       };
   Map<String, Object?> item(int id, String title, List<Map<String, Object?>> fixes) => {
@@ -144,6 +147,7 @@ void main() {
       'priceCents': 2000,
       'missing': <Object?>[],
       'mayBeUp': false,
+      'needsDetails': false,
       'error': null,
       'canListNow': false,
       'posting': false,
@@ -196,5 +200,113 @@ void main() {
     await open(t, size: const Size(390, 844));
     expect(find.text('Check'), findsOneWidget);
     expect(t.takeException(), isNull);
+  });
+
+  testWidgets('what eBay asks is filled in right there', (t) async {
+    items = [
+      item(1, 'Doll', [
+        fix('item', on: ['ebay'], more: {'message': 'eBay needs Type', 'needsDetails': true}),
+      ]),
+    ];
+    server
+      ..on('GET /api/items/${uuid(1)}', {
+        ...itemJson(),
+        'photos': <Object?>[],
+        'listings': <Object?>[],
+        'sales': <Object?>[],
+        'marketplaces': <Object?>[],
+      })
+      ..on('POST /api/marketplaces/ebay/prepare', {
+        'details': {'categoryId': '262346', 'categoryName': 'Dolls'},
+        'missing': ['Type'],
+        'conditions': <Object?>[],
+        'aspects': [
+          {
+            'name': 'Type',
+            'required': true,
+            'multiple': false,
+            'freeText': true,
+            'maxLength': 65,
+            'values': ['Doll', 'Figure'],
+          },
+        ],
+      });
+    await t.pumpApp(server, size: const Size(1200, 1600));
+    await t.tap(find.text('To fix 1'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Fill in'));
+    await t.pumpAndSettle();
+    // It would only come back.
+    await t.tap(find.text('Done'));
+    await t.pumpAndSettle();
+    expect(find.text('Enter type'), findsOneWidget);
+    await t.enterText(find.widgetWithText(TextFormField, 'Type'), 'Doll');
+    server.on('PATCH /api/items/${uuid(1)}', {'error': 'The database is busy'}, status: 503);
+    await t.tap(find.text('Done'));
+    await t.pumpAndSettle();
+    expect(find.text('Doll'), findsWidgets, reason: 'nothing typed is lost');
+    expect(find.text('Done'), findsOneWidget);
+    server.on('PATCH /api/items/${uuid(1)}', itemJson());
+    await t.tap(find.text('Done'));
+    await t.pumpAndSettle();
+    expect(find.text('OpenVend tries eBay again.'), findsOneWidget);
+    expect((server.sent('PATCH /api/items/${uuid(1)}')! as Map)['marketplaces'], [
+      {
+        'accountId': accountId,
+        'enabled': true,
+        'details': {
+          'categoryId': '262346',
+          'categoryName': 'Dolls',
+          'aspects': {
+            'Type': ['Doll'],
+          },
+        },
+      },
+    ]);
+  });
+
+  testWidgets('"Fill in myself" keeps the AI out of it', (t) async {
+    items = [
+      item(1, 'Doll', [
+        fix('item', on: ['ebay'], more: {'message': 'eBay needs Type', 'needsDetails': true}),
+      ]),
+    ];
+    final form = {
+      'details': {'categoryId': '262346', 'categoryName': 'Dolls'},
+      'missing': ['Type'],
+      'conditions': <Object?>[],
+      'aspects': [
+        {'name': 'Type', 'required': true, 'multiple': false, 'freeText': true, 'maxLength': 65, 'values': <String>[]},
+      ],
+    };
+    final answer = Completer<(int, Object?)>();
+    server
+      ..on('GET /api/ai', {'draft': true, 'autoDraft': false, 'search': true, 'adapt': true})
+      ..on('GET /api/items/${uuid(1)}', {
+        ...itemJson(),
+        'photos': <Object?>[],
+        'listings': <Object?>[],
+        'sales': <Object?>[],
+        'marketplaces': <Object?>[],
+      })
+      ..on('POST /api/marketplaces/ebay/prepare', form)
+      ..routes['POST /api/marketplaces/ebay/fill'] = (_) => answer.future;
+    await t.pumpApp(server, size: const Size(390, 844));
+    await t.tap(find.text('To fix 1'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Fill in'));
+    for (var i = 0; i < 20; i++) {
+      await t.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('Reading the photos and text…'), findsOneWidget);
+    await t.pump(const Duration(seconds: 15));
+    expect(find.text('Still working. This can take a minute.'), findsOneWidget);
+    await t.tap(find.text('Fill in myself'));
+    await t.pumpAndSettle();
+    await t.enterText(find.widgetWithText(TextFormField, 'Type'), 'Mine');
+    answer.complete((200, form));
+    await t.pumpAndSettle();
+    expect(find.text('Mine'), findsOneWidget);
+    expect(server.calls.where((c) => c.path.endsWith('/ebay/fill')), hasLength(1));
   });
 }

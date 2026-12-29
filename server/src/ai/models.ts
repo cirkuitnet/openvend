@@ -29,10 +29,20 @@ export interface Question<T extends z.ZodObject> {
   answer: T;
   /** For keys a model leaves out, which small ones do. */
   blank: z.infer<T>;
+  /** Stops the model when nobody waits for the answer any more. */
+  signal?: AbortSignal | undefined;
 }
 
 /** Something the person can act on, already in words for them. */
-export class AiError extends Error {}
+export class AiError extends Error {
+  /** Asking again changes nothing until a person does something. */
+  readonly lasting: boolean;
+
+  constructor(message: string, options: { cause?: unknown; lasting?: boolean } = {}) {
+    super(message, options);
+    this.lasting = options.lasting ?? false;
+  }
+}
 
 const SUGGESTED = { openai: 'gpt-6.2-sol', claude: 'claude-opus-5-6', custom: null } as const;
 /** A model at home may first have to load, and then think on slow hardware. */
@@ -71,7 +81,7 @@ export class ModelClient {
       this.connection.provider === 'claude' ? this.askClaude(model, q) : this.askOpenAi(model, q),
     );
     const parsed = q.answer.safeParse(withBlanks(readJson(text), q.blank));
-    if (!parsed.success) throw new AiError('The AI answered with something OpenVend can’t use. Try again, or pick another model.');
+    if (!parsed.success) throw new AiError('The AI answered with something OpenVend can’t use. Try again, or pick another model.', { lasting: true });
     return parsed.data as z.infer<T>;
   }
 
@@ -93,9 +103,9 @@ export class ModelClient {
         },
       ],
       output_config: { format: zodOutputFormat(q.answer) },
-    });
-    if (res.stop_reason === 'refusal') throw new AiError('The AI declined to answer this one.');
-    if (res.stop_reason !== 'end_turn') throw new AiError('The AI didn’t finish its answer. Try again.');
+    }, { signal: q.signal });
+    if (res.stop_reason === 'refusal') throw new AiError('The AI declined to answer this one.', { lasting: true });
+    if (res.stop_reason !== 'end_turn') throw new AiError('The AI didn’t finish its answer. Try again.', { lasting: true });
     return res.content.findLast((b) => b.type === 'text')?.text ?? '';
   }
 
@@ -129,9 +139,9 @@ export class ModelClient {
       response_format: { type: 'json_schema' as const, json_schema: { name: 'answer', strict: true, schema } },
     };
     const send = async (body: OpenAI.ChatCompletionCreateParamsNonStreaming) => {
-      const choice = (await this.openai().chat.completions.create(body)).choices?.[0];
-      if (choice?.message.refusal) throw new AiError('The AI declined to answer this one.');
-      if (choice?.finish_reason === 'length') throw new AiError('The AI didn’t finish its answer. Try again.');
+      const choice = (await this.openai().chat.completions.create(body, { signal: q.signal })).choices?.[0];
+      if (choice?.message.refusal) throw new AiError('The AI declined to answer this one.', { lasting: true });
+      if (choice?.finish_reason === 'length') throw new AiError('The AI didn’t finish its answer. Try again.', { lasting: true });
       return choice?.message.content ?? '';
     };
     if (!custom) return send({ ...structured, max_completion_tokens: MAX_TOKENS });
@@ -219,14 +229,14 @@ export class ModelClient {
         const said = messageOf(err.error) ?? `error ${status ?? ''}`.trim();
         if (status === 401 || status === 403) {
           const secrets = Object.keys(headers ?? {}).length ? 'API key or the headers' : 'API key';
-          throw new AiError(`${name} didn’t accept the ${secrets}.`, { cause: err });
+          throw new AiError(`${name} didn’t accept the ${secrets}.`, { cause: err, lasting: true });
         }
         if (status && status >= 300 && status < 400) {
-          throw new AiError(`${name} sends OpenVend on to another address, maybe to sign in. Check the address and the headers.`, { cause: err });
+          throw new AiError(`${name} sends OpenVend on to another address, maybe to sign in. Check the address and the headers.`, { cause: err, lasting: true });
         }
         if (status === 429) throw new AiError(`${name} says you reached a limit: ${said}`, { cause: err });
         if (status && status >= 500) throw new AiError(`${name} has a problem right now: ${said}`, { cause: err });
-        throw new AiError(`${name} refused the request: ${said}`, { cause: err });
+        throw new AiError(`${name} refused the request: ${said}`, { cause: err, lasting: true });
       }
       throw err;
     }
