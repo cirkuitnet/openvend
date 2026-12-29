@@ -19,7 +19,7 @@ const ARRAY_PATHS = new Set([
   'GetMyeBaySellingResponse.ActiveList.ItemArray.Item',
   'GetMyeBaySellingResponse.SoldList.OrderTransactionArray.OrderTransaction',
 ]);
-const ARRAY_NAMES = new Set(['Errors', 'PictureURL', 'NameValueList', 'Value']);
+const ARRAY_NAMES = new Set(['Errors', 'PictureURL', 'NameValueList', 'Value', 'ShippingServiceDetails', 'ServiceType', 'ShippingCarrier']);
 
 const parser = new XMLParser({
   ignoreAttributes: false,
@@ -50,6 +50,38 @@ export class EbayTradingError extends AdapterError {
     super(code, message, options);
     this.name = 'EbayTradingError';
   }
+}
+
+/** A REST API said no. */
+export class EbayRestError extends AdapterError {
+  constructor(
+    message: string,
+    readonly errorIds: string[],
+    /** eBay's own words, without codes, to show to people. */
+    readonly explanation: string,
+  ) {
+    super('error', message);
+    this.name = 'EbayRestError';
+  }
+}
+
+interface RestErrors {
+  errors?: { errorId?: number; message?: string; longMessage?: string }[];
+}
+
+function restError(path: string, status: number, text: string): EbayRestError {
+  let errors: NonNullable<RestErrors['errors']> = [];
+  try {
+    errors = (JSON.parse(text) as RestErrors).errors ?? [];
+  } catch {
+    /* not JSON */
+  }
+  const explanation = [...new Set(errors.flatMap((e) => e.longMessage || e.message || []))].join(' ');
+  return new EbayRestError(
+    `eBay ${path}: HTTP ${status}: ${text.slice(0, 500)}`,
+    errors.map((e) => String(e.errorId ?? '')),
+    explanation || `eBay said no (HTTP ${status}).`,
+  );
 }
 
 export function escapeXml(s: string): string {
@@ -199,7 +231,7 @@ export class EbayClient {
         if (res.status === 403) {
           throw new AdapterError('auth_required', `eBay ${path}: forbidden (missing scope?): ${text.slice(0, 300)}`);
         }
-        throw new AdapterError('error', `eBay ${path}: HTTP ${res.status}: ${text.slice(0, 500)}`);
+        throw restError(path, res.status, text);
       }
       return (text ? JSON.parse(text) : {}) as T;
     }

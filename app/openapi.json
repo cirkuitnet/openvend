@@ -211,6 +211,107 @@
           }
         }
       },
+      "EbayShippingTermsInput": {
+        "type": "object",
+        "properties": {
+          "cost": {
+            "type": "string",
+            "enum": [
+              "free",
+              "flat",
+              "calculated"
+            ]
+          },
+          "service": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "priceCents": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "handlingDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30
+          }
+        },
+        "required": [
+          "cost",
+          "service",
+          "priceCents",
+          "handlingDays"
+        ]
+      },
+      "EbayReturnTermsInput": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60
+          },
+          "paidBy": {
+            "type": "string",
+            "enum": [
+              "buyer",
+              "seller"
+            ]
+          }
+        },
+        "required": [
+          "days",
+          "paidBy"
+        ]
+      },
+      "EbayPaymentTermsInput": {
+        "type": "object",
+        "properties": {
+          "immediate": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "immediate"
+        ]
+      },
+      "EbayPolicyDraftInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "shipping": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EbayShippingTermsInput"
+              }
+            ]
+          },
+          "payment": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EbayPaymentTermsInput"
+              }
+            ]
+          },
+          "returns": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EbayReturnTermsInput"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
       "AiProvider": {
         "type": "string",
         "enum": [
@@ -1737,6 +1838,166 @@
           "ok"
         ]
       },
+      "EbayShippingTerms": {
+        "type": "object",
+        "properties": {
+          "cost": {
+            "type": "string",
+            "enum": [
+              "free",
+              "flat",
+              "calculated"
+            ]
+          },
+          "service": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "priceCents": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "handlingDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30
+          }
+        },
+        "required": [
+          "cost",
+          "service",
+          "priceCents",
+          "handlingDays"
+        ]
+      },
+      "EbayReturnTerms": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60
+          },
+          "paidBy": {
+            "type": "string",
+            "enum": [
+              "buyer",
+              "seller"
+            ]
+          }
+        },
+        "required": [
+          "days",
+          "paidBy"
+        ]
+      },
+      "EbayPaymentTerms": {
+        "type": "object",
+        "properties": {
+          "immediate": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "immediate"
+        ]
+      },
+      "EbayPolicy": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "shipping": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EbayShippingTerms"
+              }
+            ]
+          },
+          "payment": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EbayPaymentTerms"
+              }
+            ]
+          },
+          "returns": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EbayReturnTerms"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "EbayPolicyDraft": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "shipping": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EbayShippingTerms"
+              }
+            ]
+          },
+          "payment": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EbayPaymentTerms"
+              }
+            ]
+          },
+          "returns": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EbayReturnTerms"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "EbayShippingService": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "flat": {
+            "type": "boolean"
+          },
+          "calculated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "flat",
+          "calculated"
+        ]
+      },
       "ImportRun": {
         "type": "object",
         "properties": {
@@ -1910,21 +2171,6 @@
         "required": [
           "token",
           "user"
-        ]
-      },
-      "EbayPolicy": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name"
         ]
       },
       "EbayCategory": {
@@ -3760,6 +4006,34 @@
           "expiresAt"
         ]
       },
+      "EbayPolicySuggestions": {
+        "type": "object",
+        "properties": {
+          "shipping": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EbayPolicyDraft"
+            }
+          },
+          "payment": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EbayPolicyDraft"
+            }
+          },
+          "returns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EbayPolicyDraft"
+            }
+          }
+        },
+        "required": [
+          "shipping",
+          "payment",
+          "returns"
+        ]
+      },
       "EbayPolicies": {
         "type": "object",
         "properties": {
@@ -3784,6 +4058,18 @@
               "$ref": "#/components/schemas/EbayPolicy"
             }
           },
+          "suggestions": {
+            "$ref": "#/components/schemas/EbayPolicySuggestions"
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EbayShippingService"
+            }
+          },
+          "currency": {
+            "type": "string"
+          },
           "manageUrl": {
             "type": "string",
             "format": "uri"
@@ -3794,6 +4080,9 @@
           "shipping",
           "payment",
           "returns",
+          "suggestions",
+          "services",
+          "currency",
           "manageUrl"
         ]
       },
@@ -8027,6 +8316,111 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/EbayPolicies"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createEbayPolicy",
+        "tags": [
+          "ebay"
+        ],
+        "description": "Add a business policy to the seller's eBay account. Switches business policies on first when they are off.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EbayPolicyDraftInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EbayPolicy"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/accounts/{id}/ebay-policies/{policyId}": {
+      "put": {
+        "operationId": "updateEbayPolicy",
+        "tags": [
+          "ebay"
+        ],
+        "description": "Change what a business policy says. eBay applies it to the live listings that use it too. Its name stays.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "before": {
+                    "$ref": "#/components/schemas/EbayPolicyDraftInput"
+                  },
+                  "after": {
+                    "$ref": "#/components/schemas/EbayPolicyDraftInput"
+                  }
+                },
+                "required": [
+                  "before",
+                  "after"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d+$"
+            },
+            "in": "path",
+            "name": "policyId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EbayPolicy"
                 }
               }
             }

@@ -13,7 +13,8 @@ What it does:
 | Delist when an item sold elsewhere | Trading API | `GetItem` (did it sell on eBay meanwhile?), then `EndFixedPriceItem` or `EndItem` with reason `NotAvailable` |
 | Create a listing | Media API, Trading API | `create_image_from_file` per photo, then `AddFixedPriceItem` |
 | Categories, item specifics, conditions | Taxonomy and Metadata APIs | `get_category_suggestions`, `get_item_aspects_for_category`, `get_item_condition_policies` |
-| Shipping, payment and return policies | Account API | `fulfillment_policy`, `payment_policy`, `return_policy` |
+| Shipping, payment and return policies | Account API | `fulfillment_policy`, `payment_policy`, `return_policy`, `program/opt_in` |
+| Shipping services | Trading API | `GeteBayDetails` |
 | Identify the account | Trading API | `GetUser` |
 
 The Trading API is used for listings because it sees **every** listing on the account. The
@@ -112,7 +113,7 @@ nothing to request from eBay.
 |---|---|
 | `https://api.ebay.com/oauth/api_scope` | Base scope; Trading API calls with an OAuth token |
 | `https://api.ebay.com/oauth/api_scope/sell.inventory` | Uploading photos for new listings |
-| `https://api.ebay.com/oauth/api_scope/sell.account` | Reading the business policies a new listing names |
+| `https://api.ebay.com/oauth/api_scope/sell.account` | Reading, adding and changing business policies |
 | `https://api.ebay.com/oauth/api_scope/sell.fulfillment` | Reading orders: sale detection |
 
 Trading API calls send the OAuth user token in the `X-EBAY-API-IAF-TOKEN` header.
@@ -171,12 +172,21 @@ another marketplace, stay off eBay until someone picks them, or agrees to list
 the imported ones too while that is set to **Automatically**. Nothing goes up before these are chosen in
 the same settings:
 
-- a **shipping**, **payment** and **return policy**. These are eBay's business policies; if the
-  account has none, eBay asks to opt in at <https://www.ebay.com/bp/policyoptin>.
+- a **shipping**, **payment** and **return policy**. These are eBay's business policies. Pick one
+  the account has, a ready-made one, or make your own; see below.
 - the **ZIP code** the items ship from.
 
 Until they are, a `posting_setup` alert says so. It comes up when the account is connected or its
 settings are saved, and goes away once everything is chosen or listing is switched off.
+
+**Policies** live on eBay, not in OpenVend. Adding one in the settings creates it in the seller's account.
+If the account doesn't use business policies yet, OpenVend switches them on first, which eBay says can take up
+to a day. Changing one also changes the live listings that use it, except those with bids or sales: they stay
+on a copy that eBay makes. OpenVend can change a policy with one domestic shipping service, or with
+the same returns everywhere; what it doesn't ask about, like international shipping, stays as it is.
+Anything else, and deleting, is for eBay's own page, which is linked.
+
+A shipping policy that charges by weight needs a weight on every item.
 
 Each item can have **eBay details**: category, condition, item specifics and packaged weight.
 What nobody filled in, OpenVend takes from the item's own fields and eBay's category suggestion
@@ -269,5 +279,6 @@ three steps.
 | `invalid_grant` when connecting | The code expired (≈5 min) or was used already; connect again |
 | Account `needs_auth` | Refresh token expired or revoked, or Trading error 931/932; connect again |
 | Production calls fail with "Non Compliant" | Step 3 not done |
-| No policies to choose from | The seller hasn't opted in to business policies, or has none of that kind |
+| "eBay is switching on business policies" | The seller just opted in, which can take eBay up to a day |
+| No ready-made shipping policies | eBay's list of shipping services didn't load, or the eBay site isn't a US one |
 | Jobs `rate_limited` | Trading error 518 (daily call limit) or HTTP 429; they retry later |

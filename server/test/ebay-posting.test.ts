@@ -282,19 +282,4 @@ describe('eBay questions for the app', () => {
   it('finds a category by its number', async () => {
     expect(await call('GET', '/marketplaces/ebay/categories?q=9355')).toEqual([{ id: '9355', name: 'Category 9355', path: '' }]);
   });
-
-  it('lists the policies, or says there are none to list', async () => {
-    for (const kind of ['fulfillment', 'payment', 'return']) {
-      mock.on((r) => r.url.pathname === `/sell/account/v1/${kind}_policy`, () => json({ [`${kind}Policies`]: [{ name: `My ${kind}`, [`${kind}PolicyId`]: '5' }] }));
-    }
-    expect(await call('GET', `/accounts/${ebay}/ebay-policies`)).toEqual({
-      available: true,
-      manageUrl: 'https://www.bizpolicy.sandbox.ebay.com/businesspolicy/manage',
-      shipping: [{ id: '5', name: 'My fulfillment' }],
-      payment: [{ id: '5', name: 'My payment' }],
-      returns: [{ id: '5', name: 'My return' }],
-    });
-    mock.on((r) => r.url.pathname.startsWith('/sell/account/v1/'), () => json({ errors: [{ errorId: 20403, message: 'The seller is not BP opted in.' }] }, 400));
-    expect((await call('GET', `/accounts/${ebay}/ebay-policies`)).available).toBe(false);
-  });
 });

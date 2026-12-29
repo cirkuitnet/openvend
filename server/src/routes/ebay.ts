@@ -12,8 +12,9 @@ import { NotFoundError } from '../inventory/service.js';
 import { resolveAlerts } from '../inventory/alerts.js';
 import { sha256Hex } from '../lib/crypto.js';
 import { EbayAdapter, ebayDescriptor } from '../marketplaces/ebay/adapter.js';
-import { EbayClient } from '../marketplaces/ebay/client.js';
+import { EbayClient, EbayRestError } from '../marketplaces/ebay/client.js';
 import { prepareListing } from '../marketplaces/ebay/listing.js';
+import { EbayPolicy, EbayPolicyDraft, EbayShippingService, PolicyChangedError, createPolicy, listPolicies, suggestPolicies, updatePolicy } from '../marketplaces/ebay/policies.js';
 import { authorizeUrl, exchangeCode, parsePastedAuthResponse } from '../marketplaces/ebay/oauth.js';
 
 const STATE_TTL_MS = 30 * 60_000;
@@ -22,8 +23,6 @@ const STATE_TTL_MS = 30 * 60_000;
 export function deletionChallengeResponse(challengeCode: string, verificationToken: string, endpoint: string): string {
   return sha256Hex(challengeCode + verificationToken + endpoint);
 }
-
-const PolicyDto = z.object({ id: z.string(), name: z.string() }).meta({ id: 'EbayPolicy' });
 
 const EbayCategoryDto = z.object({ id: z.string(), name: z.string(), path: z.string() }).meta({ id: 'EbayCategory' });
 
@@ -53,11 +52,18 @@ async function asking<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (err) {
+    if (err instanceof PolicyChangedError) throw new HttpError(409, 'This policy has changed on eBay. Close this and tap Refresh.');
     if (!(err instanceof AdapterError)) throw err;
     if (err.code === 'auth_required') throw new HttpError(409, 'eBay signed OpenVend out. Sign in again under Marketplaces.');
     if (err.code === 'transient') throw new HttpError(424, "eBay doesn't answer right now. Try again in a minute.");
-    throw new HttpError(424, err.message);
+    throw new HttpError(424, err instanceof EbayRestError ? `eBay: ${err.explanation}` : err.message);
   }
+}
+
+/** One policy says one thing: shipping, payment or returns. */
+function checkDraft(d: EbayPolicyDraft): void {
+  if ([d.shipping, d.payment, d.returns].filter(Boolean).length !== 1) throw new HttpError(400, 'Give either shipping, payment or returns');
+  if (d.shipping?.cost === 'flat' && !d.shipping.priceCents) throw new HttpError(400, 'A flat rate needs a price');
 }
 
 export const ebayRoutes =
@@ -230,6 +236,15 @@ export const ebayRoutes =
       },
     );
 
+    /** What the calls about an account's policies need. */
+    async function policyContext(accountId: string) {
+      const cfg = config();
+      const account = await db.selectFrom('marketplace_account').selectAll().where('id', '=', accountId).where('marketplace', '=', 'ebay').executeTakeFirst();
+      if (!account) throw new NotFoundError('account');
+      const { client } = await s.ebay!.context(account);
+      return { client, site: { marketplaceId: s.ebay!.catalog.marketplaceId, currency: cfg.currency } };
+    }
+
     app.get(
       '/accounts/:id/ebay-policies',
       {
@@ -241,12 +256,19 @@ export const ebayRoutes =
           response: {
             200: z
               .object({
-                /** False: the seller hasn't set up business policies on eBay. */
+                /** False: the seller doesn't use business policies yet. Adding one switches them on. */
                 available: z.boolean(),
-                shipping: z.array(PolicyDto),
-                payment: z.array(PolicyDto),
-                returns: z.array(PolicyDto),
-                /** eBay's page to set them up. */
+                shipping: z.array(EbayPolicy),
+                payment: z.array(EbayPolicy),
+                returns: z.array(EbayPolicy),
+                /** Common ones the seller doesn't have, ready to add. */
+                suggestions: z
+                  .object({ shipping: z.array(EbayPolicyDraft), payment: z.array(EbayPolicyDraft), returns: z.array(EbayPolicyDraft) })
+                  .meta({ id: 'EbayPolicySuggestions' }),
+                /** What a shipping policy can ship with. Empty when eBay doesn't say. */
+                services: z.array(EbayShippingService),
+                currency: z.string(),
+                /** eBay's page to manage them. */
                 manageUrl: z.url(),
               })
               .meta({ id: 'EbayPolicies' }),
@@ -254,14 +276,74 @@ export const ebayRoutes =
         },
         preHandler: requireUser(db),
       },
+      async (req) =>
+        asking(async () => {
+          const { client, site } = await policyContext(req.params.id);
+          const [policies, services] = await Promise.all([
+            listPolicies(client, site),
+            s.ebay!.shippingServices.list(client).catch((err: unknown) => {
+              // The policies there are can still be chosen.
+              req.log.warn({ err }, "couldn't get eBay's shipping services");
+              return [];
+            }),
+          ]);
+          return {
+            ...policies,
+            suggestions: suggestPolicies(policies, services, site),
+            services,
+            currency: site.currency,
+            manageUrl: client.policiesUrl(policies.available),
+          };
+        }),
+    );
+
+    app.post(
+      '/accounts/:id/ebay-policies',
+      {
+        schema: {
+          operationId: 'createEbayPolicy',
+          tags: ['ebay'],
+          description: "Add a business policy to the seller's eBay account. Switches business policies on first when they are off.",
+          params: IdParams,
+          body: EbayPolicyDraft,
+          response: { 200: EbayPolicy },
+        },
+        preHandler: requireUser(db),
+      },
       async (req) => {
-        config();
-        const account = await db.selectFrom('marketplace_account').selectAll().where('id', '=', req.params.id).where('marketplace', '=', 'ebay').executeTakeFirst();
-        if (!account) throw new NotFoundError('account');
+        checkDraft(req.body);
         return asking(async () => {
-          const { client } = await s.ebay!.context(account);
-          const policies = await ebayPolicies(client, s.ebay!.catalog.marketplaceId);
-          return { ...policies, manageUrl: client.policiesUrl(policies.available) };
+          const { client, site } = await policyContext(req.params.id);
+          const services = req.body.shipping ? await s.ebay!.shippingServices.list(client) : [];
+          return createPolicy(client, req.body, services, site);
+        });
+      },
+    );
+
+    app.put(
+      '/accounts/:id/ebay-policies/:policyId',
+      {
+        schema: {
+          operationId: 'updateEbayPolicy',
+          tags: ['ebay'],
+          description: 'Change what a business policy says. eBay applies it to the live listings that use it too. Its name stays.',
+          params: IdParams.extend({ policyId: z.string().regex(/^\d+$/) }),
+          body: z.object({
+            /** What it said when someone started to change it. Refused when that is no longer so. */
+            before: EbayPolicyDraft,
+            after: EbayPolicyDraft,
+          }),
+          response: { 200: EbayPolicy },
+        },
+        preHandler: requireUser(db),
+      },
+      async (req) => {
+        const { before, after } = req.body;
+        checkDraft(after);
+        return asking(async () => {
+          const { client, site } = await policyContext(req.params.id);
+          const services = after.shipping ? await s.ebay!.shippingServices.list(client) : [];
+          return updatePolicy(client, req.params.policyId, before, after, services, site);
         });
       },
     );
@@ -341,30 +423,3 @@ export const ebayRoutes =
       );
     }
   };
-
-interface PolicyRow {
-  name?: string;
-  fulfillmentPolicyId?: string;
-  paymentPolicyId?: string;
-  returnPolicyId?: string;
-}
-
-async function ebayPolicies(client: EbayClient, marketplaceId: string) {
-  const list = async (kind: 'fulfillment' | 'payment' | 'return') => {
-    const res = await client.rest<Record<string, PolicyRow[] | undefined>>('GET', `/sell/account/v1/${kind}_policy?marketplace_id=${marketplaceId}`);
-    return (res[`${kind}Policies`] ?? []).flatMap((p) => {
-      const id = p[`${kind}PolicyId`];
-      return id ? { id, name: p.name ?? id } : [];
-    });
-  };
-  try {
-    const [shipping, payment, returns] = await Promise.all([list('fulfillment'), list('payment'), list('return')]);
-    return { available: true, shipping, payment, returns };
-  } catch (err) {
-    // 20403: "The seller is not BP opted in", or not eligible.
-    if (err instanceof AdapterError && err.code === 'error' && err.message.includes('20403')) {
-      return { available: false, shipping: [], payment: [], returns: [] };
-    }
-    throw err;
-  }
-}

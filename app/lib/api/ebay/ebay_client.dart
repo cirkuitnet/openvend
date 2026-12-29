@@ -11,7 +11,10 @@ import 'models/ebay_category.dart' as models show EbayCategory;
 import 'models/ebay_connect.dart' as models show EbayConnect;
 import 'models/ebay_form.dart' as models show EbayForm;
 import 'models/ebay_policies.dart' as models show EbayPolicies;
+import 'models/ebay_policy.dart' as models show EbayPolicy;
+import 'models/ebay_policy_draft_input.dart' as models show EbayPolicyDraftInput;
 import 'models/prepare_ebay_listing_request.dart' as models show PrepareEbayListingRequest;
+import 'models/update_ebay_policy_request.dart' as models show UpdateEbayPolicyRequest;
 
 class EbayClient {
   EbayClient(this._transport);
@@ -127,6 +130,74 @@ class EbayClient {
       cancelToken: cancelToken,
     );
     return models.EbayPolicies.fromJson(response.data as Map<String, Object?>);
+  }
+
+  /// Add a business policy to the seller's eBay account. Switches business policies on first when they are off.
+  Future<models.EbayPolicy> createEbayPolicy({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+    required String id,
+    required models.EbayPolicyDraftInput body,
+  }) async {
+    if (const {'', '.', '..'}.contains(Uri.encodeComponent(id))) {
+      throw ArgumentError('Invalid path segment.');
+    }
+    final _options = (options ?? Options()).copyWith(
+      method: "POST",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      contentType: "application/json",
+      headers: {
+        for (final entry in (options?.headers ?? const <String, Object?>{}).entries)
+          if (entry.key.toLowerCase() != 'content-type') entry.key: entry.value,
+        'Accept': "application/json",
+      },
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/accounts/" + Uri.encodeComponent(id) + "/ebay-policies",
+      options: _options,
+      data: convert.jsonEncode(body),
+      cancelToken: cancelToken,
+    );
+    return models.EbayPolicy.fromJson(response.data as Map<String, Object?>);
+  }
+
+  /// Change what a business policy says. eBay applies it to the live listings that use it too. Its name stays.
+  Future<models.EbayPolicy> updateEbayPolicy({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+    required String id,
+    required String policyId,
+    required models.UpdateEbayPolicyRequest body,
+  }) async {
+    if (const {'', '.', '..'}.contains(Uri.encodeComponent(id))) {
+      throw ArgumentError('Invalid path segment.');
+    }
+    if (const {'', '.', '..'}.contains(Uri.encodeComponent(policyId))) {
+      throw ArgumentError('Invalid path segment.');
+    }
+    final _options = (options ?? Options()).copyWith(
+      method: "PUT",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      contentType: "application/json",
+      headers: {
+        for (final entry in (options?.headers ?? const <String, Object?>{}).entries)
+          if (entry.key.toLowerCase() != 'content-type') entry.key: entry.value,
+        'Accept': "application/json",
+      },
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/accounts/" + Uri.encodeComponent(id) + "/ebay-policies/" + Uri.encodeComponent(policyId),
+      options: _options,
+      data: convert.jsonEncode(body),
+      cancelToken: cancelToken,
+    );
+    return models.EbayPolicy.fromJson(response.data as Map<String, Object?>);
   }
 
   /// eBay's best categories for some words. A category number finds itself.

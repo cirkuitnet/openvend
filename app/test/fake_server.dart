@@ -54,6 +54,18 @@ Map<String, Object?> itemJson([Map<String, Object?> changes = const {}]) => {
   ...changes,
 };
 
+Map<String, Object?> policiesJson([Map<String, Object?> changes = const {}]) => {
+  'available': true,
+  'shipping': <Object?>[],
+  'payment': <Object?>[],
+  'returns': <Object?>[],
+  'suggestions': {'shipping': <Object?>[], 'payment': <Object?>[], 'returns': <Object?>[]},
+  'services': <Object?>[],
+  'currency': 'USD',
+  'manageUrl': 'https://ebay.test/policies',
+  ...changes,
+};
+
 Map<String, Object?> listingJson([Map<String, Object?> changes = const {}]) => {
   'id': listingId,
   'accountId': accountId,

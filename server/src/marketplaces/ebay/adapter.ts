@@ -23,6 +23,7 @@ import { EbayClient, EbayTradingError, escapeXml } from './client.js';
 import { ebayPostingSettings, inWords, itemXml, listingUuid, prepareListing } from './listing.js';
 import { type OrdersPage, type TradingItem, mapItem, mapListingStatus, mapOrder } from './mapping.js';
 import type { EbayCredentials } from './oauth.js';
+import { ShippingServices } from './policies.js';
 
 export const ebayDescriptor = {
   id: 'ebay',
@@ -96,6 +97,7 @@ export class EbayAdapter implements ServerAdapter<EbayContext> {
 
   /** eBay's categories and what it asks in each. */
   readonly catalog: EbayCatalog;
+  readonly shippingServices = new ShippingServices();
 
   constructor(private readonly deps: EbayAdapterDeps) {
     this.catalog = new EbayCatalog(deps.config, deps.fetch);

@@ -965,13 +965,7 @@ void main() {
           'expiresAt': '2030-01-01T00:00:00Z',
         })
         ..on('POST /api/marketplaces/ebay/oauth/complete', account)
-        ..on('GET /api/accounts/$accountId/ebay-policies', {
-          'available': false,
-          'manageUrl': 'https://ebay.test/policies',
-          'shipping': <Object>[],
-          'payment': <Object>[],
-          'returns': <Object>[],
-        });
+        ..on('GET /api/accounts/$accountId/ebay-policies', policiesJson({'available': false}));
       await t.pumpApp(server, size: const Size(1200, 2400));
       await t.tap(find.text('Marketplaces'));
       await t.pumpAndSettle();
@@ -984,26 +978,27 @@ void main() {
       await t.tap(find.text('Finish'));
       await t.pumpAndSettle();
       expect(find.textContaining('Now choose your business policies'), findsOneWidget);
-      expect(find.textContaining('eBay needs these policies first: shipping, payment, returns'), findsOneWidget);
+      expect(find.textContaining('Your first policy switches on business policies'), findsOneWidget);
     });
 
     testWidgets('other settings save before the eBay policies are chosen', (t) async {
       server
         ..on('PATCH /api/accounts/$accountId', accountJson())
-        ..on('GET /api/accounts/$accountId/ebay-policies', {
-          'available': true,
-          'manageUrl': 'https://ebay.test/policies',
-          'shipping': [
-            {'id': '1', 'name': 'USPS Ground'},
-            {'id': '2', 'name': 'Freight'},
-          ],
-          'payment': [
-            {'id': '3', 'name': 'Pay now'},
-          ],
-          'returns': [
-            {'id': '4', 'name': '30 days'},
-          ],
-        });
+        ..on(
+          'GET /api/accounts/$accountId/ebay-policies',
+          policiesJson({
+            'shipping': [
+              {'id': '1', 'name': 'USPS Ground'},
+              {'id': '2', 'name': 'Freight'},
+            ],
+            'payment': [
+              {'id': '3', 'name': 'Pay now'},
+            ],
+            'returns': [
+              {'id': '4', 'name': '30 days'},
+            ],
+          }),
+        );
       await t.pumpApp(server, size: const Size(1200, 2400));
       await t.tap(find.text('Marketplaces'));
       await t.pumpAndSettle();
@@ -1018,6 +1013,105 @@ void main() {
       expect(settings['ebay'], isNull);
     });
 
+    testWidgets('adds a ready-made eBay policy, and changes one', (t) async {
+      const service = {'code': 'GA', 'name': 'USPS Ground Advantage', 'flat': true, 'calculated': true};
+      Map<String, Object?> shipping(String cost, [int? cents]) => {
+        'cost': cost,
+        'service': 'GA',
+        'priceCents': cents,
+        'handlingDays': 2,
+      };
+      server
+        ..on('PATCH /api/accounts/$accountId', accountJson())
+        ..on(
+          'GET /api/accounts/$accountId/ebay-policies',
+          policiesJson({
+            'services': [service],
+            'suggestions': {
+              'shipping': [
+                {'name': 'Flat rate', 'shipping': shipping('flat')},
+              ],
+              'payment': <Object>[],
+              'returns': <Object>[],
+            },
+            'payment': [
+              {'id': '3', 'name': 'Cars'},
+            ],
+            'returns': [
+              {
+                'id': '4',
+                'name': 'Mine',
+                'returns': {'days': 30, 'paidBy': 'buyer'},
+              },
+            ],
+          }),
+        )
+        ..on('POST /api/accounts/$accountId/ebay-policies', {
+          'id': '9',
+          'name': 'Flat rate',
+          'shipping': shipping('flat', 699),
+        })
+        ..on('PUT /api/accounts/$accountId/ebay-policies/4', {
+          'id': '4',
+          'name': 'Mine',
+          'returns': {'days': 60, 'paidBy': 'buyer'},
+        });
+      await t.pumpApp(server, size: const Size(1200, 2400));
+      await t.tap(find.text('Marketplaces'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Settings').first);
+      await t.pumpAndSettle();
+      // OpenVend doesn't know what this one says.
+      expect(find.byTooltip('Change on eBay'), findsOneWidget);
+      expect(find.text('30 days, buyer pays to send it back'), findsOneWidget);
+
+      await pick(t, 'Shipping policy', 'Flat rate');
+      await t.tap(find.text('Cancel'));
+      await t.pumpAndSettle();
+      expect(() => server.sent('POST /api/accounts/$accountId/ebay-policies'), throwsStateError);
+      await pick(t, 'Shipping policy', 'Flat rate');
+      await t.tap(find.text('Add to eBay'));
+      await t.pumpAndSettle();
+      expect(find.text('Enter shipping price'), findsOneWidget);
+      await enter(t, 'Shipping price', '6.99');
+      await t.tap(find.text('Add to eBay'));
+      await t.pumpAndSettle();
+      expect(server.sent('POST /api/accounts/$accountId/ebay-policies'), {
+        'name': 'Flat rate',
+        'shipping': shipping('flat', 699),
+      });
+      expect(find.text(r'Buyer pays $6.99, USPS Ground Advantage, sent within 2 business days'), findsOneWidget);
+
+      await t.tap(find.byTooltip('Change return policy'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Live eBay listings'), findsOneWidget);
+      await pick(t, 'Returns', 'Within 60 days');
+      await t.tap(find.text('Save on eBay'));
+      await t.pumpAndSettle();
+      expect(server.sent('PUT /api/accounts/$accountId/ebay-policies/4'), {
+        'before': {
+          'name': 'Mine',
+          'returns': {'days': 30, 'paidBy': 'buyer'},
+        },
+        'after': {
+          'name': 'Mine',
+          'returns': {'days': 60, 'paidBy': 'buyer'},
+        },
+      });
+      expect(find.text('60 days, buyer pays to send it back'), findsOneWidget);
+
+      await enter(t, 'ZIP code', '46201');
+      await t.tap(find.widgetWithText(FilledButton, 'Save'));
+      await t.pumpAndSettle();
+      final settings = (server.sent('PATCH /api/accounts/$accountId')! as Map)['settings'] as Map;
+      expect(settings['ebay'], {
+        'shippingPolicyId': '9',
+        'paymentPolicyId': '3',
+        'returnPolicyId': '4',
+        'postalCode': '46201',
+      });
+    });
+
     testWidgets('switched off, eBay asks for its policies once someone switches it on', (t) async {
       final account = accountJson({
         'posting': postingJson({'listItems': false, 'hold': 'off', 'waiting': 3, 'incomplete': 2}),
@@ -1025,20 +1119,21 @@ void main() {
       server
         ..on('GET /api/accounts', [account])
         ..on('PATCH /api/accounts/$accountId', account)
-        ..on('GET /api/accounts/$accountId/ebay-policies', {
-          'available': true,
-          'manageUrl': 'https://ebay.test/policies',
-          'shipping': [
-            {'id': '1', 'name': 'USPS Ground'},
-            {'id': '2', 'name': 'Freight'},
-          ],
-          'payment': [
-            {'id': '3', 'name': 'Pay now'},
-          ],
-          'returns': [
-            {'id': '4', 'name': '30 days'},
-          ],
-        });
+        ..on(
+          'GET /api/accounts/$accountId/ebay-policies',
+          policiesJson({
+            'shipping': [
+              {'id': '1', 'name': 'USPS Ground'},
+              {'id': '2', 'name': 'Freight'},
+            ],
+            'payment': [
+              {'id': '3', 'name': 'Pay now'},
+            ],
+            'returns': [
+              {'id': '4', 'name': '30 days'},
+            ],
+          }),
+        );
       await t.pumpApp(server, size: const Size(1200, 2400));
       await t.tap(find.text('Marketplaces'));
       await t.pumpAndSettle();

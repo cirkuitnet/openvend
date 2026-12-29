@@ -37,7 +37,7 @@ export const EBAY_ENDPOINTS: Record<EbayEnv, EbayEndpoints> = {
  * OAuth scopes OpenVend asks the seller to grant.
  * - api_scope: base scope; also what the Trading API calls need with an OAuth token.
  * - sell.inventory: uploading photos (Media API) for new listings.
- * - sell.account: reading the business policies (payment/return/shipping) new listings use.
+ * - sell.account: reading, adding and changing the business policies (payment/return/shipping) new listings use.
  * - sell.fulfillment: read orders, which is how sales are detected.
  */
 export const EBAY_SCOPES = [
