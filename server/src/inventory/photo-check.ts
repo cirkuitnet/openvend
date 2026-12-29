@@ -4,6 +4,7 @@ import type { PhotoIssue } from '../db/schema.js';
 export interface PhotoCheck {
   issues: PhotoIssue[];
   fingerprint: string | null;
+  long_side: number | null;
 }
 
 const SIDE = 512;
@@ -34,6 +35,7 @@ const SAME_PICTURE = 56;
 export async function checkPhoto(body: Buffer): Promise<PhotoCheck> {
   try {
     const image = sharp(body).rotate().flatten({ background: '#ffffff' }).greyscale();
+    const { width, height } = await sharp(body).metadata();
     const { data, info } = await image
       .clone()
       .resize(SIDE, SIDE, { fit: 'inside', withoutEnlargement: true })
@@ -43,9 +45,9 @@ export async function checkPhoto(body: Buffer): Promise<PhotoCheck> {
     const issues: PhotoIssue[] = [];
     if (isDark(data)) issues.push('dark');
     if (isBlurry(data, info.width, info.height)) issues.push('blurry');
-    return { issues, fingerprint: fingerprintOf(small) };
+    return { issues, fingerprint: fingerprintOf(small), long_side: Math.max(width, height) };
   } catch {
-    return { issues: [], fingerprint: null };
+    return { issues: [], fingerprint: null, long_side: null };
   }
 }
 

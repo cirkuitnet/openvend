@@ -511,7 +511,10 @@ class _PlannedRow extends ConsumerWidget {
     final (label, detail) = switch (choice.state) {
       _ when choice.mayBeUp => ('May already be up', choice.error),
       ItemMarketplaceState.needsPrice => ('Needs a price', null),
-      ItemMarketplaceState.needsPhoto => ('Needs a photo', null),
+      ItemMarketplaceState.needsPhoto => (
+        item.photos.any((p) => p.url != null) ? 'Needs a larger photo' : 'Needs a photo',
+        null,
+      ),
       ItemMarketplaceState.needsTitle => ('Needs a shorter title', null),
       ItemMarketplaceState.needsDescription => ('Needs a description', null),
       ItemMarketplaceState.needsDetails => ('Needs ${choice.missing.join(' and ')}', null),

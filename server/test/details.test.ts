@@ -1,8 +1,12 @@
+import { readFile } from 'node:fs/promises';
 import type { FastifyInstance } from 'fastify';
+import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import type { Services } from '../src/app.js';
 import { up as fillCategoryNames } from '../src/db/migrations/0025_category_names.js';
 import { up as fillSizes } from '../src/db/migrations/0028_sizes.js';
+import { down as undoLargerPhotos, up as getLargerPhotos } from '../src/db/migrations/0029_larger_photos.js';
+import { PhotoStore } from '../src/inventory/photos.js';
 import { hashToken } from '../src/lib/crypto.js';
 import { facebookSize } from '../src/marketplaces/facebook/details.js';
 import { detailsDoneAt, detailsEveryMs, detailsToday } from '../src/jobs/pacing.js';
@@ -293,4 +297,71 @@ it('can be switched off', async () => {
   expect(res.json()).toMatchObject({ detailsPerDay: 0, importProgress: { detailsLeft: 0, photosLeft: 1 } });
   await scheduler.tick();
   expect(await visit()).toBeNull();
+});
+
+it('swaps the small cover from the list for the full one', async () => {
+  const sized = (side: number, shade: string) => sharp({ create: { width: side, height: side, channels: 3, background: shade } }).jpeg().toBuffer();
+  const small = (name: string) => `${photo(name)}&stp=c0.4.261.261a_dst-jpg_p261x260`;
+  const importList = (names: string[]) =>
+    t.db.transaction().execute((trx) =>
+      s.importer.apply(
+        trx,
+        accountId,
+        { listings: names.map((id) => ({ externalId: id, status: 'active' as const, title: `Thing ${id}`, photoUrls: [small(id)] })), complete: false, reachedEnd: true, confirmed: true },
+        { source: 'worker' },
+      ),
+    );
+  const files = new Map<string, Buffer>();
+  const store = new PhotoStore(t.db, s.config.UPLOAD_DIR, (async (url: string) => {
+    const body = files.get(url);
+    return body ? new Response(new Uint8Array(body), { headers: { 'content-type': 'image/jpeg' } }) : new Response(null, { status: 403 });
+  }) as typeof fetch);
+  const photosOf = async (id: string) =>
+    t.db.selectFrom('photo').selectAll().where('item_id', '=', (await listing(id)).item_id!).orderBy('position').execute();
+  const queued = () => t.db.selectFrom('job').select(['payload', 'item_id']).where('type', '=', 'fetch_photo').where('status', '=', 'queued').execute();
+
+  await importList(['A', 'B']);
+  files.set(small('A'), await sized(261, '#111')).set(small('B'), await sized(261, '#222'));
+  const [a] = await photosOf('A');
+  const [b] = await photosOf('B');
+  for (const p of [a!, b!]) await store.fetchRemote(p.id);
+  await t.db.deleteFrom('job').where('type', '=', 'fetch_photo').execute();
+  expect(await photosOf('A')).toMatchObject([{ long_side: 261 }]);
+
+  await t.db.transaction().execute((trx) => s.details.apply(trx, accountId, { details: [details('A')], unread: [] }));
+  const jobs = await queued();
+  const swap = { photoId: a!.id, url: photo('A', 2) };
+  expect(jobs.map((j) => j.payload)).toContainEqual(swap);
+  // The address no longer works: the small one stays.
+  await expect(store.fetchRemote(swap.photoId, swap.url)).rejects.toThrow('403');
+  expect((await photosOf('A'))[0]).toMatchObject({ id: a!.id, storage_key: expect.any(String) });
+  files.set(photo('A', 2), await sized(960, '#111'));
+  expect(await store.fetchRemote(swap.photoId, swap.url)).toMatchObject({ bytes: expect.any(Number) });
+  const after = await photosOf('A');
+  expect(after).toHaveLength(2);
+  expect(after[0]).toMatchObject({ position: 0, long_side: 960, source_url: photo('A', 2) });
+  // Apps keep a photo they have seen, so it can't be under the same address.
+  expect(after[0]!.id).not.toBe(a!.id);
+  expect(await store.read(after[0]!.id)).toEqual(files.get(photo('A', 2)));
+  await expect(readFile(store.path(a!.storage_key ?? `items/${a!.item_id}/${a!.id}.jpg`))).rejects.toThrow();
+
+  // The next import has the small one again.
+  await importList(['A', 'B']);
+  expect((await listing('A')).data.photoUrls).toEqual(details('A').photoUrls);
+
+  // B's page was read before OpenVend did any of this, and an import then forgot the larger address.
+  await t.db.deleteFrom('job').execute();
+  await t.db.updateTable('listing').set({ details_read_at: new Date(), details_tries: 1 }).where('external_id', '=', 'B').execute();
+  await undoLargerPhotos(t.db);
+  await getLargerPhotos(t.db);
+  expect(await listing('B')).toMatchObject({ details_read_at: null, details_tries: 0 });
+  expect(await queued()).toEqual([]);
+  // With the address there is no need to open the page again.
+  await t.db.updateTable('listing').set({ details_read_at: new Date(), data: JSON.stringify({ photoUrls: [photo('B', 2), photo('B-back', 2)] }) }).where('external_id', '=', 'B').execute();
+  await undoLargerPhotos(t.db);
+  await getLargerPhotos(t.db);
+  expect(await queued()).toEqual([{ payload: { photoId: b!.id, url: photo('B', 2) }, item_id: b!.item_id }]);
+  expect((await listing('B')).details_read_at).not.toBeNull();
+  await store.checkStored();
+  expect((await photosOf('B'))[0]!.long_side).toBe(261);
 });

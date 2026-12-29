@@ -107,6 +107,8 @@ export interface MarketplaceDescriptor {
   /** Login model, shown in the UI: OAuth (connect button) or a browser session (worker/extension). */
   auth: 'oauth' | 'browser_session';
   text?: TextRules;
+  /** The longest side a photo needs there, in pixels. Smaller ones are left out. Absent: any size goes. */
+  minPhotoSide?: number;
   /** Absent: any price goes. */
   price?: PriceRules;
   /**

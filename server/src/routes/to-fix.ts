@@ -13,7 +13,7 @@ import { ListingFieldDto } from './marketplaces.js';
 const ProblemDto = z
   .object({
     /**
-     * `title`: longer than `titleMax`. `field`: an answer the marketplace needs, see `field`. `item`: turned down, see
+     * `photo`: none, or none large enough, see `message`. `title`: longer than `titleMax`. `field`: an answer the marketplace needs, see `field`. `item`: turned down, see
      * `message`. `failed`: anything else, which trying again may solve. `may_be_up`: someone has to look there first.
      */
     kind: z.enum(FIX_KINDS).meta({ id: 'FixKind' }),

@@ -196,7 +196,8 @@ shows up under **To fix** with what is missing.
 Clothes and shoes need a size from eBay's own list, because eBay blocks listings with any other. The usual
 spellings are matched ("medium" becomes M); for the rest, someone picks one.
 
-Listings are Buy It Now and stay up until they sell or are ended. Up to 24 photos go along, resized
+Listings are Buy It Now and stay up until they sell or are ended. Up to 24 photos go along, except those
+eBay finds too small (under 500 pixels on the longest side), resized
 and without their metadata, such as where they were taken. When and how many go up is described
 under "Putting items up" in [architecture.md](architecture.md).
 

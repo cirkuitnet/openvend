@@ -9,7 +9,7 @@ import type {
 } from '@openvend/contract';
 import { sql } from 'kysely';
 import { type Database, json } from '../db/index.js';
-import type { Account, Item, ItemUpdate, Job, Listing, SaleSource } from '../db/schema.js';
+import type { Account, Item, ItemUpdate, Job, Listing, Photo, SaleSource } from '../db/schema.js';
 import { type EnqueueSpec, type JobQueue, mayHaveActed } from '../jobs/queue.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { listingReviewed, postTurnedUp, raiseAlert, resolveAlerts } from './alerts.js';
@@ -909,9 +909,10 @@ export class InventoryService {
     }
   }
 
-  private async fetchPhoto(trx: Database, itemId: string, photoId: string, from: ListingSource): Promise<void> {
+  /** With `url`: a larger version of a photo that is stored already. */
+  private async fetchPhoto(trx: Database, itemId: string, photoId: string, from: ListingSource, url?: string): Promise<void> {
     await this.queue.enqueue(
-      { ...this.photoJob(from), payload: { photoId }, itemId, priority: -5, dedupeKey: `photo:${photoId}` },
+      { ...this.photoJob(from), payload: { photoId, ...(url ? { url } : {}) }, itemId, priority: -5, dedupeKey: `photo:${photoId}` },
       trx,
     );
   }
@@ -939,16 +940,21 @@ export class InventoryService {
   }
 
   /**
-   * An import from a list brings only the cover (`known`). Now that the listing's own page showed
-   * all its photos, add the others, unless a person has changed the item's photos since.
+   * An import from a list brings only the cover (`known`), and often a small copy of it. Now that the
+   * listing's own page showed all its photos, get the cover in full, and add the others unless a person
+   * has changed the item's photos since.
    */
   async completePhotos(trx: Database, itemId: string, known: readonly string[], urls: readonly string[], from: ListingSource): Promise<void> {
     const fresh = new Map(urls.map((u) => [photoName(u), u]));
     const photos = await trx.selectFrom('photo').selectAll().where('item_id', '=', itemId).orderBy('position').execute();
     for (const p of photos) {
+      const url = p.source_url ? fresh.get(photoName(p.source_url)) : undefined;
+      if (!url || url === p.source_url) continue;
+      if (p.storage_key) {
+        if (isSmall(p)) await this.fetchPhoto(trx, itemId, p.id, from, url);
+        continue;
+      }
       // Its address may have expired before its turn to download came.
-      const url = p.source_url && !p.storage_key ? fresh.get(photoName(p.source_url)) : undefined;
-      if (!url) continue;
       await trx.updateTable('photo').set({ source_url: url }).where('id', '=', p.id).execute();
       await this.fetchPhoto(trx, itemId, p.id, from);
     }
@@ -958,7 +964,8 @@ export class InventoryService {
     if (!fresh.delete(name)) {
       if (!known.some((u) => photoName(u) === name)) return;
       // The list shows its own copy of the cover, which comes first on the page.
-      fresh.delete(photoName(urls[0] ?? ''));
+      const [first] = urls;
+      if (first && fresh.delete(photoName(first)) && cover.storage_key && isSmall(cover)) await this.fetchPhoto(trx, itemId, cover.id, from, first);
     }
     await this.addPhotosFromUrls(trx, itemId, [...fresh.values()], from, cover.position + 1);
   }
@@ -1022,8 +1029,11 @@ export async function keepApart(db: Database, itemId: string, others: readonly s
 /** For a listing that gets another item: the photo addresses from its first reading have expired. */
 const READ_DETAILS_AGAIN = { details_read_at: null, details_tries: 0 };
 
+/** Smaller than what a listing's own page shows, going by the longest side. Not measured counts too: a photo is only ever replaced by a larger one. */
+const isSmall = (p: Photo) => (p.long_side ?? 0) < 800;
+
 /** What stays the same in a photo's address when the size or the signature in it changes. */
-function photoName(url: string): string {
+export function photoName(url: string): string {
   return URL.canParse(url) ? new URL(url).pathname.split('/').at(-1)! : url;
 }
 

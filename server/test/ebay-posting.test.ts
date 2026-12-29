@@ -158,6 +158,19 @@ describe('posting to eBay', () => {
     expect(listing).toMatchObject({ item_id: id, external_id: '110599', status: 'active', price_cents: 6550, url: 'https://sandbox.ebay.com/itm/110599' });
   });
 
+  it('leaves out photos that eBay finds too small, and waits when there is no other', async () => {
+    const id = await add(FULL);
+    await t.db.insertInto('photo').values({ item_id: id, position: 1, storage_key: 'items/x/2.jpg', long_side: 261, issues: [] }).execute();
+    const account = await t.db.selectFrom('marketplace_account').selectAll().executeTakeFirstOrThrow();
+    expect((await s.posting.payload(account, id))!.photoIds).toHaveLength(1);
+    await t.db.updateTable('photo').set({ long_side: 261 }).execute();
+    await round();
+    expect(sent()).toHaveLength(0);
+    expect(await on(id)).toMatchObject({ state: 'needs_photo' });
+    const res = await app.inject({ method: 'GET', url: '/api/items/to-fix', headers });
+    expect(res.json().items[0].fixes).toMatchObject([{ kind: 'photo', message: expect.stringContaining('500 pixels') }]);
+  });
+
   it('says what eBay still needs, and lists nothing', async () => {
     const id = await add(undefined, { condition: null });
     await round();

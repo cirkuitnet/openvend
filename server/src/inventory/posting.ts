@@ -116,6 +116,7 @@ export const CHOICE_STATES = [
   /** Meant for it, but the item is a draft, sold or archived. */
   'not_for_sale',
   'needs_price',
+  /** It has none, or only ones that are too small there. */
   'needs_photo',
   /** Longer than the marketplace allows. */
   'needs_title',
@@ -249,7 +250,8 @@ export class PostingService {
   ): Promise<RawBuilder<Choice & { chosen: boolean; offered: boolean; created_at: Date }>> {
     const [copying, undecided] = await Promise.all([this.details.copying(), this.matches.samePhoto({ fresh })]);
     const auto = this.settings(account).listFromOthers;
-    const titleMax = this.registry.get(account.marketplace)?.text?.titleMax ?? null;
+    const { text, minPhotoSide = 0 } = this.registry.get(account.marketplace) ?? {};
+    const titleMax = text?.titleMax ?? null;
     const among = (column: string) => (only ? sql`AND ${sql.ref(column)} = ANY(${only}::uuid[])` : sql``);
     const maybeTwice = [...new Set(undecided.filter((u) => u.accountId === null || u.accountId === account.id).map((u) => u.itemId))];
     return sql`
@@ -268,7 +270,8 @@ export class PostingService {
           WHEN pending.item_id IS NOT NULL AND (m.item_id IS NULL OR COALESCE(m.description, i.description) = '') THEN 'copying'
           WHEN m.post_error IS NOT NULL THEN 'failed'
           WHEN COALESCE(m.price_cents, i.price_cents) IS NULL THEN 'needs_price'
-          WHEN photo.item_id IS NULL THEN 'needs_photo'
+          -- The list it was imported from has only a small copy of its cover.
+          WHEN photo.item_id IS NULL THEN CASE WHEN pending.item_id IS NOT NULL THEN 'copying' ELSE 'needs_photo' END
           WHEN char_length(COALESCE(m.title, i.title)) > ${titleMax}::integer THEN 'needs_title'
           WHEN (m.item_id IS NULL OR m.needs_description) AND COALESCE(m.description, i.description) = '' THEN 'needs_description'
           ELSE 'waiting'
@@ -293,7 +296,7 @@ export class PostingService {
         WHERE account_id = ${account.id} AND link_state = 'review'
       ) review ON review.item_id = i.id
       LEFT JOIN (
-        SELECT item_id FROM photo WHERE storage_key IS NOT NULL ${among('item_id')}
+        SELECT item_id FROM photo WHERE storage_key IS NOT NULL AND ${bigEnough(minPhotoSide)} ${among('item_id')}
         UNION
         SELECT item_id FROM job WHERE type = 'fetch_photo' AND status IN ('queued', 'running') ${among('item_id')}
       ) photo ON photo.item_id = i.id
@@ -679,6 +682,7 @@ export class PostingService {
       .select('id')
       .where('item_id', '=', itemId)
       .where('storage_key', 'is not', null)
+      .where(bigEnough(this.registry.get(account.marketplace)?.minPhotoSide ?? 0))
       .orderBy('position')
       .execute();
     const listed =
@@ -752,6 +756,9 @@ export class PostingService {
       .execute();
   }
 }
+
+/** Photos a marketplace takes. One that couldn't be measured is left for it to judge. */
+const bigEnough = (minSide: number) => sql<boolean>`COALESCE(photo.long_side >= ${minSide}::integer, true)`;
 
 const sameTitle = (a: string, b: string) => squash(a) === squash(b);
 const squash = (title: string) => title.replace(/\s+/g, ' ').trim().toLowerCase();

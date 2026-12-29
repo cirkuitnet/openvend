@@ -5,7 +5,7 @@ import { MAY_BE_UP } from '../jobs/queue.js';
 import { postTurnedUp, raiseAlert } from './alerts.js';
 import { MatchIndex, decideMatch } from './matcher.js';
 import { importedRenewal, renewalColumns } from './renew.js';
-import type { InventoryService } from './service.js';
+import { type InventoryService, photoName } from './service.js';
 
 /**
  * Applies an import result (the full or partial list of a marketplace account's listings)
@@ -308,10 +308,11 @@ export class Importer {
   }
 }
 
-/** The list shows only the cover: once the listing's page was read, keep the photos from there. */
+/** The list shows only the cover, and a small copy of it: once the listing's page was read, keep the photos from there. */
 function photosOf(prev: Listing, ext: ExternalListing): string[] {
   const known = (prev.data.photoUrls as string[] | undefined) ?? [];
-  return !ext.photoUrls.length || (prev.details_read_at && ext.photoUrls.length < known.length) ? known : ext.photoUrls;
+  const same = () => ext.photoUrls.length === known.length && ext.photoUrls.every((u, i) => photoName(u) === photoName(known[i]!));
+  return !ext.photoUrls.length || (prev.details_read_at && (ext.photoUrls.length < known.length || same())) ? known : ext.photoUrls;
 }
 
 /** What to keep of a listing as it came. */

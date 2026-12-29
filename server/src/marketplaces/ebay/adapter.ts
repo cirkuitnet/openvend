@@ -32,6 +32,8 @@ export const ebayDescriptor = {
   executor: 'server',
   jobTypes: ['import_listings', 'check_sales', 'delist', 'post_listing'],
   safeToRepost: true,
+  // https://www.ebay.com/help/policies/listing-policies/picture-policy?id=4370
+  minPhotoSide: 500,
   // Fixed-price listings renew by themselves every month.
   renew: null,
   salesPollMinutes: 10,

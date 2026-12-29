@@ -91,8 +91,8 @@ describe('photo check', () => {
 
   it('finds nothing in a plain picture or an unreadable file', async () => {
     const plain = await sharp({ create: { width: 300, height: 300, channels: 3, background: '#eeeeee' } }).jpeg().toBuffer();
-    expect(await checkPhoto(plain)).toEqual({ issues: [], fingerprint: null });
-    expect(await checkPhoto(Buffer.from('not a photo'))).toEqual({ issues: [], fingerprint: null });
+    expect(await checkPhoto(plain)).toEqual({ issues: [], fingerprint: null, long_side: 300 });
+    expect(await checkPhoto(Buffer.from('not a photo'))).toEqual({ issues: [], fingerprint: null, long_side: null });
   });
 
   it('is kept with the photo, and can be filtered by', async () => {

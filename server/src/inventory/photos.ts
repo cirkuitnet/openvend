@@ -4,6 +4,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { AdapterError } from '@openvend/contract';
 import sharp from 'sharp';
 import { type Database, json } from '../db/index.js';
+import type { Photo } from '../db/schema.js';
 import { sha256Hex } from '../lib/crypto.js';
 import { checkPhoto } from './photo-check.js';
 
@@ -93,6 +94,12 @@ export class PhotoStore {
   }
 
   async write(itemId: string, photoId: string, body: Buffer, contentType: string): Promise<void> {
+    const values = await this.save(itemId, photoId, body, contentType);
+    await this.db.updateTable('photo').set(values).where('id', '=', photoId).execute();
+  }
+
+  /** Only the files. Returns what the database keeps about them. */
+  private async save(itemId: string, photoId: string, body: Buffer, contentType: string) {
     const ext = EXT_BY_TYPE[contentType];
     if (!ext) throw new Error(`Unsupported image type ${contentType}`);
     const key = join('items', itemId, `${photoId}.${ext}`);
@@ -100,11 +107,7 @@ export class PhotoStore {
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, body);
     await this.sized(key, 'small');
-    await this.db
-      .updateTable('photo')
-      .set({ storage_key: key, content_type: contentType, bytes: body.length, sha256: sha256Hex(body), ...(await checkPhoto(body)) })
-      .where('id', '=', photoId)
-      .execute();
+    return { storage_key: key, content_type: contentType, bytes: body.length, sha256: sha256Hex(body), ...(await checkPhoto(body)) };
   }
 
   /**
@@ -135,13 +138,13 @@ export class PhotoStore {
       .selectFrom('photo')
       .select(['id', 'storage_key'])
       .where('storage_key', 'is not', null)
-      .where('issues', 'is', null)
+      .where((eb) => eb.or([eb('issues', 'is', null), eb('long_side', 'is', null)]))
       .execute();
     for (const p of photos) {
       if (stop()) return;
       const body = await readFile(this.path(p.storage_key!)).catch(() => null);
       // Without a file there is nothing to wait for.
-      await this.db.updateTable('photo').set(body ? await checkPhoto(body) : { issues: [], fingerprint: null }).where('id', '=', p.id).execute();
+      await this.db.updateTable('photo').set(body ? await checkPhoto(body) : { issues: [], fingerprint: null, long_side: null }).where('id', '=', p.id).execute();
     }
     const covers = await this.db.selectFrom('listing').select('id').where('cover_stored', '=', true).where('cover_fingerprint', 'is', null).execute();
     for (const { id } of covers) {
@@ -177,15 +180,28 @@ export class PhotoStore {
     await Promise.all([storageKey, sizedKey(storageKey, 'small'), sizedKey(storageKey, 'medium')].map((key) => rm(this.path(key), { force: true })));
   }
 
-  /** Download an imported photo (job `fetch_photo`). */
-  async fetchRemote(photoId: string): Promise<{ bytes: number } | { skipped: string }> {
+  /** Download an imported photo (job `fetch_photo`). With `url`: a larger version of one that is here already. */
+  async fetchRemote(photoId: string, url?: string): Promise<{ bytes: number } | { skipped: string }> {
     const photo = await this.db.selectFrom('photo').selectAll().where('id', '=', photoId).executeTakeFirst();
     if (!photo) return { skipped: 'photo deleted' };
-    if (photo.storage_key) return { skipped: 'already stored' };
+    if (photo.storage_key) return url ? this.replaceSmall(photo, url) : { skipped: 'already stored' };
     if (!photo.source_url) return { skipped: 'no source url' };
     const { body, type } = await this.download(photo.source_url);
     await this.write(photo.item_id, photo.id, body, type);
     return { bytes: body.length };
+  }
+
+  /** The larger one gets an id of its own, because apps keep a photo they have seen for good. */
+  private async replaceSmall(old: Photo, url: string): Promise<{ bytes: number } | { skipped: string }> {
+    const { body, type } = await this.download(url);
+    const { long_side } = await checkPhoto(body);
+    if (!long_side || long_side <= (old.long_side ?? 0)) return { skipped: 'no larger than what is here' };
+    const id = randomUUID();
+    const values = await this.save(old.item_id, id, body, type);
+    const { numUpdatedRows } = await this.db.updateTable('photo').set({ ...values, id, source_url: url }).where('id', '=', old.id).executeTakeFirst();
+    // Someone may have deleted it meanwhile.
+    await this.remove(numUpdatedRows ? old.storage_key : values.storage_key);
+    return numUpdatedRows ? { bytes: body.length } : { skipped: 'photo deleted' };
   }
 
   /**

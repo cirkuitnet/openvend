@@ -63,8 +63,10 @@ export class ToFix {
       if (!this.posting.settings(account).listItems || !(await this.posting.canList(account))) continue;
       const [unanswered, failures] = [await this.posting.unanswered(account), await this.posting.failures(account)];
       const unclear = [...failures].filter(([, f]) => f.mayBeUp).map(([id]) => id);
-      const { rows } = await sql<{ itemId: string; state: ChoiceState; ownTitle: string | null; details: PostingDetails | null; postError: string | null }>`
-        SELECT "itemId", state, "ownTitle", details, "postError"
+      const minSide = this.registry.get(account.marketplace)?.minPhotoSide;
+      const { rows } = await sql<{ itemId: string; state: ChoiceState; ownTitle: string | null; details: PostingDetails | null; postError: string | null; hasPhoto: boolean }>`
+        SELECT "itemId", state, "ownTitle", details, "postError",
+          EXISTS (SELECT 1 FROM photo WHERE item_id = "itemId" AND storage_key IS NOT NULL) AS "hasPhoto"
         FROM (${await this.posting.states(account)}) s
         WHERE state = ANY(${[...Object.keys(NEEDS), 'failed']}::text[]) OR "itemId" = ANY(${[...unanswered.keys(), ...unclear]}::uuid[])
       `.execute(this.db);
@@ -84,7 +86,10 @@ export class ToFix {
         if (failure?.mayBeUp) {
           add('may_be_up', { message: row.postError });
         } else if (need) {
-          add(need, { titleMax: this.registry.get(account.marketplace)?.text?.titleMax ?? null });
+          add(need, {
+            titleMax: this.registry.get(account.marketplace)?.text?.titleMax ?? null,
+            message: need === 'photo' && row.hasPhoto ? `The photos are too small. One side needs ${minSide} pixels or more` : null,
+          });
         } else if (row.state === 'failed') {
           add(failure?.aboutItem ? 'item' : 'failed', { message: row.postError });
         } else {
@@ -132,6 +137,7 @@ export class ToFix {
 /** One answer settles both. */
 function sameProblem(a: Problem, b: Problem): boolean {
   if (a.kind !== b.kind) return false;
-  if (a.kind === 'photo' || a.kind === 'price' || a.kind === 'description') return true;
+  if (a.kind === 'photo') return a.message === b.message;
+  if (a.kind === 'price' || a.kind === 'description') return true;
   return a.kind === 'field' && a.field!.id === b.field!.id && a.accounts[0]!.account.marketplace === b.accounts[0]!.account.marketplace;
 }

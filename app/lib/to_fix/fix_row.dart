@@ -94,7 +94,7 @@ class _Problem extends ConsumerWidget {
 
 /// "No price"
 String problemText(Fix fix) => switch (fix.kind) {
-  FixKind.photo => 'No photo',
+  FixKind.photo => fix.message ?? 'No photo',
   FixKind.price => 'No price',
   FixKind.title => fix.titleMax == null ? 'Title is too long' : 'Title is over ${fix.titleMax} characters',
   FixKind.description => 'No description',

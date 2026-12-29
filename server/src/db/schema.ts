@@ -131,6 +131,8 @@ export interface PhotoTable {
   content_type: string | null;
   bytes: number | null;
   sha256: string | null;
+  /** In pixels. Null: not measured, or it can't be read. */
+  long_side: number | null;
   /** Null: not checked. */
   issues: PhotoIssue[] | null;
   /** See inventory/photo-check.ts. Null: not checked, or too plain to tell apart. */
