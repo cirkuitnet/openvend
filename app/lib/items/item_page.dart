@@ -14,18 +14,28 @@ import '../widgets/buttons.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/page.dart';
 import '../widgets/photo_view.dart';
+import '../widgets/photo_viewer.dart';
 import '../widgets/poll.dart';
 import '../widgets/states.dart';
 import '../widgets/stickers.dart';
 import 'sold_dialog.dart';
 import 'tags_dialogs.dart';
 
-class ItemPageView extends ConsumerWidget {
+class ItemPageView extends ConsumerStatefulWidget {
   const ItemPageView({super.key, required this.id});
   final String id;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ItemPageView> createState() => _ItemPageViewState();
+}
+
+class _ItemPageViewState extends ConsumerState<ItemPageView> {
+  /// So the photos stay where they were when the page around them is laid out in another way.
+  final _photos = GlobalKey();
+
+  @override
+  Widget build(BuildContext context) {
+    final id = widget.id;
     final item = ref.watch(itemProvider(id));
     final loaded = item.value;
     if (loaded == null) {
@@ -45,17 +55,18 @@ class ItemPageView extends ConsumerWidget {
       }
     });
     final soon = loaded.marketplaces.any((m) => m.posting || m.waitsFor == WaitReason.next);
-    if (!soon) return _ItemView(loaded);
+    if (!soon) return _ItemView(loaded, photosKey: _photos);
     return Poll(
       every: const Duration(seconds: 3),
       onTick: () => ref.invalidate(itemProvider(id)),
-      child: _ItemView(loaded),
+      child: _ItemView(loaded, photosKey: _photos),
     );
   }
 }
 
 class _ItemView extends ConsumerWidget {
-  const _ItemView(this.item);
+  const _ItemView(this.item, {required this.photosKey});
+  final GlobalKey photosKey;
   final ItemDetail item;
 
   Future<void> _markSold(BuildContext context, WidgetRef ref) async {
@@ -202,7 +213,7 @@ class _ItemView extends ConsumerWidget {
         _ => m.enabled,
       },
     );
-    final gallery = _Gallery(photos: item.photos, title: item.title);
+    final gallery = _Gallery(key: photosKey, photos: item.photos, title: item.title);
     final details = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -355,7 +366,7 @@ class _ItemView extends ConsumerWidget {
 }
 
 class _Gallery extends StatefulWidget {
-  const _Gallery({required this.photos, required this.title});
+  const _Gallery({super.key, required this.photos, required this.title});
   final List<Photo> photos;
   final String title;
 
@@ -364,13 +375,60 @@ class _Gallery extends StatefulWidget {
 }
 
 class _GalleryState extends State<_Gallery> {
+  final _pages = PageController();
   int _index = 0;
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  String _label(int i) => 'Photo ${i + 1} of ${widget.photos.length}: ${widget.title}';
+
+  void _open(int index) {
+    // Those still to be downloaded can't be opened.
+    final photos = widget.photos;
+    final shown = [
+      for (final (i, p) in photos.indexed)
+        if (p.url != null) i,
+    ];
+    showPhotos(
+      context,
+      [for (final i in shown) (url: photos[i].url, bytes: null, label: _label(i), name: null)],
+      start: shown.indexOf(index),
+      onShown: (i) {
+        // The item may have changed since.
+        final now = mounted ? widget.photos.indexWhere((p) => p.id == photos[shown[i]].id) : -1;
+        if (now >= 0) _pages.jumpToPage(now);
+      },
+    );
+  }
+
+  Widget _photo(int i) {
+    final url = widget.photos[i].url;
+    final photo = ColoredBox(
+      color: context.colors.surfaceContainerHighest,
+      child: PhotoView(url, fit: BoxFit.contain, label: _label(i)),
+    );
+    if (url != null) return OpensPhotos(label: _label(i), onOpen: () => _open(i), child: photo);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        photo,
+        Align(
+          alignment: const Alignment(0, 0.4),
+          child: Text('Downloading from the marketplace', style: context.text.bodySmall),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final photos = widget.photos;
     final index = photos.isEmpty ? 0 : _index.clamp(0, photos.length - 1);
-    final waiting = photos.isNotEmpty && photos[index].url == null;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -378,24 +436,14 @@ class _GalleryState extends State<_Gallery> {
           aspectRatio: 1,
           child: ClipRRect(
             borderRadius: BorderRadius.circular(12),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                ColoredBox(
-                  color: context.colors.surfaceContainerHighest,
-                  child: PhotoView(
-                    photos.isEmpty ? null : photos[index].url,
-                    fit: BoxFit.contain,
-                    label: 'Photo ${index + 1} of ${photos.length}: ${widget.title}',
+            child: photos.isEmpty
+                ? const PhotoView(null)
+                : PageView.builder(
+                    controller: _pages,
+                    onPageChanged: (i) => setState(() => _index = i),
+                    itemCount: photos.length,
+                    itemBuilder: (_, i) => _photo(i),
                   ),
-                ),
-                if (waiting)
-                  Align(
-                    alignment: const Alignment(0, 0.4),
-                    child: Text('Downloading from the marketplace', style: context.text.bodySmall),
-                  ),
-              ],
-            ),
           ),
         ),
         if (photos.length > 1) ...[
@@ -411,7 +459,7 @@ class _GalleryState extends State<_Gallery> {
                   label: 'Show photo ${i + 1}',
                   child: InkWell(
                     borderRadius: BorderRadius.circular(8),
-                    onTap: () => setState(() => _index = i),
+                    onTap: () => _pages.jumpToPage(i),
                     child: Container(
                       width: 64,
                       height: 64,

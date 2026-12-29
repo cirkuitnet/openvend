@@ -8,6 +8,7 @@ import '../core/marketplaces.dart';
 import '../theme.dart';
 import '../widgets/buttons.dart';
 import '../widgets/photo_view.dart';
+import '../widgets/photo_viewer.dart';
 import '../widgets/states.dart';
 import 'item_picker.dart';
 import 'match_actions.dart';
@@ -49,6 +50,25 @@ class _MatchDetailsState extends ConsumerState<_MatchDetails> {
     );
     if (item == null || !mounted) return;
     await attempt(context, () => _do((page) => linkMatches(page, [(from: from, itemId: item.id)])));
+  }
+
+  /// Both, to go back and forth between them.
+  void _openPhotos(MatchSide first) {
+    final isListing = widget.match.from.kind == MatchKind.listing;
+    final sides = [widget.match.from, ?_item].where((s) => s.photoUrl != null).toList();
+    showPhotos(context, [
+      for (final s in sides)
+        (
+          url: s.photoUrl,
+          bytes: null,
+          label: 'Photo of ${s.title}',
+          name: !isListing
+              ? s.title
+              : s.kind == MatchKind.listing
+              ? 'Listing'
+              : 'Your item',
+        ),
+    ], start: sides.indexOf(first));
   }
 
   @override
@@ -96,6 +116,7 @@ class _MatchDetailsState extends ConsumerState<_MatchDetails> {
                   Expanded(
                     child: _Side(
                       side,
+                      onOpenPhoto: side.photoUrl == null ? null : () => _openPhotos(side),
                       onKeep: isListing || other == null
                           ? null
                           : () => _do((page) => linkMatches(page, [(from: other, itemId: side.id)])),
@@ -151,8 +172,9 @@ class _MatchDetailsState extends ConsumerState<_MatchDetails> {
 }
 
 class _Side extends ConsumerWidget {
-  const _Side(this.side, {this.onKeep});
+  const _Side(this.side, {this.onOpenPhoto, this.onKeep});
   final MatchSide side;
+  final VoidCallback? onOpenPhoto;
 
   /// For two items: this one stays.
   final Future<void> Function()? onKeep;
@@ -167,7 +189,18 @@ class _Side extends ConsumerWidget {
       children: [
         ClipRRect(
           borderRadius: BorderRadius.circular(8),
-          child: AspectRatio(aspectRatio: 1, child: PhotoView(side.photoUrl, thumbnail: 252)),
+          child: AspectRatio(
+            aspectRatio: 1,
+            child: switch (onOpenPhoto) {
+              final open? => OpensPhotos(
+                label: 'Photo of ${side.title}',
+                small: true,
+                onOpen: open,
+                child: PhotoView(side.photoUrl, thumbnail: 252),
+              ),
+              null => const PhotoView(null),
+            },
+          ),
         ),
         const SizedBox(height: 4),
         Text(side.title, style: context.text.bodyLarge?.copyWith(fontWeight: FontWeight.w600, height: 1.25)),

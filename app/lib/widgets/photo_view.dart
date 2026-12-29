@@ -6,6 +6,15 @@ import '../core/api.dart';
 import '../core/photo_files.dart';
 import '../theme.dart';
 
+/// The picture at [url]. Our own photos come in a [size] too: small or medium, without it as stored.
+ImageProvider photoImage(WidgetRef ref, String url, {String? size}) {
+  final own = url.startsWith('/');
+  final (:uri, :headers) = ref.watch(resourceProvider(own && size != null ? '$url?size=$size' : url));
+  return own
+      ? ownPhoto(uri, headers)
+      : NetworkImage('$uri', headers: headers, webHtmlElementStrategy: WebHtmlElementStrategy.prefer);
+}
+
 /// A photo from the server, or from a marketplace (review screens). Marketplace hosts don't
 /// send CORS headers, so in the browser those use a plain <img> element.
 class PhotoView extends ConsumerWidget {
@@ -26,13 +35,7 @@ class PhotoView extends ConsumerWidget {
       child: Center(child: Icon(Icons.photo_outlined, color: context.colors.outline)),
     );
     if (url == null) return placeholder;
-    final own = url!.startsWith('/');
-    final (:uri, :headers) = ref.watch(
-      resourceProvider(own ? '$url?size=${thumbnail == null ? 'medium' : 'small'}' : url!),
-    );
-    ImageProvider image = own
-        ? ownPhoto(uri, headers)
-        : NetworkImage('$uri', headers: headers, webHtmlElementStrategy: WebHtmlElementStrategy.prefer);
+    var image = photoImage(ref, url!, size: thumbnail == null ? 'medium' : 'small');
     if (thumbnail != null && !kIsWeb) {
       // Twice the size, so a long photo cropped to a square stays sharp.
       final pixels = (thumbnail! * MediaQuery.devicePixelRatioOf(context) * 2).round();

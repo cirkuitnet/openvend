@@ -15,6 +15,7 @@ import '../widgets/money_field.dart';
 import '../widgets/page.dart';
 import '../widgets/photo_picker.dart';
 import '../widgets/photo_view.dart';
+import '../widgets/photo_viewer.dart';
 import '../widgets/states.dart';
 import '../widgets/tags_field.dart';
 import 'draft_section.dart';
@@ -465,6 +466,20 @@ class _PhotoStrip extends StatelessWidget {
 
   static const _size = 112.0;
 
+  String _label(int i) => 'Photo ${i + 1} of ${photos.length}';
+
+  /// Null for a marketplace photo the server hasn't downloaded yet.
+  ViewerPhoto? _toView(int i) => switch (photos[i]) {
+    _SavedPhoto(:final photo) when photo.url == null => null,
+    _SavedPhoto(:final photo) => (url: photo.url, bytes: null, label: _label(i), name: null),
+    _NewPhoto(:final bytes) => (url: null, bytes: bytes, label: _label(i), name: null),
+  };
+
+  void _view(BuildContext context, int index) {
+    final all = [for (var i = 0; i < photos.length; i++) ?_toView(i)];
+    showPhotos(context, all, start: all.indexOf(_toView(index)!));
+  }
+
   @override
   Widget build(BuildContext context) => Wrap(
     spacing: 10,
@@ -558,6 +573,7 @@ class _PhotoStrip extends StatelessWidget {
         ),
       ),
       menuChildren: [
+        if (_toView(i) != null) MenuItemButton(onPressed: () => _view(context, i), child: const Text('View')),
         if (i > 0) MenuItemButton(onPressed: () => onMakeCover(i), child: const Text('Make cover')),
         if (i > 0) MenuItemButton(onPressed: () => onMove(i, i - 1), child: const Text('Move left')),
         if (i < photos.length - 1) MenuItemButton(onPressed: () => onMove(i, i + 1), child: const Text('Move right')),
