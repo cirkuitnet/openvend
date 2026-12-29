@@ -55,6 +55,19 @@ const pairs = async () =>
 const item = async (id: string) => (await call('GET', `/items/${id}`)).json();
 
 describe('photo check', () => {
+  it('tells clothes on the same hanger apart', async () => {
+    const shot = (garment: string) =>
+      sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1200"><rect width="900" height="1200" fill="#ddd8d0"/><path d="M460 40 L230 180 L650 160 Z" fill="none" stroke="#555" stroke-width="12"/>${garment}</svg>`)).jpeg().toBuffer();
+    const print = async (x: Buffer) => (await checkPhoto(x)).fingerprint!;
+    const dress = await shot('<path d="M330 180 L570 165 L615 520 L740 1010 L170 1060 L300 480 Z" fill="#222"/>');
+    const pants = await shot('<path d="M300 180 L600 165 L655 1080 L480 1110 L455 450 L410 1100 L250 1090 Z" fill="#53402f"/>');
+    const again = await sharp(dress).resize(500).jpeg({ quality: 60 }).toBuffer();
+    expect(samePicture(await print(dress), await print(pants))).toBe(false);
+    expect(samePicture(await print(dress), await print(again))).toBe(true);
+    const cropped = await sharp(dress).extract({ left: 10, top: 12, width: 880, height: 1176 }).jpeg().toBuffer();
+    expect(samePicture(await print(dress), await print(cropped))).toBe(true);
+  });
+
   it('tells dark and blurry photos from good ones', async () => {
     const good = await picture(1);
     expect((await checkPhoto(good)).issues).toEqual([]);

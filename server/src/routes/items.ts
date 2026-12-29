@@ -562,24 +562,23 @@ export const itemRoutes =
         },
       },
       async () => {
-        const [byStatus, review, pending, alerts, possibleDuplicates, itemsToFix, salesToHandOver, listingsToRenew] = await Promise.all([
+        const [byStatus, toDecide, pending, alerts, itemsToFix, salesToHandOver, listingsToRenew] = await Promise.all([
           db.selectFrom('item').select(['status', sql<string>`count(*)`.as('n')]).groupBy('status').execute(),
-          db.selectFrom('listing').select(sql<string>`count(*)`.as('n')).where('link_state', '=', 'review').executeTakeFirstOrThrow(),
+          s.matches.counts(),
           db
             .selectFrom('listing')
             .select(sql<string>`count(*)`.as('n'))
             .where('delist_requested_at', 'is not', null)
             .executeTakeFirstOrThrow(),
           db.selectFrom('alert').select(sql<string>`count(*)`.as('n')).where('resolved_at', 'is', null).where(STILL_AN_ALERT).executeTakeFirstOrThrow(),
-          s.matches.countPairs(),
           s.toFix.count(),
           s.sales.count(),
           s.renew.countDue(),
         ]);
         return {
           itemsByStatus: Object.fromEntries(byStatus.map((r) => [r.status, Number(r.n)])),
-          listingsNeedingReview: Number(review.n),
-          possibleDuplicates,
+          listingsNeedingReview: toDecide.listings,
+          possibleDuplicates: toDecide.pairs,
           pendingDelists: Number(pending.n),
           openAlerts: Number(alerts.n),
           itemsToFix,

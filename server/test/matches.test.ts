@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Services } from '../src/app.js';
 import { measuresDiffer } from '../src/inventory/matcher.js';
 import { hashToken } from '../src/lib/crypto.js';
-import { FetchMock, type TestDb, createTestDb, picture, seedEbayAccount, seedFacebookAccount, testApp, testServices } from './helpers.js';
+import { FetchMock, type TestDb, createTestDb, json, picture, seedEbayAccount, seedFacebookAccount, testApp, testServices } from './helpers.js';
 
 let t: TestDb;
 let s: Services;
@@ -14,13 +14,14 @@ let app: FastifyInstance;
 let runner: Awaited<ReturnType<typeof testApp>>['runner'];
 let ebay: string;
 let facebook: string;
+let web: FetchMock;
 /** What the photo host has, by path. */
 const hosted = new Map<string, Buffer>();
 const headers = { authorization: 'Bearer ovs_user' };
 
 beforeAll(async () => {
   t = await createTestDb();
-  const web = new FetchMock().on(
+  web = new FetchMock().on(
     (r) => r.url.hostname === 'photos.example',
     (r) => {
       const body = hosted.get(r.url.pathname);
@@ -37,7 +38,7 @@ afterAll(async () => {
   await t.drop();
 });
 beforeEach(async () => {
-  for (const table of ['alert', 'job', 'listing', 'photo', 'item', 'marketplace_account'] as const) await t.db.deleteFrom(table).execute();
+  for (const table of ['alert', 'job', 'listing', 'photo', 'item', 'marketplace_account', 'match_opinion', 'ai_settings'] as const) await t.db.deleteFrom(table).execute();
   hosted.clear();
   ebay = (await seedEbayAccount(s)).id;
   facebook = (await seedFacebookAccount(s)).id;
@@ -325,5 +326,159 @@ describe('items that may be there twice', () => {
     });
     expect(out).toEqual({ linked: 2, skipped: 0 });
     expect((await listing('G1')).item_id).toBe(older.item_id);
+  });
+});
+
+describe('less to ask', () => {
+  const look = (now?: number) => {
+    s.matches.forget();
+    return s.secondLook.run(now);
+  };
+  const titleOf = async (externalId: string) => (await t.db.selectFrom('item').select('title').where('id', '=', (await listing(externalId)).item_id!).executeTakeFirstOrThrow()).title;
+
+  it('asks about another photo too without an AI: people list one thing again with new photos', async () => {
+    const photo = await picture(1);
+    await bringIn(facebook, ext('F1', 'Carhartt baseball cap', photo), ext('F2', 'Carhartt baseball cap', await picture(2)), ext('F3', 'Carhartt baseball cap', await smaller(photo)));
+    await look();
+    expect((await short()).map((m) => m[2]).sort()).toEqual(['photo+title', 'title']);
+    expect(await call('GET', '/stats')).toMatchObject({ listingsNeedingReview: 2, possibleDuplicates: 0 });
+  });
+
+  it('holds back what has a photo without a fingerprint, as after an update', async () => {
+    const photo = await picture(1);
+    await bringIn(ebay, ext('E1', 'Oak chair', photo));
+    await bringIn(facebook, ext('F1', 'Pine stool', photo));
+    const undecided = async () => (await s.matches.samePhoto({ fresh: true })).length;
+    expect(await undecided()).toBe(2);
+    await t.db.updateTable('photo').set({ fingerprint: null, issues: null }).execute();
+    expect(await undecided()).toBe(2);
+    await s.photos.checkStored();
+    expect(await undecided()).toBe(2);
+    expect(await short()).toEqual([['Pine stool', 'Oak chair', 'photo', true]]);
+  });
+
+  it('leaves a listing someone detached to them, and forgets one that ended', async () => {
+    await bringIn(facebook, ext('F1', 'Oak chair', await picture(1)));
+    await call('POST', `/listings/${(await listing('F1')).id}/unlink`);
+    await t.db.deleteFrom('item').execute();
+    await look();
+    expect(await short()).toEqual([['Oak chair', null, '', false]]);
+    await t.db.updateTable('listing').set({ status: 'sold' }).execute();
+    expect((await list()).total).toBe(1);
+    await t.db.updateTable('listing').set({ status: 'ended' }).execute();
+    expect((await list()).total).toBe(0);
+  });
+
+  describe('with an AI connected', () => {
+    let answer: () => unknown;
+    let asked: { messages: { content: unknown }[] }[];
+    beforeEach(async () => {
+      asked = [];
+      web.on(
+        (r) => r.url.hostname === 'ai.example' && r.url.pathname === '/v1/chat/completions',
+        (r) => {
+          asked.push(JSON.parse(r.body));
+          const out = answer();
+          if (out instanceof Response) return out;
+          return json({ id: 'x', object: 'chat.completion', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(out) } }] });
+        },
+      );
+      await t.db.insertInto('ai_settings').values({ provider: 'custom', base_url: 'http://ai.example/v1', model: 'm', reads_photos: true }).execute();
+      await bringIn(ebay, ext('E1', 'Wooden train set', await picture(1)));
+      await bringIn(facebook, ext('F1', 'Wooden train set toy', await picture(2)));
+      expect((await list()).total).toBe(1);
+    });
+
+    it('asks nobody about two things it is sure are different', async () => {
+      answer = () => ({ differences: 'One is red, the other blue.', verdict: 'different' });
+      expect(await look()).toBe(1);
+      const parts = asked[0]!.messages.at(-1)!.content as { type: string; text?: string }[];
+      expect(parts.map((p) => p.type).sort()).toEqual(['image_url', 'image_url', 'text']);
+      expect(parts.find((p) => p.type === 'text')!.text).toMatch(/Wooden train set toy\n.*Wooden train set/);
+      expect((await list()).total).toBe(0);
+      expect(await listing('F1')).toMatchObject({ link_state: 'linked', cover_stored: false, match_candidates: [] });
+      // Nobody said so, so it may still turn out to be one.
+      expect(await t.db.selectFrom('item_distinct').selectAll().execute()).toEqual([]);
+      await bringIn(facebook);
+      expect((await list()).total).toBe(0);
+      expect(await titleOf('F1')).toBe('Wooden train set toy');
+      expect(await look()).toBe(0);
+      expect(asked).toHaveLength(1);
+    });
+
+    it('leaves the rest to a person, and links nothing', async () => {
+      answer = () => ({ differences: null, verdict: 'same' });
+      expect(await look()).toBe(1);
+      expect(await short()).toEqual([['Wooden train set toy', 'Wooden train set', 'title', false]]);
+      await look();
+      expect(asked).toHaveLength(1);
+      // Another title is another question.
+      await t.db.updateTable('item').set({ title: 'Wooden train set blue' }).execute();
+      s.matches.forget();
+      answer = () => ({ differences: '', verdict: 'different' });
+      expect(await look()).toBe(1);
+      expect((await list()).total).toBe(1);
+    });
+
+    it('stays quiet while the photos of a new item are on their way', async () => {
+      await bringIn(facebook, ext('F5', 'Carhartt baseball cap', await picture(5)), ext('F6', 'Carhartt Baseball Cap', await picture(6)));
+      answer = () => ({ differences: 'Other colors.', verdict: 'different' });
+      expect(await look()).toBe(2);
+      expect((await list()).total).toBe(0);
+      await bringIn(facebook);
+      expect((await list()).total).toBe(0);
+      expect(await look()).toBe(0);
+    });
+
+    it('leaves one that cannot become an item to a person, and goes on with the rest', async () => {
+      await bringIn(facebook, ext('F7', 'Wooden train set old', await picture(7)));
+      await t.db.updateTable('listing').set({ sku: 'S1', data: { ...(await listing('F1')).data, sku: 'S1' } as never }).where('external_id', '=', 'F1').execute();
+      await t.db.insertInto('item').values({ title: 'Vase', sku: 'S1', status: 'active' }).execute();
+      answer = () => ({ differences: 'Other colors.', verdict: 'different' });
+      await expect(look()).rejects.toThrow(/item_sku/);
+      expect((await listing('F7')).link_state).toBe('linked');
+      expect(await short()).toEqual([['Wooden train set toy', null, '', false]]);
+    });
+
+    it('keeps apart only what the person saw', async () => {
+      await bringIn(ebay, ext('E2', 'Wooden train set old', await picture(3)));
+      await bringIn(facebook, ext('F8', 'Wooden train set', await picture(8)));
+      const f8 = await listing('F8');
+      expect(f8.match_candidates).toHaveLength(2);
+      answer = () => ({ differences: 'Other colors.', verdict: asked.length === 2 ? 'different' : 'unsure' });
+      await look();
+      const m = (await list()).matches.find((x) => x.from.id === f8.id)!;
+      expect(m.items).toHaveLength(1);
+      await call('POST', '/matches/different', choice(m));
+      expect(await t.db.selectFrom('item_distinct').selectAll().execute()).toHaveLength(1);
+    });
+
+    it('never overrules the same photo', async () => {
+      const photo = await picture(1);
+      await bringIn(facebook, ext('F2', 'Something else', photo));
+      answer = () => ({ differences: 'Other names.', verdict: 'different' });
+      await look();
+      expect(asked).toHaveLength(1);
+      expect((await short()).map((m) => m[2])).toEqual(['photo']);
+    });
+
+    it('waits a while when the model cannot be reached', async () => {
+      answer = () => new Response('', { status: 400 });
+      const now = Date.now();
+      await expect(look(now)).rejects.toThrow();
+      const tries = asked.length;
+      expect(await look(now + 60_000)).toBe(0);
+      expect(asked).toHaveLength(tries);
+      expect((await list()).total).toBe(1);
+      answer = () => ({ differences: 'Other colors.', verdict: 'different' });
+      for (const hours of [1, 3, 8, 20, 50, 100]) {
+        answer = () => new Response('', { status: 400 });
+        await expect(look(now + hours * 3600_000)).rejects.toThrow();
+      }
+      answer = () => ({ differences: 'Other colors.', verdict: 'different' });
+      expect(await look(now + 101 * 3600_000)).toBe(0);
+      expect(await look(now + 125 * 3600_000)).toBe(1);
+      expect((await list()).total).toBe(0);
+    });
   });
 });

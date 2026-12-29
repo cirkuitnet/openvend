@@ -65,7 +65,7 @@ const on = async (itemId: string, accountId: string) =>
 async function add(title: string, fields: object = {}): Promise<string> {
   const off = [ebay, facebook].map((accountId) => ({ accountId, enabled: false }));
   const { id } = await call('POST', '/items', { title, description: 'Fine.', priceCents: 2000, condition: 'Good', marketplaces: off, ...fields });
-  await t.db.insertInto('photo').values({ item_id: id, storage_key: `${id}/1` }).execute();
+  await t.db.insertInto('photo').values({ item_id: id, storage_key: `${id}/1`, issues: [] }).execute();
   return id;
 }
 const live = (itemId: string, account: string, status: 'active' | 'ended' = 'active') =>
@@ -237,7 +237,7 @@ describe('To fix', () => {
     await call('PATCH', `/items/${id}`, { priceCents: 900 });
     expect((await on(id, ebay)).state).toBe('waiting');
     // One thing at a time: with a photo, the next question comes up.
-    await t.db.insertInto('photo').values({ item_id: other, storage_key: 'x' }).execute();
+    await t.db.insertInto('photo').values({ item_id: other, storage_key: 'x', issues: [] }).execute();
     expect((await toFix()).items).toMatchObject([
       { id: other, fixes: [{ kind: 'field', accounts: [{ accountId: facebook }], fields: [{ id: 'condition' }] }] },
     ]);

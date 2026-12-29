@@ -1,3 +1,4 @@
+import { sha256Hex } from '../lib/crypto.js';
 import { type Database, json } from '../db/index.js';
 import { Remembered } from '../db/remembered.js';
 import type { ListingStatus, MatchCandidate } from '../db/schema.js';
@@ -60,7 +61,21 @@ interface Compared {
   /** Everything to decide, in the order people see it. */
   rows: Row[];
   samePhoto: Undecided[];
-  pairs: number;
+  /** Two that only have alike titles, and photos the AI hasn't compared. */
+  unsure: Unsure[];
+  /** Listings that looked like an item by their title, until the AI compared the photos. */
+  settled: string[];
+}
+
+export interface UnsureSide extends MatchFrom {
+  title: string;
+  size: string | null;
+}
+
+export interface Unsure {
+  /** What the opinion is remembered by. */
+  key: string;
+  sides: [UnsureSide, UnsureSide];
 }
 
 interface Candidate {
@@ -91,6 +106,10 @@ interface PicturedItem {
   id: string;
   title: string;
   size: string | null;
+  /** Of its first photo. */
+  cover: string | null;
+  /** Are photos of it still on their way? */
+  waiting: boolean;
   /** Accounts it is live on. */
   accounts: Set<string>;
 }
@@ -132,16 +151,61 @@ export class Matches {
     this.compared.forget();
   }
 
-  /** How many pairs of items may be one. */
-  async countPairs(): Promise<number> {
-    return (await this.compared.get()).pairs;
+  /** How many listings, and how many pairs of items, wait for a person. */
+  async counts(): Promise<{ listings: number; pairs: number }> {
+    const { rows } = await this.compared.get();
+    const listings = rows.filter((r) => r.from.kind === 'listing').length;
+    return { listings, pairs: rows.length - listings };
+  }
+
+  /** What the AI could take a look at. */
+  async unsure(): Promise<Unsure[]> {
+    return (await this.compared.get()).unsure;
+  }
+
+  /** Listings that turned out to be nothing OpenVend has become items, as if they had never looked like one. */
+  async settle(): Promise<number> {
+    if (!(await this.compared.get()).settled.length) return 0;
+    this.compared.forget();
+    const { settled } = await this.compared.get();
+    let done = 0;
+    let failed: unknown;
+    for (const id of settled) {
+      try {
+        await this.inventory.createItemFromListing(id, null);
+        await this.photos.removeCovers([id]);
+        done++;
+      } catch (err) {
+        // Otherwise someone was faster. The rest goes on, and this one stays for a person.
+        if (!(err instanceof NotFoundError || err instanceof ConflictError)) failed ??= err;
+      }
+    }
+    this.compared.forget();
+    if (failed) throw failed;
+    return done;
   }
 
   private async compareAll(): Promise<Compared> {
-    const [listings, pairs, items] = await Promise.all([this.underReview(), this.duplicates.find(), this.forSale()]);
+    const [listings, found, items, opinions] = await Promise.all([
+      this.underReview(),
+      this.duplicates.find(),
+      this.forSale(),
+      this.opinions(),
+    ]);
     const accounts = new Map(listings.map((l) => [l.id, l.account_id]));
-    const listed = fromListings(listings, items);
+    const all = fromListings(listings, items, opinions);
+    // It is gone, and like nothing here: there is nothing to decide.
+    const listed = all.filter(({ candidates }, n) => candidates.length || listings[n]!.status !== 'ended');
+    const pairs = found.filter(({ a, b, reasons }) => {
+      if (reasons.includes('photo')) return true;
+      const [x, y] = [items.byId.get(a.id), items.byId.get(b.id)];
+      // Ask once there is something to see: most turn out to be different.
+      if ((x?.waiting && !x.cover) || (y?.waiting && !y.cover)) return false;
+      return !x || !y || !saidDifferent(x, y, opinions);
+    });
     const samePhoto = [
+      // Not compared yet, so it may be the same.
+      ...[...items.unchecked].map((itemId) => ({ itemId, accountId: null })),
       ...pairs.filter((p) => p.reasons.includes('photo')).flatMap(({ a, b }) => [a, b].map(({ id }) => ({ itemId: id, accountId: null }))),
       ...listed.flatMap(({ from, candidates }) =>
         candidates.filter((c) => c.reasons.includes('photo')).map((c) => ({ itemId: c.itemId, accountId: accounts.get(from.id)! })),
@@ -150,7 +214,23 @@ export class Matches {
     const rows = [...listed, ...fromPairs(pairs, items)];
     const rank = ({ candidates: [best] }: Row) => (!best ? 3 : best.suggested ? 0 : best.reasons.includes('photo') ? 1 : 2);
     rows.sort((x, y) => rank(x) - rank(y) || x.created.getTime() - y.created.getTime() || (x.from.id < y.from.id ? -1 : 1));
-    return { rows, samePhoto, pairs: pairs.length };
+    const unsure = new Map<string, Unsure>();
+    const ask = (from: MatchFrom, x: Shown, itemId: string) => {
+      const y = items.byId.get(itemId);
+      const key = y && opinionKey(x, y);
+      if (key && !opinions.has(key)) {
+        unsure.set(key, { key, sides: [{ ...from, title: x.title, size: x.size }, { kind: 'item', id: itemId, title: y.title, size: y.size }] });
+      }
+    };
+    const byId = new Map(listings.map((l) => [l.id, l]));
+    for (const { from, candidates } of rows) {
+      const x = from.kind === 'listing' ? shown(byId.get(from.id)!) : items.byId.get(from.id);
+      if (x) for (const c of candidates) if (!c.reasons.includes('photo')) ask(from, x, c.itemId);
+    }
+    const settled = listings.flatMap((l, n) =>
+      !all[n]!.candidates.length && l.match_candidates.length && LIVE.includes(l.status) ? [l.id] : [],
+    );
+    return { rows, samePhoto, unsure: [...unsure.values()], settled };
   }
 
   /** These are the same. Each on its own: one that changed in the meantime doesn't hold up the others. */
@@ -187,7 +267,7 @@ export class Matches {
     }
     const [listing] = await this.underReview(from.id);
     if (!listing) throw new NotFoundError('listing');
-    const [row] = fromListings([listing], await this.forSale());
+    const [row] = fromListings([listing], await this.forSale(), await this.opinions());
     const left = itemId ? row!.candidates.filter((c) => c.itemId !== itemId) : [];
     if (left.length) {
       await this.db
@@ -217,20 +297,33 @@ export class Matches {
       .execute();
   }
 
+  private async opinions(): Promise<Opinions> {
+    const rows = await this.db.selectFrom('match_opinion').select(['key', 'different']).execute();
+    return new Map(rows.map((o) => [o.key, o.different]));
+  }
+
   private async forSale(): Promise<Items> {
-    const [items, photos, live] = await Promise.all([
+    const [items, photos, live, jobs] = await Promise.all([
       this.db.selectFrom('item').select(['id', 'title', 'size']).where('status', 'in', ['active', 'draft']).execute(),
-      this.db.selectFrom('photo').select(['item_id', 'fingerprint']).where('fingerprint', 'is not', null).where('storage_key', 'is not', null).execute(),
+      this.db.selectFrom('photo').select(['item_id', 'fingerprint', 'issues']).where('storage_key', 'is not', null).orderBy('position').execute(),
       this.db.selectFrom('listing').select(['item_id', 'account_id']).where('item_id', 'is not', null).where('status', 'in', LIVE).execute(),
+      this.db.selectFrom('job').select('item_id').distinct().where('type', '=', 'fetch_photo').where('status', 'in', ['queued', 'running']).where('item_id', 'is not', null).execute(),
     ]);
-    const byId = new Map<string, PicturedItem>(items.map((i) => [i.id, { ...i, accounts: new Set() }]));
+    const waiting = new Set(jobs.map((j) => j.item_id));
+    const byId = new Map<string, PicturedItem>(items.map((i) => [i.id, { ...i, cover: null, waiting: waiting.has(i.id), accounts: new Set() }]));
     for (const l of live) byId.get(l.item_id!)?.accounts.add(l.account_id);
     const pictures = new PictureIndex<PicturedItem>();
+    const covered = new Set<string>();
+    const unchecked = new Set<string>();
     for (const p of photos) {
       const item = byId.get(p.item_id);
-      if (item) pictures.add(p.fingerprint!, item);
+      if (!item) continue;
+      if (!covered.has(item.id)) item.cover = p.fingerprint;
+      covered.add(item.id);
+      if (!p.issues) unchecked.add(item.id);
+      if (p.fingerprint) pictures.add(p.fingerprint, item);
     }
-    return { byId, pictures };
+    return { byId, pictures, unchecked };
   }
 
   private async describe(rows: Row[]): Promise<Match[]> {
@@ -310,6 +403,8 @@ const LIVE: ListingStatus[] = ['active', 'draft', 'unknown'];
 interface Items {
   byId: Map<string, PicturedItem>;
   pictures: PictureIndex<PicturedItem>;
+  /** Items with a photo that has no fingerprint yet, after an update that changed how those are made. */
+  unchecked: Set<string>;
 }
 
 const toMatchListing = (l: { marketplace: string; status: ListingStatus; price_cents: number | null; currency: string | null; url: string | null }): MatchListing => ({
@@ -324,7 +419,24 @@ const toMatchListing = (l: { marketplace: string; status: ListingStatus; price_c
 const otherVersion = (x: { title: string; size: string | null }, y: { title: string; size: string | null }) =>
   sameText(x.size, y.size) === false || measuresDiffer(x.title, y.title);
 
-function fromListings(listings: ReviewListing[], items: Items): Row[] {
+/** What a person sees of one side. */
+type Shown = Pick<PicturedItem, 'title' | 'size' | 'cover'>;
+/** Is it sure that they are different? By key. */
+type Opinions = Map<string, boolean>;
+
+const shown = (l: ReviewListing): Shown => ({ title: l.title, size: l.size, cover: l.cover_fingerprint });
+
+/** Null: without two photos to compare there is nothing to ask. */
+function opinionKey(x: Shown, y: Shown): string | null {
+  if (!x.cover || !y.cover) return null;
+  return sha256Hex(JSON.stringify([x, y].map((s) => JSON.stringify([s.title, s.size, s.cover])).sort()));
+}
+
+const saidDifferent = (x: Shown, y: Shown, opinions: Opinions) => opinions.get(opinionKey(x, y) ?? '') ?? false;
+
+const shareAccount = (x: PicturedItem | undefined, y: PicturedItem | undefined) => [...(x?.accounts ?? [])].some((id) => y?.accounts.has(id));
+
+function fromListings(listings: ReviewListing[], items: Items, opinions: Opinions): Row[] {
   const covers = new PictureIndex<ReviewListing>();
   for (const l of listings) if (l.cover_fingerprint) covers.add(l.cover_fingerprint, l);
   const rows = listings.map((l): Row => {
@@ -344,6 +456,8 @@ function fromListings(listings: ReviewListing[], items: Items): Row[] {
       candidates.set(i.id, { itemId: i.id, reasons: titled.has(i.id) ? ['photo', 'title'] : ['photo'], suggested });
     }
     for (const { itemId } of byTitle) {
+      const item = items.byId.get(itemId);
+      if (item && saidDifferent(shown(l), item, opinions)) continue;
       if (!candidates.has(itemId)) candidates.set(itemId, { itemId, reasons: ['title'], suggested: false });
     }
     return { from: { kind: 'listing', id: l.id }, candidates: [...candidates.values()], created: l.created_at };
@@ -370,7 +484,7 @@ function fromPairs(pairs: FoundPair[], items: Items): Row[] {
       photoPairs.get(b.id) === 1 &&
       !otherVersion(a, b) &&
       // Both up on one account: more likely two things in one photo.
-      ![...(x?.accounts ?? [])].some((id) => y?.accounts.has(id));
+      !shareAccount(x, y);
     // The older one stays: it was there first, and may have been edited.
     return { from: { kind: 'item', id: a.id }, candidates: [{ itemId: b.id, reasons, suggested }], created: a.created_at };
   });

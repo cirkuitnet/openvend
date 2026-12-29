@@ -22,10 +22,11 @@ export type MatchDecision =
   | { kind: 'create' };
 
 /** Candidates at or above this score go to the review queue instead of becoming new items. */
-export const REVIEW_THRESHOLD = 0.5;
+export const REVIEW_THRESHOLD = 0.7;
 const MAX_CANDIDATES = 3;
 const SAME_BRAND = 0.1;
 const SAME_SIZE = 0.05;
+const OTHER_COLOR = 0.2;
 /** What a candidate can get on top of its title. */
 const MAX_BONUS = SAME_BRAND + SAME_SIZE;
 const ROUNDING = 0.001;
@@ -56,15 +57,76 @@ export function titleTokens(title: string): Set<string> {
   );
 }
 
-/** Sørensen-Dice coefficient over title tokens. */
-export function titleSimilarity(a: string, b: string): number {
+/** How much a word says about which item it is. */
+export type Weigh = (word: string) => number;
+
+/** Sørensen-Dice coefficient over title tokens, 0 to 1. */
+export function titleSimilarity(a: string, b: string, weigh: Weigh = () => 1): number {
   const ta = titleTokens(a);
   const tb = titleTokens(b);
-  if (ta.size === 0 || tb.size === 0) return 0;
   let shared = 0;
-  for (const t of ta) if (tb.has(t)) shared++;
-  return (2 * shared) / (ta.size + tb.size);
+  let all = 0;
+  for (const t of ta) {
+    all += weigh(t);
+    if (tb.has(t)) shared += weigh(t);
+  }
+  for (const t of tb) all += weigh(t);
+  return all ? (2 * shared) / all : 0;
 }
+
+/**
+ * Words that say what a thing is, by kind. Only words that mean one kind and nothing else: a tunic may be
+ * a dress or a top, and "watch" may be what to do. Those left out never tell two things apart.
+ */
+const KINDS: Record<string, string> = {
+  top: 'shirt shirts tshirt tshirts tee tees blouse blouses camisole henley polo',
+  layer: 'sweater sweaters cardigan cardigans hoodie hoodies jacket jackets coat coats blazer blazers parka',
+  pants: 'pants jeans trousers leggings legging sweatpants joggers chinos capris',
+  shorts: 'shorts',
+  skirt: 'skirt skirts',
+  dress: 'dress dresses gown gowns',
+  onepiece: 'jumpsuit jumpsuits romper rompers overalls sleeper onesie',
+  swim: 'swimsuit swimsuits bikini tankini',
+  shoes: 'shoe shoes sneakers boots sandals heels loafers slippers clogs',
+  hat: 'hat hats beanie',
+  bag: 'bag bags purse purses handbag tote backpack wallet',
+  costume: 'costume costumes',
+  jewelry: 'necklace bracelet earrings brooch',
+  wallpaper: 'wallpaper',
+  book: 'book books paperback hardcover',
+  toy: 'doll dolls puzzle figurine lego plush',
+  dish: 'mug mugs plate plates bowl bowls teapot vase',
+  furniture: 'chair chairs table dresser bookshelf couch sofa',
+  lamp: 'lamp lamps',
+  bedding: 'blanket blankets quilt comforter pillow pillowcase curtains',
+};
+const COLORS: Record<string, string> = {
+  black: 'black',
+  white: 'white ivory cream',
+  red: 'red burgundy maroon',
+  blue: 'blue navy',
+  green: 'green olive',
+  yellow: 'yellow',
+  pink: 'pink',
+  purple: 'purple lavender',
+  orange: 'orange',
+  brown: 'brown tan beige',
+  gray: 'gray grey',
+};
+const byWord = (groups: Record<string, string>) =>
+  new Map(Object.entries(groups).flatMap(([group, words]) => words.split(' ').map((w) => [w, group] as const)));
+const KIND_OF = byWord(KINDS);
+const COLOR_OF = byWord(COLORS);
+
+/** Does each name some of these, and none in common? "Dress shirt" and "shirt" have one. */
+function namesOther(groupOf: Map<string, string>, a: string, b: string): boolean {
+  const named = (title: string) => new Set(normalizeText(title).split(' ').flatMap((w) => groupOf.get(w) ?? []));
+  const [x, y] = [named(a), named(b)];
+  return x.size > 0 && y.size > 0 && [...x].every((g) => !y.has(g));
+}
+
+/** Shorts and a shirt, a costume and wallpaper. */
+export const kindsDiffer = (a: string, b: string): boolean => namesOther(KIND_OF, a, b);
 
 const SIZE_NAMES: Record<string, string> = { small: 's', medium: 'm', large: 'l' };
 
@@ -128,9 +190,9 @@ export function sameText(a: string | null | undefined, b: string | null | undefi
   return normalizeText(a) === normalizeText(b);
 }
 
-export function scoreCandidate(listing: ExternalListing, item: MatchableItem): MatchCandidate {
+export function scoreCandidate(listing: ExternalListing, item: MatchableItem, weigh?: Weigh): MatchCandidate {
   const reasons: string[] = [];
-  const sim = titleSimilarity(listing.title, item.title);
+  const sim = titleSimilarity(listing.title, item.title, weigh);
   let score = sim;
   reasons.push(`title ${Math.round(sim * 100)}%`);
 
@@ -150,6 +212,12 @@ export function scoreCandidate(listing: ExternalListing, item: MatchableItem): M
   } else if (size === false) {
     score -= 0.15;
     reasons.push('different size');
+  }
+
+  // One seller's gray is another's black, so this alone rules nothing out.
+  if (namesOther(COLOR_OF, listing.title, item.title)) {
+    score -= OTHER_COLOR;
+    reasons.push('different color');
   }
 
   // Prices differ across marketplaces (fees, offers), so only a big gap counts against.
@@ -178,20 +246,22 @@ export class MatchIndex {
   private readonly bySku = new Map<string, number>();
   /** Places in `items`, in order. */
   private readonly byToken = new Map<string, number[]>();
-  /** How many words each has. */
-  private readonly lengths: number[] = [];
 
   constructor(items: Iterable<MatchableItem> = []) {
     for (const item of items) this.add(item);
   }
 
+  /**
+   * A word that many of the shop's titles have, like its favorite brand, says little about which item it
+   * is. With only a few items, all words count about the same.
+   */
+  readonly weigh: Weigh = (word) => Math.log(2 + this.items.length / (1 + (this.byToken.get(word)?.length ?? 0)));
+
   add(item: MatchableItem): void {
     const at = this.items.push(item) - 1;
     const sku = item.sku?.trim().toLowerCase();
     if (sku && !this.bySku.has(sku)) this.bySku.set(sku, at);
-    const tokens = titleTokens(item.title);
-    this.lengths.push(tokens.size);
-    for (const token of tokens) {
+    for (const token of titleTokens(item.title)) {
       const same = this.byToken.get(token);
       if (same) same.push(at);
       else this.byToken.set(token, [at]);
@@ -203,14 +273,15 @@ export class MatchIndex {
     return at === undefined ? undefined : this.items[at];
   }
 
-  /** The items with enough words in common to be worth a look, in the order they were added. */
+  /** The items with enough in common to be worth a look, in the order they were added. */
   like(title: string): MatchableItem[] {
-    const tokens = titleTokens(title);
+    const tokens = [...titleTokens(title)].map((token) => ({ weight: this.weigh(token), at: this.byToken.get(token) ?? [] }));
+    const whole = tokens.reduce((sum, { weight }) => sum + weight, 0);
     const shared = new Map<number, number>();
-    for (const token of tokens) for (const at of this.byToken.get(token) ?? []) shared.set(at, (shared.get(at) ?? 0) + 1);
+    for (const { weight, at } of tokens) for (const n of at) shared.set(n, (shared.get(n) ?? 0) + weight);
     return [...shared]
-      // The least the title has to bring, if everything else fits.
-      .filter(([at, n]) => (2 * n) / (tokens.size + this.lengths[at]!) >= REVIEW_THRESHOLD - MAX_BONUS - ROUNDING)
+      // The least the title has to bring, if everything else fits. The other title has at least the shared words.
+      .filter(([, sum]) => (2 * sum) / (whole + sum) >= REVIEW_THRESHOLD - MAX_BONUS - ROUNDING)
       .map(([at]) => at)
       .sort((a, b) => a - b)
       .map((at) => this.items[at]!);
@@ -234,7 +305,8 @@ export function decideMatch(listing: ExternalListing, known: MatchIndex | readon
   const candidates = index
     .like(listing.title)
     .filter((i) => !i.sameImport || normalizeText(i.title) === title)
-    .map((i) => ({ item: i, candidate: scoreCandidate(listing, i) }))
+    .filter((i) => !kindsDiffer(listing.title, i.title))
+    .map((i) => ({ item: i, candidate: scoreCandidate(listing, i, index.weigh) }))
     .filter(({ candidate }) => candidate.score >= REVIEW_THRESHOLD)
     // The same shirt in M and L.
     .filter(({ item: i }) => !sizesDiffer(listing.size ?? '', i.size ?? '') && !sizesDiffer(listing.title, i.title))

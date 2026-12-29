@@ -1,6 +1,6 @@
 import { ExternalListing } from '@openvend/contract';
 import { describe, expect, it } from 'vitest';
-import { MatchIndex, type MatchableItem, REVIEW_THRESHOLD, decideMatch, normalizeText, scoreCandidate, sizesDiffer, titleSimilarity } from '../src/inventory/matcher.js';
+import { MatchIndex, type MatchableItem, REVIEW_THRESHOLD, decideMatch, kindsDiffer, normalizeText, scoreCandidate, sizesDiffer, titleSimilarity } from '../src/inventory/matcher.js';
 
 const listing = (o: Partial<ExternalListing> & { title: string }) =>
   ExternalListing.parse({ externalId: 'x1', status: 'active', ...o });
@@ -80,6 +80,29 @@ describe('matcher', () => {
     expect(sized('L')).toBe('create');
   });
 
+  it('never takes one kind of thing for another', () => {
+    for (const [a, b, differ] of [
+      ['Nike running shorts blue M', 'Nike running shirt blue M', true],
+      ['Vintage floral wallpaper', 'Vintage floral costume', true],
+      ['Blue dress shirt', 'Blue shirt', false],
+      ['Blue T-shirt', 'Blue tee', false],
+      ['Brown pants', 'Brown jeans', false],
+      ['Floral tunic', 'Floral dress', false],
+      ['Brass desk lamp', 'Brass desk light', false],
+    ] as const) {
+      expect([a, b, kindsDiffer(a, b)]).toEqual([a, b, differ]);
+      expect([b, a, kindsDiffer(b, a)]).toEqual([b, a, differ]);
+    }
+    expect(decideMatch(listing({ title: 'Nike running shorts blue M' }), [item({ id: 'a', title: 'Nike running shirt blue M' })]).kind).toBe('create');
+  });
+
+  it('counts a word less when half the shop has it', () => {
+    const shop = Array.from({ length: 60 }, (_, n) => item({ id: `n${n}`, title: `Old Navy girls ribbed thing${n}` }));
+    const ask = (title: string) => decideMatch(listing({ title }), shop).kind;
+    expect(ask('Old Navy girls ribbed romper')).toBe('create');
+    expect(ask('Old Navy ribbed thing7')).toBe('review');
+  });
+
   it('creates when nothing is close', () => {
     expect(decideMatch(listing({ title: 'Brass candlestick pair' }), [item({ id: 'a', title: 'Wool scarf' })]).kind).toBe('create');
   });
@@ -119,7 +142,8 @@ describe('MatchIndex', () => {
       const all = items
         .filter((i) => !i.sameImport || normalizeText(i.title) === normalizeText(l.title))
         .filter((i) => !sizesDiffer(l.size ?? '', i.size ?? '') && !sizesDiffer(l.title, i.title))
-        .map((i) => scoreCandidate(l, i))
+        .filter((i) => !kindsDiffer(i.title, l.title))
+        .map((i) => scoreCandidate(l, i, index.weigh))
         .filter((c) => c.score >= REVIEW_THRESHOLD)
         .sort((a, b) => b.score - a.score)
         .slice(0, 3);

@@ -340,8 +340,10 @@ in `app/lib/marketplaces/<id>/`, named in `app/lib/marketplaces/special.dart`.
 
 `server/src/inventory/matcher.ts`. Exact SKU match (case-insensitive, any item status)
 links automatically. Otherwise items are scored on title token overlap (Sørensen-Dice,
-reseller filler words like *NWT*, *EUC*, *vintage* dropped), brand, size and price. Scores
-≥ 0.5 go to review with the top three candidates; below that, a new item is created.
+reseller filler words like *NWT*, *EUC*, *vintage* dropped), brand, size, color and price. A word that
+much of the shop shares, like a favorite brand, counts less than a rare one. Scores
+≥ 0.7 go to review with the top three candidates; below that, a new item is created.
+Titles that name two kinds of thing, such as shorts and a shirt, never match.
 Listings from the same import are only compared by exact title: a shop is full of similar things.
 Items that clearly name another size (M and L, 32x30 and 34x30) are left out. Other numbers don't count:
 one title may have the model and the other the capacity, and an item missed here can sell twice.
@@ -352,8 +354,16 @@ the pairs of items from [Duplicates](#duplicates). A `fetch_photo` job stores th
 under review in `covers/` until someone decides. A worker can hand over first photos its browser had
 loaded (`POST /worker/jobs/:id/covers`), which saves those jobs. Its fingerprint is compared with every photo of the
 items for sale when someone opens the screen, because photos arrive later than titles, on either side.
+The fingerprint (`photo-check.ts`) has 256 bits, one for each of the picture's lowest frequencies. A comparison
+of light and dark areas alone takes clothes on the same hanger for one picture.
 An item found by its photo comes before those found by their title. On more than three items it counts as
 a stock photo.
+
+Another photo proves nothing: people list one thing again with new photos. So a match by title only is a
+question, and scores have to be high for it. With an AI connected, `second-look.ts` shows it both titles and
+photos, once per pair (`match_opinion`). It can only say that two things are different, and is never asked
+about the same photo. A listing with nothing left to ask becomes an item right away. That isn't written to
+`item_distinct`, so the same photo can still bring the question back.
 
 `suggested` rows start ticked: the same photo, on one item only, and nothing speaks against it. What
 does: another size, or another number in the title (one shirt photographed once, listed in M and L), an

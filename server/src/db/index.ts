@@ -27,6 +27,7 @@ import * as m0023 from './migrations/0023_handed_over.js';
 import * as m0024 from './migrations/0024_pending_listings.js';
 import * as m0025 from './migrations/0025_category_names.js';
 import * as m0026 from './migrations/0026_told_sale.js';
+import * as m0027 from './migrations/0027_second_look.js';
 import type { DB } from './schema.js';
 
 export type Database = Kysely<DB>;
@@ -64,6 +65,7 @@ const migrations: Record<string, Migration> = {
   '0024_pending_listings': m0024,
   '0025_category_names': m0025,
   '0026_told_sale': m0026,
+  '0027_second_look': m0027,
 };
 
 class StaticProvider implements MigrationProvider {

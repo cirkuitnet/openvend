@@ -816,15 +816,19 @@ export class InventoryService {
     });
   }
 
-  /** Turn a reviewed listing into a new item, which is none of the items in `notItems`. */
-  async createItemFromListing(listingId: string, notItems: readonly string[] = []): Promise<{ item: Item; listing: Listing }> {
+  /**
+   * Turn a reviewed listing into a new item. `notItems`: a person said it is none of these, otherwise none
+   * of its candidates. Null: nobody was asked, so it may still turn out to be one of them.
+   */
+  async createItemFromListing(listingId: string, notItems?: readonly string[] | null): Promise<{ item: Item; listing: Listing }> {
     return this.db.transaction().execute(async (trx) => {
       const listing = await trx.selectFrom('listing').selectAll().where('id', '=', listingId).forUpdate().executeTakeFirst();
       if (!listing) throw new NotFoundError('listing');
       if (listing.item_id) throw new ConflictError('Listing is already linked to an item');
+      if (notItems === null && listing.link_state !== 'review') throw new ConflictError('Listing is no longer under review');
       const item = await this.createItem(trx, listing.data as unknown as ExternalListing, listing.status, listing);
       // Or it would come back as a possible duplicate, once its photos are here.
-      const others = [...new Set([...listing.rejected_items, ...listing.match_candidates.map((c) => c.itemId), ...notItems])];
+      const others = [...new Set([...listing.rejected_items, ...(notItems === undefined ? listing.match_candidates.map((c) => c.itemId) : (notItems ?? []))])];
       if (others.length) await keepApart(trx, item.id, others);
       const linked = await trx
         .updateTable('listing')

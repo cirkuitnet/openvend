@@ -103,7 +103,7 @@ it('takes a new marketplace from its description to a listing', async () => {
       condition: 'New',
       marketplaces: [{ accountId: account.id, enabled: true, details }],
     });
-    await t.db.insertInto('photo').values({ item_id: id, storage_key: `${id}/1` }).execute();
+    await t.db.insertInto('photo').values({ item_id: id, storage_key: `${id}/1`, issues: [] }).execute();
     return id as string;
   };
   const id = await add({ aspects: { color: ['Red'] } });

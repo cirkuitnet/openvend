@@ -72,7 +72,7 @@ const call = async (method: 'GET' | 'POST' | 'PATCH', path: string, payload?: ob
 const settings = (id: string, values: object) => call('PATCH', `/accounts/${id}`, { settings: values });
 const account = async (id: string) => (await call('GET', '/accounts')).find((a: { id: string }) => a.id === id);
 const on = async (itemId: string, id = ebay) => (await call('GET', `/items/${itemId}`)).marketplaces.find((m: { accountId: string }) => m.accountId === id);
-const photo = (itemId: string) => t.db.insertInto('photo').values({ item_id: itemId, storage_key: `${itemId}/1` }).execute();
+const photo = (itemId: string) => t.db.insertInto('photo').values({ item_id: itemId, storage_key: `${itemId}/1`, issues: [] }).execute();
 async function add(fields: object = {}, withPhoto = true): Promise<string> {
   const { id } = await call('POST', '/items', { title: 'Wool coat', priceCents: 2000, marketplaces: [{ accountId: ebay, enabled: true }], ...fields });
   if (withPhoto) await photo(id);
@@ -334,7 +334,7 @@ describe('posting', () => {
   });
 
   describe('with the same photo as something else', () => {
-    const PRINT = '0f1e2d3c4b5a6978';
+    const PRINT = '0f1e2d3c4b5a6978'.repeat(4);
     const showing = (itemId: string, fingerprint = PRINT) => t.db.updateTable('photo').set({ fingerprint }).where('item_id', '=', itemId).execute();
 
     it('waits until someone says whether two items are one', async () => {

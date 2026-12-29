@@ -17,6 +17,10 @@ What you get:
 - **Search in your own words.** "Winter coats under $50 that have been up for two months" sets the
   search, filters and order for you. You see what it set and can change it.
 
+- **Fewer questions in Review.** Where two things have alike titles but not the same photo, it compares
+  their photos and titles, and drops those it is sure are different. It links and merges nothing. Runs by
+  itself, a few pairs a minute, and needs a model that reads photos.
+
 It never suggests a price, and it asks about what it can't see instead of guessing. It still makes
 mistakes, so read a suggestion before you save it.
 
@@ -89,6 +93,8 @@ To the provider you chose, and nobody else:
   and lose hidden data such as where they were taken.
 - **For the text of each marketplace**: the title, description, brand, size, condition and category on
   the form, and which marketplaces are switched on. No photos.
+- **To compare two things that may be the same**: the title, size and first photo of each, made smaller in
+  the same way.
 - **For a search**: the sentence, the names of your marketplaces and your tags. Not your items.
 
 Never prices, costs, notes, sales, or anything about buyers. The key and any extra headers are encrypted with

@@ -100,6 +100,8 @@ export async function listingReviewed(db: Database, listing: { id: string; accou
     .select('id')
     .where('account_id', '=', listing.account_id)
     .where('link_state', '=', 'review')
+    // Those aren't shown: see matches.ts.
+    .where((eb) => eb.or([eb('status', '!=', 'ended'), sql<SqlBool>`match_candidates <> '[]'::jsonb`]))
     .limit(1)
     .executeTakeFirst();
   if (!waiting) await resolveAlerts(db, { kinds: ['import_review'], accountId: listing.account_id });

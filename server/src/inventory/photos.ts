@@ -140,7 +140,17 @@ export class PhotoStore {
     for (const p of photos) {
       if (stop()) return;
       const body = await readFile(this.path(p.storage_key!)).catch(() => null);
-      if (body) await this.db.updateTable('photo').set(await checkPhoto(body)).where('id', '=', p.id).execute();
+      // Without a file there is nothing to wait for.
+      await this.db.updateTable('photo').set(body ? await checkPhoto(body) : { issues: [], fingerprint: null }).where('id', '=', p.id).execute();
+    }
+    const covers = await this.db.selectFrom('listing').select('id').where('cover_stored', '=', true).where('cover_fingerprint', 'is', null).execute();
+    for (const { id } of covers) {
+      if (stop()) return;
+      const body = await readFile(this.coverPath(id)).catch(() => null);
+      if (!body) continue;
+      const { fingerprint } = await checkPhoto(body);
+      // Still there: someone may have decided meanwhile.
+      await this.db.updateTable('listing').set({ cover_fingerprint: fingerprint }).where('id', '=', id).where('cover_stored', '=', true).execute();
     }
   }
 
@@ -148,6 +158,18 @@ export class PhotoStore {
   async read(photoId: string): Promise<Buffer | null> {
     const p = await this.db.selectFrom('photo').select('storage_key').where('id', '=', photoId).executeTakeFirst();
     return p?.storage_key ? readFile(this.path(p.storage_key)) : null;
+  }
+
+  /** The file of an item's first stored photo. */
+  async cover(itemId: string): Promise<Buffer | null> {
+    const p = await this.db
+      .selectFrom('photo')
+      .select('storage_key')
+      .where('item_id', '=', itemId)
+      .where('storage_key', 'is not', null)
+      .orderBy('position')
+      .executeTakeFirst();
+    return p ? readFile(this.path(p.storage_key!)).catch(() => null) : null;
   }
 
   async remove(storageKey: string | null): Promise<void> {

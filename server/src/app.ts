@@ -49,6 +49,7 @@ import { devRoutes } from './routes/dev.js';
 import { ebayRoutes } from './routes/ebay.js';
 import { itemRoutes } from './routes/items.js';
 import { duplicateRoutes } from './routes/duplicates.js';
+import { SecondLook } from './inventory/second-look.js';
 import { matchRoutes } from './routes/matches.js';
 import { tagRoutes } from './routes/tags.js';
 import { jobRoutes } from './routes/jobs.js';
@@ -77,6 +78,7 @@ export interface Services {
   photos: PhotoStore;
   duplicates: Duplicates;
   matches: Matches;
+  secondLook: SecondLook;
   bulk: BulkService;
   toFix: ToFix;
   sales: Sales;
@@ -113,6 +115,7 @@ export function createServices(
   const details = new DetailsService(db, queue, registry, inventory);
   const duplicates = new Duplicates(db, photos);
   const matches = new Matches(db, inventory, duplicates, photos);
+  const ai = new AiService(db, sealer, fetchImpl);
   const posting = new PostingService(db, queue, registry, inventory, details, matches);
   const renew = new RenewService(db, queue, registry);
   const jobs = new JobService(db, queue, registry, inventory, importer, posting, details, renew);
@@ -132,13 +135,14 @@ export function createServices(
     photos,
     duplicates,
     matches,
+    secondLook: new SecondLook(db, ai, matches, photos),
     bulk: new BulkService(db, registry, inventory, posting, renew),
     toFix: new ToFix(db, registry, posting, matches),
     sales: new Sales(db),
     ebay,
     signIns,
     loginProviders: new LoginProviders(db, sealer, fetchImpl),
-    ai: new AiService(db, sealer, fetchImpl),
+    ai,
     bundledWorkerHash,
     fetch: fetchImpl,
   };
@@ -287,6 +291,6 @@ export async function buildApp(services: Services): Promise<{
     app.log,
     config.JOB_CONCURRENCY,
   );
-  const scheduler = new Scheduler(services.db, services.jobs, services.registry, services.posting, services.inventory, services.details, services.renew, app.log);
+  const scheduler = new Scheduler(services.db, services.jobs, services.registry, services.posting, services.inventory, services.details, services.renew, services.secondLook, app.log);
   return { app, runner, scheduler };
 }

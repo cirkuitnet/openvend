@@ -107,7 +107,7 @@ const call = async (method: 'GET' | 'POST' | 'PATCH', path: string, payload?: ob
 const COAT = { title: 'Pendleton Wool Coat Light Blue', description: 'Warm & cosy.\n\nNo <holes>.', priceCents: 6550, brand: 'pendleton', size: 'medium', condition: 'Used - Like New', sku: 'OV-7' };
 async function add(details: object | undefined, fields: object = {}): Promise<string> {
   const { id } = await call('POST', '/items', { ...COAT, ...fields, marketplaces: [{ accountId: ebay, enabled: true, ...(details ? { details } : {}) }] });
-  const p = await t.db.insertInto('photo').values({ item_id: id, storage_key: `items/${id}/1.png` }).returning('storage_key').executeTakeFirstOrThrow();
+  const p = await t.db.insertInto('photo').values({ item_id: id, storage_key: `items/${id}/1.png`, issues: [] }).returning('storage_key').executeTakeFirstOrThrow();
   const file = join(s.config.UPLOAD_DIR, p.storage_key!);
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, await sharp({ create: { width: 900, height: 600, channels: 3, background: '#888' } }).png().toBuffer());

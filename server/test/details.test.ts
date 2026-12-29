@@ -194,7 +194,7 @@ it('fills in what is empty and leaves alone what someone wrote', async () => {
   const b = (await listing('B')).item_id!;
   await app.inject({ method: 'PATCH', url: `/api/items/${b}`, headers: user, payload: { title: 'My title', description: 'My words' } });
   // Someone added a photo of their own to C.
-  await t.db.insertInto('photo').values({ item_id: (await listing('C')).item_id!, position: 1, storage_key: 'mine.jpg' }).execute();
+  await t.db.insertInto('photo').values({ item_id: (await listing('C')).item_id!, position: 1, storage_key: 'mine.jpg', issues: [] }).execute();
   await scheduler.tick();
   const job = await visit();
   await finish(job, { details: [details('A', { canMarkSold: true, categoryId: '12', attributes: { Color: 'Red' } }), details('B'), details('C'), details('D', { photoUrls: [photo('other-size', 2), photo('D-back', 2)] })] });

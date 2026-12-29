@@ -171,6 +171,13 @@ export interface ItemDistinctTable {
   b: string;
 }
 
+/** What the AI said about two things that may be the same. See inventory/second-look.ts. */
+export interface MatchOpinionTable {
+  key: string;
+  different: boolean;
+  created_at: CreatedAt;
+}
+
 export interface ItemMarketplaceTable {
   item_id: string;
   account_id: string;
@@ -354,6 +361,7 @@ export interface DB {
   tag: TagTable;
   item_tag: ItemTagTable;
   photo: PhotoTable;
+  match_opinion: MatchOpinionTable;
   marketplace_account: MarketplaceAccountTable;
   item_marketplace: ItemMarketplaceTable;
   item_distinct: ItemDistinctTable;

@@ -18,11 +18,17 @@ const SHARP = 0.2;
 /** The brightest tenth of a photo starts here or higher, unless it is badly underexposed. */
 const BRIGHT = 85;
 
+/** How many bits a fingerprint has per side: one for each of the picture's 16 by 16 lowest frequencies. */
+const FREQUENCIES = 16;
+/** The picture is shrunk to this first. */
+const SAMPLE = 64;
 /**
- * Fingerprints this many of 64 bits apart, or fewer, show the same picture. A copy at another size
- * differs in up to 7, other pictures in 20 or more.
+ * Fingerprints this many of 256 bits apart, or fewer, show the same picture. A smaller or poorer copy
+ * differs in up to 22, one with a little cut off in about 60. The closest two of 1,090 different things
+ * from one shop, many on the same hanger, were 78 apart. Another photo of the same thing is as far
+ * away as any other picture, so a large distance says nothing.
  */
-const SAME_PICTURE = 7;
+const SAME_PICTURE = 56;
 
 /** Look at a photo without any AI. Formats the server can't read pass without a finding. */
 export async function checkPhoto(body: Buffer): Promise<PhotoCheck> {
@@ -33,7 +39,7 @@ export async function checkPhoto(body: Buffer): Promise<PhotoCheck> {
       .resize(SIDE, SIDE, { fit: 'inside', withoutEnlargement: true })
       .raw()
       .toBuffer({ resolveWithObject: true });
-    const small = await image.clone().resize(9, 8, { fit: 'fill' }).raw().toBuffer();
+    const small = await image.clone().resize(SAMPLE, SAMPLE, { fit: 'fill' }).raw().toBuffer();
     const issues: PhotoIssue[] = [];
     if (isDark(data)) issues.push('dark');
     if (isBlurry(data, info.width, info.height)) issues.push('blurry');
@@ -76,23 +82,57 @@ function isBlurry(px: Uint8Array, width: number, height: number): boolean {
   return detail[Math.ceil(detail.length / 10) - 1]! < SHARP;
 }
 
-/** One bit per pair of neighbours in a 9 by 8 version: is the left one brighter? */
+/** The cosines that turn a row of pixels into its frequencies, without the average. */
+const WAVES = Array.from({ length: FREQUENCIES }, (_, f) =>
+  Float64Array.from({ length: SAMPLE }, (_, x) => Math.cos(((2 * x + 1) * (f + 1) * Math.PI) / (2 * SAMPLE))),
+);
+
+/** One bit per frequency: is it stronger than half of them? The idea is that of pHash and PDQ. */
 function fingerprintOf(px: Uint8Array): string | null {
   if (Math.max(...px) - Math.min(...px) < 16) return null;
-  let bits = 0n;
-  for (let y = 0; y < 8; y++) {
-    for (let x = 0; x < 8; x++) bits = (bits << 1n) | (px[y * 9 + x]! > px[y * 9 + x + 1]! ? 1n : 0n);
+  const rows = WAVES.map((wave) =>
+    Float64Array.from({ length: SAMPLE }, (_, y) => {
+      let sum = 0;
+      for (let x = 0; x < SAMPLE; x++) sum += px[y * SAMPLE + x]! * wave[x]!;
+      return sum;
+    }),
+  );
+  const strengths = WAVES.flatMap((wave) =>
+    rows.map((row) => {
+      let sum = 0;
+      for (let y = 0; y < SAMPLE; y++) sum += row[y]! * wave[y]!;
+      return sum;
+    }),
+  );
+  const middle = [...strengths].sort((a, b) => a - b)[strengths.length / 2]!;
+  let hex = '';
+  for (let n = 0; n < strengths.length; n += 4) {
+    let digit = 0;
+    for (let k = 0; k < 4; k++) digit = digit * 2 + (strengths[n + k]! >= middle ? 1 : 0);
+    hex += digit.toString(16);
   }
-  return bits.toString(16).padStart(16, '0');
+  return hex;
 }
 
 export function samePicture(a: string, b: string): boolean {
-  return bitsApart(halves(a), halves(b)) <= SAME_PICTURE;
+  return bitsApart(words(a), words(b)) <= SAME_PICTURE;
 }
 
-type Halves = [number, number];
-const halves = (fingerprint: string): Halves => [parseInt(fingerprint.slice(0, 8), 16), parseInt(fingerprint.slice(8), 16)];
-const bitsApart = (a: Halves, b: Halves) => bitsSet(a[0] ^ b[0]) + bitsSet(a[1] ^ b[1]);
+/** Eight times 32 bits. */
+const words = (fingerprint: string) => Int32Array.from({ length: 8 }, (_, n) => parseInt(fingerprint.slice(8 * n, 8 * n + 8), 16));
+
+function bitsApart(a: Int32Array, b: Int32Array): number {
+  let sum = 0;
+  for (let n = 0; n < 8; n++) sum += bitsSet(a[n]! ^ b[n]!);
+  return sum;
+}
+
+function isSame(a: Int32Array, b: Int32Array): boolean {
+  let sum = 0;
+  // Most are out after two or three.
+  for (let n = 0; n < 8 && sum <= SAME_PICTURE; n++) sum += bitsSet(a[n]! ^ b[n]!);
+  return sum <= SAME_PICTURE;
+}
 
 /** Adds them up in pairs, then in fours, then in eights. A loop over the bits takes several times as long. */
 function bitsSet(n: number): number {
@@ -101,28 +141,31 @@ function bitsSet(n: number): number {
   return Math.imul((n + (n >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
 }
 
+const PARTS = 32;
+
 /**
- * Finds the same picture among thousands. Fingerprints at most seven bits apart have at least one
- * of eight parts in common, so only those are compared.
+ * Finds the same picture among thousands. Only those with one of 32 parts in common are
+ * compared. Without one, two that are 56 bits apart would need a differing bit in every part, which
+ * happens about once in a thousand times.
  */
 export class PictureIndex<T> {
   /** By the number of the part and its eight bits. */
-  private readonly parts: { bits: Halves; value: T }[][] = Array.from({ length: 8 * 256 }, () => []);
+  private readonly parts: { bits: Int32Array; value: T }[][] = Array.from({ length: PARTS * 256 }, () => []);
 
   add(fingerprint: string, value: T): void {
-    const bits = halves(fingerprint);
-    for (let n = 0; n < 8; n++) this.parts[place(bits, n)]!.push({ bits, value });
+    const entry = { bits: words(fingerprint), value };
+    for (let n = 0; n < PARTS; n++) this.parts[place(entry.bits, n)]!.push(entry);
   }
 
   /** Everything added with the same picture, each once. */
   find(fingerprint: string): Set<T> {
-    const bits = halves(fingerprint);
+    const bits = words(fingerprint);
     const found = new Set<T>();
-    for (let n = 0; n < 8; n++) {
-      for (const e of this.parts[place(bits, n)]!) if (bitsApart(bits, e.bits) <= SAME_PICTURE) found.add(e.value);
+    for (let n = 0; n < PARTS; n++) {
+      for (const e of this.parts[place(bits, n)]!) if (isSame(bits, e.bits)) found.add(e.value);
     }
     return found;
   }
 }
 
-const place = (bits: Halves, n: number) => n * 256 + ((bits[n >> 2]! >>> (8 * (n & 3))) & 255);
+const place = (bits: Int32Array, n: number) => n * 256 + ((bits[n >> 2]! >>> (8 * (n & 3))) & 255);
