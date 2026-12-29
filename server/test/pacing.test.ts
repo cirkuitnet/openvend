@@ -205,10 +205,23 @@ describe('the first import', () => {
 
     expect((await post(`/accounts/${accountId}/import`, {}, user)).status).toBe(200);
     const third = (await claim()).body;
-    expect(third.payload).toMatchObject({ unsoldOnly: false });
+    // The sold ones stay out, except for those that were up.
+    expect(third.payload).toMatchObject({ unsoldOnly: true });
+    expect(second.payload.activeExternalIds).toBeUndefined();
     expect(third.payload.maxListings).toBeUndefined();
-    await post(`/worker/jobs/${third.id}/complete`, { result: { listings: [], scanned: 700, reachedEnd: true, complete: false, confirmed: true } });
-    expect((await account()).sales_checked_until).not.toBeNull();
+    const up: string[] = third.payload.activeExternalIds;
+    expect(up).toHaveLength(101);
+    const [one] = listings(0, 1);
+    await post(`/worker/jobs/${third.id}/complete`, { result: { listings: [{ ...one, externalId: up[0], status: 'sold' }], scanned: 700, reachedEnd: true, complete: false, confirmed: true } });
+    expect(await t.db.selectFrom('listing').select('status').where('external_id', '=', up[0]!).executeTakeFirstOrThrow()).toEqual({ status: 'sold' });
+    expect((await account()).sales_checked_until).toBeNull();
+
+    // Deleted ones never turn up.
+    await t.db.updateTable('listing').set({ last_seen_at: new Date(Date.now() - 80 * HOUR) }).where('external_id', '=', up[1]!).execute();
+    expect((await post(`/accounts/${accountId}/import`, {}, user)).status).toBe(200);
+    const left: string[] = (await claim()).body.payload.activeExternalIds;
+    expect(left).toHaveLength(99);
+    expect(left).not.toContain(up[1]);
   });
 
   it("isn't done until it is sure to have read everything", async () => {

@@ -27,6 +27,8 @@ import { ASKED_FOR, nextBatchAt, pacingOf } from './pacing.js';
 import { ALREADY_DOWN, type JobQueue, mayBeUp, mayHaveActed } from './queue.js';
 
 /** Re-read window for sale checks, so a sale reported slightly late isn't skipped. */
+/** How long an import goes on looking for a listing that isn't for sale any more, counted back from the last one. */
+const LOOK_FOR_MS = 3 * 24 * 3600_000;
 const SALES_OVERLAP_MS = 15 * 60_000;
 /** How far back the first sale check of a new account looks. */
 const INITIAL_SALES_LOOKBACK_MS = 30 * 24 * 3600_000;
@@ -75,10 +77,16 @@ export class JobService {
       await this.closePartialRun(this.db, job);
       const known = await this.db
         .selectFrom('listing')
-        .select('external_id')
+        .select(['external_id', 'status', 'last_seen_at'])
         .where('account_id', '=', job.account_id)
         .execute();
-      payload = { ...payload, accountId: job.account_id, knownExternalIds: known.map((k) => k.external_id), unsoldOnly: !!pacing && !account.import_finished_at };
+      payload = { ...payload, accountId: job.account_id, knownExternalIds: known.map((k) => k.external_id), unsoldOnly: !!pacing };
+      if (pacing && account.import_finished_at) {
+        // One that was deleted never turns up: don't look for it among the sold ones forever.
+        const since = (account.last_import_at?.getTime() ?? 0) - LOOK_FOR_MS;
+        const up = known.filter((k) => (k.status === 'active' || k.status === 'unknown') && k.last_seen_at.getTime() > since);
+        payload = { ...payload, activeExternalIds: up.map((k) => k.external_id) };
+      }
       if (pacing && !account.import_finished_at) {
         if (pacing.listingsPerDay) {
           // A retry keeps its limit: it finishes today's batch rather than starting another.

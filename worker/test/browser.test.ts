@@ -324,6 +324,25 @@ describe('an account with many listings', () => {
     expect(await unsold({ lastTry: true })).toMatchObject({ scanned: 0, reachedEnd: true, confirmed: false });
   });
 
+  it('looks for listings that are no longer for sale among the sold ones, as far as needed', async () => {
+    fb.listings = titles(0, 90).map((id) => ({ id, marketplace_listing_title: `Thing ${id}`, is_sold: Number(id) > 30, is_live: true }));
+    fb.saysMore = true;
+    const opened: string[] = [];
+    const importing = (activeExternalIds: string[]) =>
+      run((ctx) => {
+        opened.length = 0;
+        ctx.page.on('framenavigated', (f) => opened.push(new URL(f.url()).search));
+        return adapter.importListings(ctx, { accountId: account, knownExternalIds: [], unsoldOnly: true, activeExternalIds });
+      });
+    const sold = (r: { listings: { externalId: string; status: string }[] }) => r.listings.filter((l) => l.status === 'sold').map((l) => l.externalId);
+    // One is further down, another was deleted.
+    const result = await importing([...titles(0, 30), '45', '80', '999']);
+    expect(sold(result)).toEqual(['45', '80']);
+    expect(result).toMatchObject({ scanned: 30, confirmed: true });
+    expect(sold(await importing(titles(0, 30)))).toEqual([]);
+    expect(opened.some((s) => s.includes('OUT_OF_STOCK'))).toBe(false);
+  });
+
   it.each([0, 3])('is not misled by listings that are no longer up (%s pending)', async (pending) => {
     fb.listings = titles(0, 40).map((id) => ({ id, marketplace_listing_title: `Thing ${id}`, is_sold: false, is_pending: Number(id) <= pending, is_live: Number(id) !== 40 }));
     fb.inactive = titles(100, 130).map((id) => ({ id, marketplace_listing_title: `Old ${id}`, is_sold: true }));

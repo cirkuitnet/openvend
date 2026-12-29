@@ -130,7 +130,7 @@ It is off by default.
 |---|---|
 | First import | The whole list in one visit, saved as it goes |
 | Sales check | Every hour, the 300 newest of your sold listings, with Facebook's own filter for them |
-| Import after that | Once a day, the whole list. This also finds older sales. |
+| Import after that | Once a day, everything that is for sale. What is missing there is looked up among up to 1,000 sold listings, which finds older sales. |
 | Copying details | Up to 300 listings a day (100 on the first day, 200 on the second), 10 per visit, 15 to 45 seconds between them. Listings put up or marked sold that day count too. |
 | New listings | At most 10 a day, evenly between 9 AM and 9 PM |
 | Marking sold | At most 20 in 24 hours, 10 minutes apart |
@@ -140,7 +140,8 @@ It is off by default.
 
 Change the pace per account under **Settings**.
 
-**The first import** reads only what is for sale, with Facebook's own filters, and shows under the account
+**An import** reads only what is for sale, with Facebook's own filters: the page gets heavier with every
+listing, and with all the sold ones it can become too much for the browser. The first import shows under the account
 how far it is. Facebook's seller dashboard says how many listings are up, but stops counting
 at 20, so with more than that there is no percentage. The page can only be read
 from the top, so reading it in daily parts means scrolling past the same listings again and again.

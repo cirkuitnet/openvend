@@ -23,6 +23,8 @@ export const ImportListingsPayload = z.object({
   maxListings: z.number().int().positive().optional(),
   /** Only what is for sale: nothing else would come in anyway. */
   unsoldOnly: z.boolean().optional(),
+  /** With `unsoldOnly`: listings believed to be up. Of those that aren't, report the ones that sold. */
+  activeExternalIds: z.array(z.string()).optional(),
 });
 export type ImportListingsPayload = z.infer<typeof ImportListingsPayload>;
 

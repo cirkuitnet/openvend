@@ -5,6 +5,7 @@ import {
   type CheckSalesResultInput,
   type DelistPayload,
   type DelistResult,
+  type ExternalListingInput,
   type ImportListingsPayload,
   type ImportListingsResultInput,
   type ListingDetailsInput,
@@ -62,6 +63,9 @@ const UNSOLD = [
 const ALL = [{ only: '', pending: undefined }];
 /** And for "Sold & out of stock", with what was listed last first. */
 const SOLD = '?state=LIVE&status[0]=OUT_OF_STOCK';
+
+/** How many sold listings to go through for those that aren't for sale any more. */
+const MAX_SOLD = 1000;
 
 /** How reading the list ended: at its end, by a limit of ours, or because Facebook stopped loading. */
 type ReadEnd = 'end' | 'stopped' | 'stuck' | 'no listings';
@@ -123,11 +127,12 @@ export class FacebookAdapter implements BrowserAdapter {
     };
     let end: ReadEnd = 'no listings';
     let confirmed = true;
+    const stopListening = collector.listen(ctx.page);
     const stopKeeping = covers.listen(ctx.page);
     try {
       for (const [i, { only, pending }] of (payload.unsoldOnly ? UNSOLD : ALL).entries()) {
         collector.startList(pending);
-        const here = await this.read(ctx, collector, until, { fromHome: false, only, listening: i > 0 }).catch((err: unknown) => {
+        const here = await this.read(ctx, collector, until, { fromHome: false, only, listening: true }).catch((err: unknown) => {
           // Not worth losing the big list for.
           if (!i || !(err instanceof AdapterError) || err.code !== 'error') throw err;
           log(`facebook pending listings: ${err.message}`);
@@ -149,6 +154,7 @@ export class FacebookAdapter implements BrowserAdapter {
       throw err;
     } finally {
       stopKeeping();
+      stopListening();
     }
     await save();
     log(`facebook covers: ${covers.sent} of ${collector.size} listings, the rest is downloaded`);
@@ -172,8 +178,10 @@ export class FacebookAdapter implements BrowserAdapter {
       }
       confirmed = false;
     }
+    const gone = end === 'end' && payload.unsoldOnly ? (payload.activeExternalIds ?? []).filter((id) => !collector.has(id)) : [];
+    const sold = gone.length ? await this.findSold(ctx, new Set(gone)) : [];
     return {
-      listings: collector.take(),
+      listings: [...collector.take(), ...sold],
       scanned: collector.size,
       reachedEnd: end !== 'stopped',
       confirmed,
@@ -182,6 +190,26 @@ export class FacebookAdapter implements BrowserAdapter {
       // With only a part of them asked for, the missing ones may have sold.
       complete: end === 'no listings' && !payload.unsoldOnly,
     };
+  }
+
+  /** Which of these listings are sold. The hourly check only knows the newest of the sold ones. */
+  private async findSold(ctx: PageContext, wanted: ReadonlySet<string>): Promise<ExternalListingInput[]> {
+    const found = new ListingCollector(this.linkOrigin);
+    const left = new Set(wanted);
+    const enough = () => {
+      for (const id of left) if (found.has(id)) left.delete(id);
+      return !left.size || found.size >= MAX_SOLD;
+    };
+    try {
+      await this.read(ctx, found, { enough }, { fromHome: false, only: SOLD });
+    } catch (err) {
+      // What is for sale was read, which is what this visit was for.
+      if (!(err instanceof AdapterError) || err.code !== 'error') throw err;
+      log(`facebook sold listings: ${err.message}`);
+    }
+    const sold = found.listings.filter((l) => wanted.has(l.externalId) && l.status === 'sold');
+    log(`facebook no longer for sale: ${wanted.size}, of which sold: ${sold.length}`);
+    return sold;
   }
 
   /** From the home page to the seller dashboard, which counts the listings. Going on without it is fine. */
