@@ -28,7 +28,7 @@ import {
   toSaleDto,
   isPending,
 } from '../http/dto.js';
-import { STILL_AN_ALERT } from '../inventory/alerts.js';
+import { alertsFor } from '../inventory/alerts.js';
 import { checkPhoto } from '../inventory/photo-check.js';
 import { coversOf, isSupportedImageType } from '../inventory/photos.js';
 import { ItemQuery, ItemSort, itemOrder, matching } from '../inventory/search.js';
@@ -563,7 +563,7 @@ export const itemRoutes =
           },
         },
       },
-      async () => {
+      async (req) => {
         const [byStatus, toDecide, pending, alerts, itemsToFix, salesToHandOver, itemsToRenew] = await Promise.all([
           db.selectFrom('item').select(['status', sql<string>`count(*)`.as('n')]).groupBy('status').execute(),
           s.matches.counts(),
@@ -572,7 +572,7 @@ export const itemRoutes =
             .select(sql<string>`count(*)`.as('n'))
             .where('delist_requested_at', 'is not', null)
             .executeTakeFirstOrThrow(),
-          db.selectFrom('alert').select(sql<string>`count(*)`.as('n')).where('resolved_at', 'is', null).where(STILL_AN_ALERT).executeTakeFirstOrThrow(),
+          db.selectFrom('alert').select(sql<string>`count(*)`.as('n')).where('resolved_at', 'is', null).where(alertsFor(req.user)).executeTakeFirstOrThrow(),
           s.toFix.count(),
           s.sales.count(),
           s.renew.countToDo(),

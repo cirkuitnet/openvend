@@ -40,7 +40,7 @@ beforeEach(async () => {
   s = await testServices(t.db, f.fetch);
   ebay = await seedEbayAccount(s);
   fb = await seedFacebookAccount(s);
-  runner = new ServerJobRunner(t.db, s.jobs, s.registry, s.photos, silentLog, 1);
+  runner = new ServerJobRunner(t.db, s.jobs, s.registry, s.photos, s.push, silentLog, 1);
 });
 
 /** Run a worker-side job the way the HTTP protocol would: claim, then complete with a result. */

@@ -4,11 +4,12 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { Database } from '../db/index.js';
 import type { Job } from '../db/schema.js';
 import type { PhotoStore } from '../inventory/photos.js';
+import type { PushService } from '../push/service.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { InvalidResultError, type JobService } from './service.js';
 
 /** Server-internal job types, not part of the worker contract. */
-export const INTERNAL_JOB_TYPES = ['fetch_photo'] as const;
+export const INTERNAL_JOB_TYPES = ['fetch_photo', 'push'] as const;
 
 export function toJobError(err: unknown): JobError {
   if (err instanceof AdapterError) return err.toJobError();
@@ -22,7 +23,7 @@ export function toJobError(err: unknown): JobError {
 
 /**
  * Runs `executor = server` jobs in this process: API adapters (eBay) and internal work
- * (photo downloads). Polls the queue; several server instances can share one database.
+ * (photo downloads, notifications). Polls the queue; several server instances can share one database.
  */
 export class ServerJobRunner {
   private readonly owner = `server:${randomUUID()}`;
@@ -36,6 +37,7 @@ export class ServerJobRunner {
     private readonly jobs: JobService,
     private readonly registry: MarketplaceRegistry,
     private readonly photos: PhotoStore,
+    private readonly push: PushService,
     private readonly log: FastifyBaseLogger,
     private readonly concurrency: number,
     private readonly pollMs = 2000,
@@ -103,6 +105,7 @@ export class ServerJobRunner {
       const { photoId, url } = job.payload as { photoId?: string; url?: string };
       return photoId ? this.photos.fetchRemote(photoId, url) : this.photos.fetchCover(String(job.listing_id));
     }
+    if (job.type === 'push') return this.push.run(job);
     const type = MarketplaceJobType.safeParse(job.type);
     if (!type.success) throw new AdapterError('unsupported', `Unknown job type ${job.type}`);
     if (!job.marketplace || !job.account_id) throw new AdapterError('error', 'Marketplace job without account');

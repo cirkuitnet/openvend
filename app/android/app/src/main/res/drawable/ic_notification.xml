@@ -1,0 +1,7 @@
+<!-- The tag from ic_tag.xml in one color, for the status bar. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="548" android:viewportHeight="480">
+    <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+        android:pathData="M150,179 L370,99 Q382,95 387,107 L453,286 Q456,297 445,302 L224,382 L102,323 Q90,316 94,304 Z M228,277 A29.5,29.5 0 1 0 169,277 A29.5,29.5 0 1 0 228,277 Z"/>
+</vector>

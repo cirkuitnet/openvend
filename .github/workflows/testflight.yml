@@ -61,6 +61,12 @@ jobs:
           DEVELOPMENT_TEAM = $team
           PROVISIONING_PROFILE_SPECIFIER = $uuid
           END
+          # Notifications only work, and only sign, with a profile that allows them.
+          if /usr/libexec/PlistBuddy -c "Print :Entitlements:aps-environment" "$RUNNER_TEMP/profile.plist" > /dev/null 2>&1; then
+            echo "CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements" >> app/ios/Flutter/Signing.xcconfig
+          else
+            echo "::warning::This profile has no Push Notifications, so iPhones get none from this build."
+          fi
           cat > "$RUNNER_TEMP/export.plist" <<END
           <?xml version="1.0" encoding="UTF-8"?>
           <plist version="1.0"><dict>

@@ -17,6 +17,8 @@ project, control the data in it. The project operates no service and receives no
   encrypted at rest. Suggestions are saved only as part of an item, when you save it.
 - **Checks of your photos:** whether each one is dark or blurry, and a short code that recognises
   the same picture. Both are worked out on your server.
+- **Notifications, if you turn them on:** the key of your Firebase project, encrypted at rest, and for
+  each phone an id from Firebase and what it wants to hear about. The id goes when the phone logs out.
 - **Users of the server:** email, name, password hash, session tokens.
 - **A log of the last two weeks:** each request with its time, path, network address, user and
   app version, and errors. Not what was searched for, sent or answered.
@@ -30,9 +32,9 @@ messages or contact details. Order data is read only for the fields above.
 
 A server sends data only to the marketplaces you connect, to do what you ask (import,
 detect sales, delist, list). Nothing is sent to the OpenVend project or third parties, with
-one exception you control: the AI features.
+two exceptions you control: the AI features and notifications.
 
-They are off until an admin connects OpenAI, Claude or another server. Then that provider gets:
+The AI features are off until an admin connects OpenAI, Claude or another server. Then that provider gets:
 
 - **To suggest a listing:** up to four photos of the item, what you typed in its title,
   description, brand, size, condition and category, and your tag names. Photos are made smaller
@@ -44,6 +46,11 @@ They are off until an admin connects OpenAI, Claude or another server. Then that
 
 What the provider does with it is up to its terms. With a model on your own server, nothing
 leaves your network.
+
+Notifications are off until an admin connects a Firebase project. Then Google, and Apple for iPhones,
+gets the text of each notification, such as the title of the item, the price and the marketplace, to
+deliver it to the phones that asked for it. The app contacts Firebase only on those phones. See
+[docs/notifications.md](docs/notifications.md).
 
 ## Deletion
 

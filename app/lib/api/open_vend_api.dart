@@ -18,6 +18,7 @@ import 'exports.dart'
         MarketplacesClient,
         MatchesClient,
         PhotosClient,
+        PushClient,
         SalesClient,
         TagsClient,
         ToFixClient,
@@ -51,6 +52,7 @@ final class OpenVendApi {
   late final clients.MarketplacesClient marketplaces = clients.MarketplacesClient(_client);
   late final clients.MatchesClient matches = clients.MatchesClient(_client);
   late final clients.PhotosClient photos = clients.PhotosClient(_client);
+  late final clients.PushClient push = clients.PushClient(_client);
   late final clients.SalesClient sales = clients.SalesClient(_client);
   late final clients.TagsClient tags = clients.TagsClient(_client);
   late final clients.ToFixClient toFix = clients.ToFixClient(_client);

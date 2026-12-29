@@ -14,6 +14,7 @@ import { type EnqueueSpec, type JobQueue, mayHaveActed } from '../jobs/queue.js'
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { listingReviewed, postTurnedUp, raiseAlert, resolveAlerts } from './alerts.js';
 import { takesDown } from './take-down.js';
+import { queuePush } from '../push/outbox.js';
 import { htmlToText } from '../lib/text.js';
 
 export interface ManualSaleInput {
@@ -175,6 +176,8 @@ export class InventoryService {
     }
     // First seen already cancelled: nothing happened to the inventory.
     if (sale.cancelled) return none;
+    // The first look at an account finds older orders too.
+    if (new Date(sale.soldAt) >= account.created_at) await queuePush(trx, { saleId: inserted.id });
 
     if (!listing) {
       await raiseAlert(trx, {

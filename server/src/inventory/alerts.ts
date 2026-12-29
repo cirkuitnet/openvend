@@ -1,5 +1,6 @@
 import { type SqlBool, sql } from 'kysely';
 import type { Database } from '../db/index.js';
+import { queuePush } from '../push/outbox.js';
 
 export type AlertKind =
   /** A marketplace session or token needs a human to log in again. */
@@ -26,10 +27,19 @@ export type AlertKind =
   | 'posting_setup'
   /** A visit to renew listings went wrong. The next is a day later. */
   | 'renew_failed'
+  /** A notification didn't go out. */
+  | 'push_failed'
   | 'job_failed';
 
 /** Posts that fail used to raise alerts. They are under "To fix" now, so what is left of those stays out of sight. */
 export const STILL_AN_ALERT = sql<SqlBool>`NOT (kind = 'post_failed' AND resolved_at IS NULL)`;
+
+/** The alerts someone gets to see. Only an admin can do anything about notifications that don't go out. */
+export const alertsFor = (user: { is_admin: boolean } | null) =>
+  user?.is_admin ? STILL_AN_ALERT : sql<SqlBool>`(${STILL_AN_ALERT} AND kind <> 'push_failed')`;
+
+/** What phones hear about: something may sell twice, or OpenVend can't see what sells. */
+const CANT_WAIT: readonly AlertKind[] = ['double_sale', 'delist_failed', 'manual_delist', 'auth_required', 'checkpoint'];
 
 export interface AlertSpec {
   kind: AlertKind;
@@ -52,7 +62,7 @@ export async function raiseAlert(db: Database, spec: AlertSpec): Promise<void> {
     .where('listing_id', spec.listingId ? '=' : 'is', spec.listingId ?? null)
     .executeTakeFirst();
   if (open) return;
-  await db
+  const { id } = await db
     .insertInto('alert')
     .values({
       kind: spec.kind,
@@ -62,7 +72,9 @@ export async function raiseAlert(db: Database, spec: AlertSpec): Promise<void> {
       listing_id: spec.listingId ?? null,
       job_id: spec.jobId ?? null,
     })
-    .execute();
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  if (CANT_WAIT.includes(spec.kind)) await queuePush(db, { alertId: id });
 }
 
 /** Close open alerts whose cause is gone. */

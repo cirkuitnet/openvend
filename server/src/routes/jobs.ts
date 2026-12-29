@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Services } from '../app.js';
 import { HttpError, requireUser } from '../http/auth.js';
 import { AlertDto, IdParams, JobDto, JobStatusDto, Paging, toAlertDto, toJobDto } from '../http/dto.js';
-import { STILL_AN_ALERT, resolveAlerts } from '../inventory/alerts.js';
+import { alertsFor, resolveAlerts } from '../inventory/alerts.js';
 import { NotFoundError } from '../inventory/service.js';
 
 export const jobRoutes =
@@ -29,7 +29,8 @@ export const jobRoutes =
       },
       async (req) => {
         const { status, type, accountId, itemId, limit, offset } = req.query;
-        let q = db.selectFrom('job').selectAll();
+        // Notifications are about what is listed here already.
+        let q = db.selectFrom('job').selectAll().where('type', '!=', 'push');
         if (status) q = q.where('status', '=', status);
         if (type) q = q.where('type', '=', type);
         if (accountId) q = q.where('account_id', '=', accountId);
@@ -106,7 +107,7 @@ export const jobRoutes =
         },
       },
       async (req) => {
-        let q = db.selectFrom('alert').selectAll().where(STILL_AN_ALERT);
+        let q = db.selectFrom('alert').selectAll().where(alertsFor(req.user));
         if (!req.query.includeResolved) q = q.where('resolved_at', 'is', null);
         const { limit, offset } = req.query;
         return (await q.orderBy('created_at', 'desc').orderBy('id').limit(limit).offset(offset).execute()).map(toAlertDto);

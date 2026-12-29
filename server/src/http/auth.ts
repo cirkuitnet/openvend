@@ -19,6 +19,8 @@ declare module 'fastify' {
   }
   interface FastifyRequest {
     user: Pick<AppUser, 'id' | 'email' | 'name' | 'is_admin' | 'oidc_issuer'> | null;
+    /** The user's login on this device. */
+    sessionId: string | null;
     worker: Worker | null;
     /** Loaded by the sign-in route before it upgrades to a WebSocket. */
     account: Account | null;
@@ -120,6 +122,7 @@ export function requireUser(db: Database) {
     if (Date.now() - row.last_used_at.getTime() > 60_000) {
       await db.updateTable('session').set({ last_used_at: new Date() }).where('id', '=', row.session_id).execute();
     }
+    req.sessionId = row.session_id;
     req.user = { id: row.id, email: row.email, name: row.name, is_admin: row.is_admin, oidc_issuer: row.oidc_issuer };
   };
 }

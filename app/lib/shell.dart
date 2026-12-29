@@ -6,10 +6,13 @@ import 'bulk/selection.dart';
 import 'bulk/selection_bar.dart';
 import 'core/data.dart';
 import 'core/marketplaces.dart';
+import 'core/push.dart';
 import 'core/session.dart';
+import 'router.dart';
 import 'theme.dart';
 import 'widgets/page.dart';
 import 'widgets/poll.dart';
+import 'widgets/states.dart';
 import 'widgets/wordmark.dart';
 
 typedef Destination = ({String path, String label, IconData icon, IconData selectedIcon});
@@ -25,9 +28,16 @@ const _selling = <Destination>[
 const _bar = ['/home', '/items', _add, '/review'];
 const _add = '/items/new';
 
-List<Destination> _setup({required bool isAdmin, required bool dev}) => [
+List<Destination> _setup({required bool isAdmin, required bool dev, required bool phone}) => [
   (path: '/marketplaces', label: 'Marketplaces', icon: Icons.storefront_outlined, selectedIcon: Icons.storefront),
   (path: '/activity', label: 'Activity', icon: Icons.history, selectedIcon: Icons.history),
+  if (phone || isAdmin)
+    (
+      path: '/notifications',
+      label: 'Notifications',
+      icon: Icons.phonelink_ring_outlined,
+      selectedIcon: Icons.phonelink_ring,
+    ),
   if (isAdmin) (path: '/ai', label: 'AI features', icon: Icons.auto_awesome_outlined, selectedIcon: Icons.auto_awesome),
   if (isAdmin) (path: '/workers', label: 'Workers', icon: Icons.dns_outlined, selectedIcon: Icons.dns),
   if (isAdmin) (path: '/users', label: 'Users', icon: Icons.group_outlined, selectedIcon: Icons.group),
@@ -81,6 +91,16 @@ class _AppShellState extends ConsumerState<AppShell> {
       }
     });
 
+    // Keeps this phone's id fresh and opens what someone taps, whatever page is on.
+    ref.listen(pushProvider, (_, _) {});
+    ref.listen(receivedNoteProvider, (_, note) {
+      if (note == null) return;
+      showMessage(
+        context,
+        '${note.title}\n${note.body.split('\n').first}',
+        action: SnackBarAction(label: 'View', onPressed: () => openNote(ref.read(routerProvider).go, note)),
+      );
+    });
     final stats = ref.watch(statsProvider).value;
     // So their names are there once the first page is.
     ref.listen(marketsProvider, (_, _) {});
@@ -224,7 +244,12 @@ class _Sidebar extends ConsumerWidget {
               const Padding(padding: EdgeInsets.fromLTRB(10, 0, 10, 20), child: Wordmark()),
               for (final d in _selling) link(d),
               const Padding(padding: EdgeInsets.symmetric(horizontal: 12, vertical: 12), child: Divider()),
-              for (final d in _setup(isAdmin: user?.isAdmin ?? false, dev: ref.watch(devModeProvider))) link(d),
+              for (final d in _setup(
+                isAdmin: user?.isAdmin ?? false,
+                dev: ref.watch(devModeProvider),
+                phone: ref.watch(pushProvider).value?.options != null,
+              ))
+                link(d),
               const Spacer(),
               link((
                 path: '/account',
@@ -250,7 +275,11 @@ class MorePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(currentUserProvider);
-    final all = _setup(isAdmin: user?.isAdmin ?? false, dev: ref.watch(devModeProvider));
+    final all = _setup(
+      isAdmin: user?.isAdmin ?? false,
+      dev: ref.watch(devModeProvider),
+      phone: ref.watch(pushProvider).value?.options != null,
+    );
     final server = all.where((d) => _server.contains(d.path)).toList();
     Widget row(Destination d) => ListTile(
       leading: Icon(d.icon),

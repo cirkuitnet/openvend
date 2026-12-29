@@ -36,6 +36,10 @@ export class Sales {
   /** The newest first. */
   async list(page: { limit: number; offset: number }): Promise<ToHandOver[]> {
     const sales = await this.waiting().selectAll().orderBy('sold_at', 'desc').orderBy('id').limit(page.limit).offset(page.offset).execute();
+    return this.describe(sales);
+  }
+
+  async describe(sales: readonly SaleEvent[]): Promise<ToHandOver[]> {
     if (!sales.length) return [];
     const listingIds = sales.flatMap((s) => s.listing_id ?? []);
     const soldOn = listingIds.length ? await this.db.selectFrom('listing').select(['id', 'item_id']).where('id', 'in', listingIds).execute() : [];

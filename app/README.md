@@ -60,6 +60,9 @@ so no Mac is needed for that. Start it by hand under Actions. It reads these sec
 | `APP_STORE_CONNECT_KEY_ID` | Its key ID |
 | `APP_STORE_CONNECT_ISSUER_ID` | The issuer ID above the list of keys |
 
+For notifications the profile must allow Push Notifications, see
+[docs/notifications.md](../docs/notifications.md#iphones). Without that the build works, but gets none.
+
 The certificate and the profile last a year. To sign on your own Mac instead, put the build
 settings in `ios/Flutter/Signing.xcconfig` (ignored by git).
 
@@ -77,7 +80,7 @@ lib/
   core/        API access, server connection, session, providers (data.dart), formatting
   widgets/     shared pieces: price tag, status dot, forms, dialogs
   auth/        server address (phone app), first-run setup, login
-  items/  review/  alerts/
+  items/  review/  alerts/  notifications/
   admin/       marketplaces, activity, workers, users, your account
   router.dart  shell.dart  theme.dart
 ```

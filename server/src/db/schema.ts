@@ -1,4 +1,5 @@
 import type { PostingDetails } from '@openvend/contract';
+import type { AppOptions } from '../push/firebase.js';
 import type { ColumnType, Generated, Insertable, Selectable, Updateable } from 'kysely';
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
@@ -70,6 +71,29 @@ export interface SkuSettingsTable {
   prefix: string;
   automatic: boolean;
   updated_at: UpdatedAt;
+}
+
+/** At most one row. None: no notifications on phones. */
+export interface PushSettingsTable {
+  id: Generated<boolean>;
+  project_id: string;
+  /** The Firebase project's service account, sealed. */
+  key: Buffer;
+  android: Json<AppOptions>;
+  ios: Json<AppOptions>;
+  updated_at: UpdatedAt;
+}
+
+/** A phone that wants notifications, for as long as it is logged in. */
+export interface PushDeviceTable {
+  id: Generated<string>;
+  session_id: string;
+  /** Firebase's id of the installed app. */
+  fid: string | null;
+  platform: 'android' | 'ios';
+  sales: boolean;
+  problems: boolean;
+  created_at: CreatedAt;
 }
 
 /** At most one row, written on the first start. */
@@ -358,6 +382,8 @@ export interface DB {
   ai_settings: AiSettingsTable;
   sku_settings: SkuSettingsTable;
   server_mode: ServerModeTable;
+  push_settings: PushSettingsTable;
+  push_device: PushDeviceTable;
   session: SessionTable;
   item: ItemTable;
   tag: TagTable;
@@ -387,5 +413,7 @@ export type Worker = Selectable<WorkerTable>;
 export type SaleEvent = Selectable<SaleEventTable>;
 export type Alert = Selectable<AlertTable>;
 export type AppUser = Selectable<AppUserTable>;
+export type PushSettings = Selectable<PushSettingsTable>;
+export type PushDevice = Selectable<PushDeviceTable>;
 export type AiSettings = Selectable<AiSettingsTable>;
 export type LoginProvider = Selectable<LoginProviderTable>;

@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:openvend/admin/live_sign_in.dart';
@@ -301,6 +302,7 @@ extension PumpApp on WidgetTester {
 
     /// Where to start. The app itself opens Home.
     String at = '/items',
+    List<Override> overrides = const [],
   }) async {
     view
       ..physicalSize = size
@@ -315,6 +317,7 @@ extension PumpApp on WidgetTester {
         initialConnectionProvider.overrideWithValue(connection),
         if (loginWindow != null) loginWindowProvider.overrideWithValue(loginWindow),
         if (live != null) liveChannelProvider.overrideWithValue(live.open),
+        ...overrides,
       ],
     );
     await pumpWidget(UncontrolledProviderScope(container: container, child: const OpenVendApp()));

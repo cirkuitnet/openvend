@@ -24,6 +24,9 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<!-- Notifications go to Firebase's installation ids, as the server expects. -->
+	<key>FirebaseMessagingInstallationIdEnabled</key>
+	<true/>
 	<!-- Only the encryption that comes with iOS and HTTPS, so there are no export papers to file. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>

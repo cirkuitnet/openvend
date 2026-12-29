@@ -375,6 +375,11 @@ export class JobService {
       if (!mayBeUp(job) && (error.code === 'rate_limited' || error.message === NOT_WANTED)) return;
       // It shows up under "To fix" (inventory/to-fix.ts).
       await this.posting.failed(trx, job, error.message);
+    } else if (job.type === 'push') {
+      await raiseAlert(trx, {
+        kind: 'push_failed',
+        message: `OpenVend couldn't send a notification to a phone. ${error.message.replace(/\.?$/, '.')}`,
+      });
     } else if (job.type !== 'fetch_photo') {
       await raiseAlert(trx, {
         kind: 'job_failed',

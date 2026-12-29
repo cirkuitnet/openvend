@@ -49,11 +49,12 @@
 | `sale_event` | One sale: order and line id (unique per account, so reports are idempotent), quantity, price, date, source `api/worker/manual`, `awaiting_payment`, `applied_quantity` (what it took off the item, put back exactly if the sale is cancelled), and `handed_over_at` (null while the buyer still waits for it). No buyer data. |
 | `job` | Queue (below). |
 | `import_run` | Stats of each import. |
-| `alert` | Things a human should see: `auth_required`, `checkpoint`, `import_review`, `delist_failed`, `manual_delist`, `double_sale`, `unmatched_sale`, `sale_cancelled`, ... The hook for push notifications. |
+| `alert` | Things a human should see: `auth_required`, `checkpoint`, `import_review`, `delist_failed`, `manual_delist`, `double_sale`, `unmatched_sale`, `sale_cancelled`, ... Those that can't wait go to phones too. |
 | `worker` | Registered workers: hashed token, optional account scope, last seen. |
 | `ai_settings` | At most one row: provider, address, model, sealed API key and extra headers, and which AI features are on. No row means off. |
 | `sku_settings` | Prefix for SKUs, and whether new items get one by themselves (no row: yes, with `OV-`). |
 | `server_mode` | One row: whether this database belongs to a [dev instance](dev-mode.md). |
+| `push_settings`, `push_device` | The server's Firebase project (key sealed), and the phones that get [notifications](notifications.md). A phone belongs to its login session and goes with it. |
 | `app_user`, `session` | Household users; everyone shares one inventory. |
 
 ## The core loop
@@ -353,7 +354,8 @@ one title may have the model and the other the capacity, and an item missed here
 Fuzzy matches never link on their own, because a wrong link turns into a wrong delist.
 
 `server/src/inventory/matches.ts` puts together what the Review screen shows: listings under review, and
-the pairs of items from [Duplicates](#duplicates). A `fetch_photo` job stores the cover of a listing
+the pairs of items from [Duplicates](#duplicates). A `push` job sends one notification to one
+phone; it is queued in the same transaction as the sale or alert. A `fetch_photo` job stores the cover of a listing
 under review in `covers/` until someone decides. A worker can hand over first photos its browser had
 loaded (`POST /worker/jobs/:id/covers`), which saves those jobs. Its fingerprint is compared with every photo of the
 items for sale when someone opens the screen, because photos arrive later than titles, on either side.

@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/data.dart';
+import '../notifications/offer.dart';
 import '../theme.dart';
 import '../widgets/page.dart';
 import '../widgets/poll.dart';
@@ -61,6 +62,7 @@ class HomePage extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (lost) NoAnswer(onRetry: refresh) else if (accounts.isNotEmpty) SalesCheck(accounts),
+                if (!lost) const NotificationsOffer(),
                 const SectionTitle('To do'),
                 ToDo(connected: accounts.isNotEmpty, lost: lost),
                 ToHandOver(connected: accounts.isNotEmpty, lost: lost),

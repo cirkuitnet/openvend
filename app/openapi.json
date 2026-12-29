@@ -500,6 +500,13 @@
           "id"
         ]
       },
+      "PhonePlatform": {
+        "type": "string",
+        "enum": [
+          "android",
+          "ios"
+        ]
+      },
       "ItemPatch": {
         "type": "object",
         "properties": {
@@ -4222,6 +4229,104 @@
         "required": [
           "total",
           "sales"
+        ]
+      },
+      "FirebaseAppOptions": {
+        "type": "object",
+        "properties": {
+          "apiKey": {
+            "type": "string",
+            "minLength": 1
+          },
+          "appId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "messagingSenderId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "apiKey",
+          "appId",
+          "messagingSenderId",
+          "projectId"
+        ]
+      },
+      "PushDevice": {
+        "type": "object",
+        "properties": {
+          "fid": {
+            "type": "string"
+          },
+          "sales": {
+            "type": "boolean"
+          },
+          "problems": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sales",
+          "problems"
+        ]
+      },
+      "PushState": {
+        "type": "object",
+        "properties": {
+          "options": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FirebaseAppOptions"
+              }
+            ]
+          },
+          "device": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PushDevice"
+              }
+            ]
+          }
+        }
+      },
+      "PushPhone": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "$ref": "#/components/schemas/PhonePlatform"
+          },
+          "userName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "platform",
+          "userName"
+        ]
+      },
+      "PushSettings": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "phones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PushPhone"
+            }
+          }
+        },
+        "required": [
+          "projectId",
+          "phones"
         ]
       },
       "SamplesAdded": {
@@ -9203,6 +9308,208 @@
             "required": true
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/push": {
+      "get": {
+        "operationId": "getPush",
+        "tags": [
+          "push"
+        ],
+        "description": "Notifications on this phone. No `options`: they are off on this server. No `device`: they are off on this phone.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/PhonePlatform"
+            },
+            "in": "query",
+            "name": "platform",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushState"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/push/device": {
+      "put": {
+        "operationId": "setPushDevice",
+        "tags": [
+          "push"
+        ],
+        "description": "Send notifications to this phone until it logs out.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "fid": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "platform": {
+                    "$ref": "#/components/schemas/PhonePlatform"
+                  },
+                  "sales": {
+                    "type": "boolean"
+                  },
+                  "problems": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "fid",
+                  "platform",
+                  "sales",
+                  "problems"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removePushDevice",
+        "tags": [
+          "push"
+        ],
+        "description": "No more notifications on this phone.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/push/test": {
+      "post": {
+        "operationId": "testPush",
+        "tags": [
+          "push"
+        ],
+        "description": "Send this phone a notification now.",
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/push/settings": {
+      "get": {
+        "operationId": "getPushSettings",
+        "tags": [
+          "push"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushSettings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "setPushSettings",
+        "tags": [
+          "push"
+        ],
+        "description": "Connect a Firebase project with its private key: the text of the file from Project settings, Service accounts. Adds OpenVend's apps to the project if they aren't there.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 20000
+                  }
+                },
+                "required": [
+                  "key"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushSettings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removePush",
+        "tags": [
+          "push"
+        ],
+        "description": "Turn notifications off for everyone and forget the key.",
         "responses": {
           "200": {
             "description": "Default Response",

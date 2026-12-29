@@ -19,7 +19,7 @@ const FORGET_AT_ONCE = 1000;
  */
 export class Scheduler {
   private timer: NodeJS.Timeout | null = null;
-  private photosForgottenAt = 0;
+  private forgottenAt = 0;
 
   constructor(
     private readonly db: Database,
@@ -89,29 +89,30 @@ export class Scheduler {
         }
       }
     }
-    await this.forgetPhotoJobs(now);
+    await this.forgetSmallJobs(now);
     await this.db.deleteFrom('oauth_state').where('expires_at', '<', now).execute();
     await this.db.deleteFrom('session').where('expires_at', '<', now).execute();
     return { enqueued, reaped };
   }
 
-  /** There is a job for every photo, thousands of them. Once a day, those that are done and a week old go. */
-  private async forgetPhotoJobs(now: Date): Promise<void> {
-    if (now.getTime() - this.photosForgottenAt < DAY_MS) return;
+  /** There is a job for every photo and notification, thousands of them. Once a day, those that are done and a week old go. */
+  private async forgetSmallJobs(now: Date): Promise<void> {
+    if (now.getTime() - this.forgottenAt < DAY_MS) return;
     const { numDeletedRows } = await this.db
       .deleteFrom('job')
       .where('id', 'in', (eb) =>
         eb
           .selectFrom('job')
           .select('id')
-          .where('type', '=', 'fetch_photo')
-          .where('status', 'in', ['succeeded', 'cancelled'])
+          .where('type', 'in', ['fetch_photo', 'push'])
+          // A notification that failed raised an alert.
+          .where((w) => w.or([w('status', 'in', ['succeeded', 'cancelled']), w.and([w('status', '=', 'failed'), w('type', '=', 'push')])]))
           .where('updated_at', '<', new Date(now.getTime() - 7 * DAY_MS))
           .limit(FORGET_AT_ONCE),
       )
       .executeTakeFirstOrThrow();
     // More of them: the next tick goes on.
-    if (numDeletedRows < FORGET_AT_ONCE) this.photosForgottenAt = now.getTime();
+    if (numDeletedRows < FORGET_AT_ONCE) this.forgottenAt = now.getTime();
   }
 
   private async lastJobs(accountId: string): Promise<Record<string, Date | undefined>> {

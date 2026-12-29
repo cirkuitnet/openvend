@@ -42,6 +42,8 @@ import { EbayAdapter, ebayDescriptor } from './marketplaces/ebay/adapter.js';
 import { facebookDetails } from './marketplaces/facebook/details.js';
 import { facebookForm } from './marketplaces/facebook/listing.js';
 import { MarketplaceRegistry, facebookDescriptor } from './marketplaces/registry.js';
+import { PushBusyError, PushSetupError } from './push/firebase.js';
+import { PushService } from './push/service.js';
 import { accountRoutes } from './routes/accounts.js';
 import { aiRoutes } from './routes/ai.js';
 import { authRoutes } from './routes/auth.js';
@@ -58,6 +60,7 @@ import { saleRoutes } from './routes/sales.js';
 import { toFixRoutes } from './routes/to-fix.js';
 import { marketplaceRoutes } from './routes/marketplaces.js';
 import { oidcRoutes } from './routes/oidc.js';
+import { pushRoutes } from './routes/push.js';
 import { liveRoutes } from './routes/live.js';
 import { listingRoutes } from './routes/listings.js';
 import { skuRoutes } from './routes/skus.js';
@@ -86,6 +89,7 @@ export interface Services {
   signIns: SignInHub;
   loginProviders: LoginProviders;
   ai: AiService;
+  push: PushService;
   /** Token hash of the worker that runs beside this server, if any (see lib/bundled-worker.ts). */
   bundledWorkerHash: string | null;
   fetch: typeof fetch;
@@ -120,6 +124,7 @@ export function createServices(
   const renew = new RenewService(db, queue, registry);
   const jobs = new JobService(db, queue, registry, inventory, importer, posting, details, renew);
   const signIns = new SignInHub(db, jobs);
+  const sales = new Sales(db);
   return {
     config,
     db,
@@ -138,11 +143,12 @@ export function createServices(
     secondLook: new SecondLook(db, ai, matches, photos),
     bulk: new BulkService(db, registry, inventory, posting, renew),
     toFix: new ToFix(db, registry, posting, matches, renew),
-    sales: new Sales(db),
+    sales,
     ebay,
     signIns,
     loginProviders: new LoginProviders(db, sealer, fetchImpl),
     ai,
+    push: new PushService(db, sealer, registry, sales, fetchImpl),
     bundledWorkerHash,
     fetch: fetchImpl,
   };
@@ -167,6 +173,7 @@ export async function buildApp(services: Services): Promise<{
   app.setSerializerCompiler(serializerCompiler);
   app.decorate('sessionCookie', sessionCookie(config));
   app.decorateRequest('user', null);
+  app.decorateRequest('sessionId', null);
   app.decorateRequest('worker', null);
   app.decorateRequest('account', null);
 
@@ -205,6 +212,10 @@ export async function buildApp(services: Services): Promise<{
       req.log.warn({ reason: err.message }, 'AI request failed');
       // Not 502: Cloudflare puts its own error page in place of those.
       return reply.code(424).send({ error: 'ai', message: err.message });
+    }
+    if (err instanceof PushSetupError || err instanceof PushBusyError) {
+      req.log.warn({ reason: err.message }, 'Firebase request failed');
+      return reply.code(424).send({ error: 'push', message: err.message });
     }
     const pgCode = err.code;
     if (pgCode === '23505') return reply.code(409).send({ error: 'conflict', message: 'Already exists' });
@@ -281,6 +292,7 @@ export async function buildApp(services: Services): Promise<{
   await app.register(bulkRoutes(services), { prefix: '/api' });
   await app.register(toFixRoutes(services), { prefix: '/api' });
   await app.register(saleRoutes(services), { prefix: '/api' });
+  await app.register(pushRoutes(services), { prefix: '/api' });
   if (config.dev) await app.register(devRoutes(services), { prefix: '/api' });
 
   const runner = new ServerJobRunner(
@@ -288,6 +300,7 @@ export async function buildApp(services: Services): Promise<{
     services.jobs,
     services.registry,
     services.photos,
+    services.push,
     app.log,
     config.JOB_CONCURRENCY,
   );

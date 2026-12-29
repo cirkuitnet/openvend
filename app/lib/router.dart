@@ -19,6 +19,7 @@ import 'home/home_page.dart';
 import 'items/item_form_page.dart';
 import 'items/item_page.dart';
 import 'items/items_page.dart';
+import 'notifications/notifications_page.dart';
 import 'review/review_page.dart';
 import 'shell.dart';
 
@@ -108,6 +109,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           tab('/activity', const ActivityPage()),
           tab('/ai', const AiPage()),
+          tab('/notifications', const NotificationsPage()),
           tab('/workers', const WorkersPage()),
           tab('/users', const UsersPage()),
           tab('/test-data', const TestDataPage()),
