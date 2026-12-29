@@ -184,6 +184,7 @@ typedef ItemFilters = ({
   int? maxDays,
   ItemMissing? missing,
   bool pending,
+  bool renewable,
 });
 
 const ItemFilters noFilters = (
@@ -194,6 +195,19 @@ const ItemFilters noFilters = (
   maxDays: null,
   missing: null,
   pending: false,
+  renewable: false,
+);
+
+/// Only what can be renewed now.
+const ItemFilters toRenew = (
+  minPriceCents: null,
+  maxPriceCents: null,
+  marketplace: null,
+  minDays: null,
+  maxDays: null,
+  missing: null,
+  pending: false,
+  renewable: true,
 );
 
 /// What the items page shows. With [toFix], only what needs a hand before it can go up.
@@ -211,6 +225,7 @@ extension ItemsQueryX on ItemsQuery {
     maxDays: filters.maxDays,
     missing: filters.missing,
     pending: filters.pending ? 'true' : null,
+    renewable: filters.renewable ? 'true' : null,
   );
 }
 
@@ -257,8 +272,9 @@ class ItemsQueryNotifier extends Notifier<ItemsQuery> {
   void startToFix() => state = _clean(toFix: true);
   void startAll() => state = _clean();
   void startSold() => state = _clean(status: ItemStatus.sold);
-  ItemsQuery _clean({ItemStatus? status, bool toFix = false}) =>
-      (status: status, toFix: toFix, text: '', tag: null, filters: noFilters, sort: null);
+  void startToRenew() => state = _clean(status: ItemStatus.active, filters: toRenew);
+  ItemsQuery _clean({ItemStatus? status, bool toFix = false, ItemFilters filters = noFilters}) =>
+      (status: status, toFix: toFix, text: '', tag: null, filters: filters, sort: null);
   void showToFix() => _set(toFix: true, tag: state.tag, sort: state.sort);
   void setText(String text) => _set(status: state.status, text: text, tag: state.tag, sort: state.sort);
   void setTag(String? tag) => _set(status: state.status, tag: tag, sort: state.sort);
@@ -287,6 +303,7 @@ class ItemsQueryNotifier extends Notifier<ItemsQuery> {
       maxDays: r.maxDays,
       missing: r.missing,
       pending: false,
+      renewable: false,
     ),
     sort: r.sort,
   );
@@ -315,6 +332,7 @@ class ToFixNotifier extends PagedNotifier<ToFixPage> {
           maxDays: q.maxDays,
           missing: q.missing,
           pending: q.pending,
+          renewable: q.renewable,
           sort: query.sort,
           offset: offset,
           limit: limit,

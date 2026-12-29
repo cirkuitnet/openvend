@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../bulk/renew.dart';
 import '../core/api.dart';
 import '../core/data.dart';
 import '../core/format.dart';
@@ -126,6 +127,7 @@ class ActiveFilters extends ConsumerWidget {
               maxDays: f.maxDays,
               missing: f.missing,
               pending: f.pending,
+              renewable: f.renewable,
             ),
           ),
         if (f.marketplace case final marketplace?)
@@ -137,6 +139,7 @@ class ActiveFilters extends ConsumerWidget {
             maxDays: f.maxDays,
             missing: f.missing,
             pending: f.pending,
+            renewable: f.renewable,
           )),
         if (f.minDays != null || f.maxDays != null)
           chip('For sale ${_ageLabel(f.minDays, f.maxDays).toLowerCase()}', (
@@ -147,6 +150,7 @@ class ActiveFilters extends ConsumerWidget {
             maxDays: null,
             missing: f.missing,
             pending: f.pending,
+            renewable: f.renewable,
           )),
         if (f.missing case final missing?)
           chip(_missingLabel(missing), (
@@ -157,6 +161,7 @@ class ActiveFilters extends ConsumerWidget {
             maxDays: f.maxDays,
             missing: null,
             pending: f.pending,
+            renewable: f.renewable,
           )),
         if (f.pending)
           chip('Pending', (
@@ -167,6 +172,18 @@ class ActiveFilters extends ConsumerWidget {
             maxDays: f.maxDays,
             missing: f.missing,
             pending: false,
+            renewable: f.renewable,
+          )),
+        if (f.renewable)
+          chip('Ready to renew', (
+            minPriceCents: f.minPriceCents,
+            maxPriceCents: f.maxPriceCents,
+            marketplace: f.marketplace,
+            minDays: f.minDays,
+            maxDays: f.maxDays,
+            missing: f.missing,
+            pending: f.pending,
+            renewable: false,
           )),
         TextButton(
           onPressed: () => notifier.narrow(filters: noFilters, tag: null, sort: null),
@@ -196,6 +213,7 @@ class _FiltersDialogState extends ConsumerState<_FiltersDialog> {
   late (int?, int?) _age = (_before.minDays, _before.maxDays);
   late ItemMissing? _missing = _before.missing;
   late bool _pending = _before.pending;
+  late bool _renewable = _before.renewable;
 
   @override
   void dispose() {
@@ -239,6 +257,7 @@ class _FiltersDialogState extends ConsumerState<_FiltersDialog> {
                 maxDays: _age.$2,
                 missing: _missing,
                 pending: _pending,
+                renewable: _renewable,
               ),
               tag: _tag,
               sort: _sort,
@@ -350,6 +369,13 @@ class _FiltersDialogState extends ConsumerState<_FiltersDialog> {
           value: _pending,
           onChanged: (v) => setState(() => _pending = v),
         ),
+        if (_renewable || ref.watch(renewsByHandProvider))
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const TipTitle('Only ready to renew', 'Old enough to move back up. Select some, then choose Renew.'),
+            value: _renewable,
+            onChanged: (v) => setState(() => _renewable = v),
+          ),
       ],
     );
   }

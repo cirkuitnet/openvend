@@ -180,6 +180,7 @@ Map<String, Object?> statsJson([Map<String, Object?> changes = const {}]) => {
   'openAlerts': 0,
   'itemsToFix': 0,
   'salesToHandOver': 0,
+  'itemsToRenew': 0,
   'listingsToRenew': 0,
   ...changes,
 };

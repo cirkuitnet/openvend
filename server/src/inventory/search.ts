@@ -2,6 +2,7 @@ import { type SqlBool, sql } from 'kysely';
 import { z } from 'zod';
 import type { Database } from '../db/index.js';
 import { ItemStatusDto, TagName } from '../http/dto.js';
+import type { RenewService } from './renew.js';
 
 export const ItemMissing = z.enum(['photos', 'price', 'description', 'sku', 'better_photos']).meta({ id: 'ItemMissing' });
 export const ItemSort = z.enum(['newest', 'oldest', 'price_low', 'price_high']).meta({ id: 'ItemSort' });
@@ -28,6 +29,7 @@ export const ItemQuery = ItemFilter.extend({
   status: ItemStatusDto.optional(),
   tag: TagName.optional(),
   pending: z.stringbool().optional().describe('Only items with a listing that is marked pending.'),
+  renewable: z.stringbool().optional().describe('Only items with a listing that can be renewed now and neither waits for that nor renews by itself.'),
 });
 export type ItemQuery = z.infer<typeof ItemQuery>;
 
@@ -103,14 +105,16 @@ export function findItems(db: Database, f: ItemFilter, alike = false) {
 }
 
 /** What someone sees for a search: the items that match, or when nothing does, those spelled alike. */
-export async function matching(db: Database, query: ItemQuery, among?: readonly string[]) {
-  const { status, tag, pending, ...filter } = query;
+export async function matching({ db, renew }: { db: Database; renew: RenewService }, query: ItemQuery, among?: readonly string[]) {
+  const { status, tag, pending, renewable, ...filter } = query;
+  const ready = renewable ? await renew.readyItems() : null;
   const find = async (alike: boolean) => {
     let items = findItems(db, filter, alike);
     if (status) items = items.where('item.status', '=', status);
     if (pending) {
       items = items.where(sql<SqlBool>`EXISTS (SELECT 1 FROM listing l WHERE l.item_id = item.id AND l.status = 'active' AND l.pending)`);
     }
+    if (ready) items = items.where(sql<SqlBool>`item.id = ANY(${ready}::uuid[])`);
     if (tag) {
       const tagged = db.selectFrom('item_tag').innerJoin('tag', 'tag.id', 'item_tag.tag_id').select('item_tag.item_id');
       items = items.where('item.id', 'in', tagged.where(sql`lower(tag.name)`, '=', sql`lower(${tag})`));

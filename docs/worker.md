@@ -113,7 +113,8 @@ stand-in for Facebook. Clicking may draw more attention to an account than readi
 
 Facebook lets you renew a listing after a while, which moves it back up. It keeps its views and saves.
 OpenVend can click **Renew** for you: select items and choose **Renew**, or use the menu of a listing on
-the item's page.
+the item's page. **Renew listings** on Home shows the ones that are ready. So does the filter **Only ready
+to renew** under Items.
 
 To have it done by itself, choose how many a day under **Marketplaces → Settings → Renew old listings**.
 It is off by default.

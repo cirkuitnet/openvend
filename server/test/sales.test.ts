@@ -129,23 +129,33 @@ it('shows a sale nobody has linked yet by its listing', async () => {
   expect(await waiting()).toMatchObject([{ itemId: null, title: 'Lamp on sale', priceCents: 2400 }]);
 });
 
-it('counts and renews what is old enough, within the day', async () => {
+it('counts what is ready to renew, and finds the same items', async () => {
   await seedWorker(s, ['renew_listings']);
   const set = (settings: object) => t.db.updateTable('marketplace_account').set({ settings: JSON.stringify(settings) }).where('id', '=', facebook).execute();
-  const due = async () => (await call('GET', '/stats')).listingsToRenew;
-  for (let i = 0; i < 4; i++) await listing(await item(), facebook, 'facebook', `F${i}`, { listed_at: new Date(Date.now() - (20 + i) * DAY) });
-  await listing(await item(), facebook, 'facebook', 'new', { listed_at: new Date() });
-  expect(await due()).toBe(4);
+  const toDo = async () => (await call('GET', '/stats')).itemsToRenew;
+  const found = async () => (await call('GET', '/items?renewable=true')).items.map((i: { title: string }) => i.title).sort();
+  const old = (days: number) => ({ listed_at: new Date(Date.now() - days * DAY) });
+  for (let i = 0; i < 4; i++) await listing(await item({ title: `Old ${i}` }), facebook, 'facebook', `F${i}`, old(20 + i));
+  await listing(await item({ title: 'New' }), facebook, 'facebook', 'new', old(0));
+  await listing(await item({ title: 'On eBay' }), ebay, 'ebay', 'E1', old(90));
   // Asked for, then sold: takes none of the day's room.
-  await listing(await item(), facebook, 'facebook', 'gone', { status: 'sold', renew_requested_at: new Date() });
-  await set({ autoRenew: true });
-  expect(await due()).toBe(0);
+  await listing(await item({ title: 'Gone' }), facebook, 'facebook', 'gone', { status: 'sold', renew_requested_at: new Date() });
   await set({ renewsPerDay: 3 });
-  expect(await due()).toBe(3);
-  expect(await call('POST', '/renewals/due')).toEqual({ listings: 3 });
-  expect(await due()).toBe(0);
-  const waits = await t.db.selectFrom('listing').select('external_id').where('renew_requested_at', 'is not', null).where('status', '=', 'active').orderBy('external_id').execute();
-  expect(waits.map((l) => l.external_id)).toEqual(['F1', 'F2', 'F3']);
+  expect(await found()).toEqual(['Old 0', 'Old 1', 'Old 2', 'Old 3']);
+  expect(await toDo()).toBe(4);
+
+  // All of what the filter shows, minus one, as in "Select all".
+  const except = [(await t.db.selectFrom('item').select('id').where('title', '=', 'Old 0').executeTakeFirstOrThrow()).id];
+  expect(await call('POST', '/items/bulk/renew', { selection: { query: { renewable: 'true' }, except } })).toEqual({ listings: 3 });
+  // What waits is out of the list, and three are enough for one day.
+  expect(await found()).toEqual(['Old 0']);
+  expect(await toDo()).toBe(0);
+  await set({ renewsPerDay: 4 });
+  expect(await toDo()).toBe(1);
+  // Nobody has to ask where it happens by itself.
+  await set({ autoRenew: true });
+  expect(await toDo()).toBe(0);
+  expect(await found()).toEqual([]);
 });
 
 const soldOnFacebook = async (externalId: string, source: 'worker' | 'api' = 'worker') =>

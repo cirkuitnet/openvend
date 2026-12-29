@@ -94,7 +94,7 @@ export class BulkService {
    * aren't the items someone saw when they chose all of them.
    */
   private async found(query: ItemQuery, similar: boolean): Promise<{ id: string }[]> {
-    const now = await matching(this.db, query);
+    const now = await matching({ db: this.db, renew: this.renewals }, query);
     return now.similar === similar ? now.items.select('item.id').execute() : [];
   }
 

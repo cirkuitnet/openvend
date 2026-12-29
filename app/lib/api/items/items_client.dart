@@ -60,6 +60,9 @@ class ItemsClient {
     /// Only items with a listing that is marked pending.
     String? pending,
 
+    /// Only items with a listing that can be renewed now and neither waits for that nor renews by itself.
+    String? renewable,
+
     /// Default: the best match for `q`, or else the newest.
     models.ItemSort? sort,
   }) async {
@@ -86,6 +89,7 @@ class ItemsClient {
         if (status != null) "status": status.toJson(),
         if (tag != null) "tag": tag,
         if (pending != null) "pending": pending,
+        if (renewable != null) "renewable": renewable,
         if (sort != null) "sort": sort.toJson(),
       },
       cancelToken: cancelToken,

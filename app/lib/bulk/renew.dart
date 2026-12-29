@@ -14,6 +14,11 @@ final canRenewProvider = Provider.autoDispose<bool>(
   (ref) => ref.watch(accountsProvider).value?.any((a) => a.renew != null) ?? false,
 );
 
+/// Whether any of them leaves that to a person.
+final renewsByHandProvider = Provider.autoDispose<bool>(
+  (ref) => ref.watch(accountsProvider).value?.any((a) => a.renew?.automatic == false) ?? false,
+);
+
 /// Puts the selected listings in line to be renewed, after saying once how many that are.
 Future<void> renewSelected(BuildContext context) => attempt(context, () async {
   final container = ProviderScope.containerOf(context);

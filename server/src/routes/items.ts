@@ -160,7 +160,7 @@ export const itemRoutes =
       },
       async (req) => {
         const { sort, limit, offset, ...filter } = req.query;
-        const { items, total, similar } = await matching(db, filter);
+        const { items, total, similar } = await matching(s, filter);
         const rows = await items.select(SUMMARY_COLUMNS).orderBy(itemOrder(sort, filter.q)).limit(limit).offset(offset).execute();
         const ids = rows.map((r) => r.id);
         const [covers, listings, tags] = ids.length
@@ -555,14 +555,16 @@ export const itemRoutes =
               itemsToFix: z.number().int(),
               /** Sold, and not with the buyer yet. */
               salesToHandOver: z.number().int(),
-              /** Listings that can be renewed today, where that doesn't happen by itself. */
+              /** Items with a listing to renew, where that doesn't happen by itself. 0 once the day's limit is used up. */
+              itemsToRenew: z.number().int(),
+              /** Always 0: older apps renewed all of these with one tap. */
               listingsToRenew: z.number().int(),
             }).meta({ id: 'Stats' }),
           },
         },
       },
       async () => {
-        const [byStatus, toDecide, pending, alerts, itemsToFix, salesToHandOver, listingsToRenew] = await Promise.all([
+        const [byStatus, toDecide, pending, alerts, itemsToFix, salesToHandOver, itemsToRenew] = await Promise.all([
           db.selectFrom('item').select(['status', sql<string>`count(*)`.as('n')]).groupBy('status').execute(),
           s.matches.counts(),
           db
@@ -573,7 +575,7 @@ export const itemRoutes =
           db.selectFrom('alert').select(sql<string>`count(*)`.as('n')).where('resolved_at', 'is', null).where(STILL_AN_ALERT).executeTakeFirstOrThrow(),
           s.toFix.count(),
           s.sales.count(),
-          s.renew.countDue(),
+          s.renew.countToDo(),
         ]);
         return {
           itemsByStatus: Object.fromEntries(byStatus.map((r) => [r.status, Number(r.n)])),
@@ -583,7 +585,8 @@ export const itemRoutes =
           openAlerts: Number(alerts.n),
           itemsToFix,
           salesToHandOver,
-          listingsToRenew,
+          itemsToRenew,
+          listingsToRenew: 0,
         };
       },
     );

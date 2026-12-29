@@ -92,9 +92,8 @@ export class RenewService {
 
   /** Put the listings of these items in line, where they are old enough. */
   async request(itemIds: string[], listingIds?: string[]): Promise<{ listings: number }> {
-    const accounts = await this.db.selectFrom('marketplace_account').selectAll().where('status', '=', 'connected').execute();
     let listings = 0;
-    for (const account of accounts) {
+    for (const account of await this.connected()) {
       const rules = await this.rules(account);
       if (!rules) continue;
       const r = await this.db
@@ -112,13 +111,30 @@ export class RenewService {
     return { listings };
   }
 
-  /** Accounts where someone has to ask for it, with what is left of the day's limit. */
-  private async byHand() {
-    const accounts = await this.db.selectFrom('marketplace_account').selectAll().where('status', '=', 'connected').execute();
-    const found = [];
-    for (const account of accounts) {
+  /** Items with a listing a person could ask to have renewed now: not where that happens by itself. */
+  async readyItems(): Promise<string[]> {
+    return (await this.ready()).items;
+  }
+
+  /** How many those are. 0 once the accounts have all they renew in a day: nothing is left to do then. */
+  async countToDo(): Promise<number> {
+    const { items, room } = await this.ready();
+    return room ? items.length : 0;
+  }
+
+  private async ready(): Promise<{ items: string[]; room: boolean }> {
+    const items = new Set<string>();
+    let room = false;
+    for (const account of await this.connected()) {
       const rules = await this.rules(account);
       if (!rules || rules.automatic) continue;
+      const due = await this.up(this.db, account.id)
+        .where('listing.renew_requested_at', 'is', null)
+        .where(sql<SqlBool>`${renewableAt(rules)} <= now()`)
+        .select('item.id')
+        .execute();
+      if (!due.length) continue;
+      for (const { id } of due) items.add(id);
       const { used } = await this.db
         .selectFrom('listing')
         .select(sql<number>`count(*)::int`.as('used'))
@@ -131,37 +147,13 @@ export class RenewService {
           ]),
         )
         .executeTakeFirstOrThrow();
-      const due = this.up(this.db, account.id)
-        .select('listing.id')
-        .where('listing.renew_requested_at', 'is', null)
-        .where(sql<SqlBool>`${renewableAt(rules)} <= now()`)
-        .orderBy(renewableAt(rules))
-        .orderBy('listing.id')
-        .limit(Math.max(0, rules.perDay - used));
-      found.push(due);
+      room ||= used < rules.perDay;
     }
-    return found;
+    return { items: [...items], room };
   }
 
-  /** How many listings someone could have renewed today. */
-  async countDue(): Promise<number> {
-    let n = 0;
-    for (const due of await this.byHand()) n += (await due.execute()).length;
-    return n;
-  }
-
-  /** Put those in line. */
-  async requestDue(): Promise<number> {
-    let n = 0;
-    for (const due of await this.byHand()) {
-      const r = await this.db
-        .updateTable('listing')
-        .set({ renew_requested_at: new Date(), renew_error: null, updated_at: new Date() })
-        .where('id', 'in', due)
-        .executeTakeFirst();
-      n += Number(r.numUpdatedRows);
-    }
-    return n;
+  private connected(): Promise<Account[]> {
+    return this.db.selectFrom('marketplace_account').selectAll().where('status', '=', 'connected').execute();
   }
 
   /** What to renew now, within what is left of the day's limit. Null: nothing. */
@@ -180,6 +172,8 @@ export class RenewService {
     const wanted = await due
       .where('listing.renew_requested_at', 'is not', null)
       .orderBy('listing.renew_requested_at')
+      // Many asked for at once: the oldest first.
+      .orderBy(renewableAt(rules))
       .orderBy('listing.id')
       .limit(max)
       .execute();

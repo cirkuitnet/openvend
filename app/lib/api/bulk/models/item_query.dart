@@ -24,6 +24,9 @@ class ItemQuery {
 
     /// Only items with a listing that is marked pending.
     this.pending,
+
+    /// Only items with a listing that can be renewed now and neither waits for that nor renews by itself.
+    this.renewable,
     this.additionalProperties = const {},
   });
 
@@ -38,6 +41,7 @@ class ItemQuery {
     status: json.containsKey("status") ? ItemStatus.fromJson(json["status"]) : null,
     tag: json.containsKey("tag") ? json["tag"] as String : null,
     pending: json.containsKey("pending") ? json["pending"] as String : null,
+    renewable: json.containsKey("renewable") ? json["renewable"] as String : null,
     additionalProperties: {
       for (final entry in json.entries)
         if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -69,6 +73,9 @@ class ItemQuery {
   /// Only items with a listing that is marked pending.
   final String? pending;
 
+  /// Only items with a listing that can be renewed now and neither waits for that nor renews by itself.
+  final String? renewable;
+
   static const _knownKeys = <String>{
     "q",
     "minPriceCents",
@@ -80,6 +87,7 @@ class ItemQuery {
     "status",
     "tag",
     "pending",
+    "renewable",
   };
 
   final Map<String, Object?> additionalProperties;
@@ -97,5 +105,6 @@ class ItemQuery {
     if (this.status != null) "status": this.status?.toJson(),
     if (this.tag != null) "tag": this.tag,
     if (this.pending != null) "pending": this.pending,
+    if (this.renewable != null) "renewable": this.renewable,
   };
 }

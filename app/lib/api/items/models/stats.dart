@@ -9,6 +9,7 @@ class Stats {
     required this.openAlerts,
     required this.itemsToFix,
     required this.salesToHandOver,
+    required this.itemsToRenew,
     required this.listingsToRenew,
     this.additionalProperties = const {},
   });
@@ -21,6 +22,7 @@ class Stats {
     openAlerts: json["openAlerts"] as int,
     itemsToFix: json["itemsToFix"] as int,
     salesToHandOver: json["salesToHandOver"] as int,
+    itemsToRenew: json["itemsToRenew"] as int,
     listingsToRenew: json["listingsToRenew"] as int,
     additionalProperties: {
       for (final entry in json.entries)
@@ -42,6 +44,8 @@ class Stats {
 
   final int salesToHandOver;
 
+  final int itemsToRenew;
+
   final int listingsToRenew;
 
   static const _knownKeys = <String>{
@@ -52,6 +56,7 @@ class Stats {
     "openAlerts",
     "itemsToFix",
     "salesToHandOver",
+    "itemsToRenew",
     "listingsToRenew",
   };
 
@@ -67,6 +72,7 @@ class Stats {
     "openAlerts": this.openAlerts,
     "itemsToFix": this.itemsToFix,
     "salesToHandOver": this.salesToHandOver,
+    "itemsToRenew": this.itemsToRenew,
     "listingsToRenew": this.listingsToRenew,
   };
 }

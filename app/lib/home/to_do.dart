@@ -3,12 +3,9 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../alerts/alert_kinds.dart';
-import '../core/api.dart';
 import '../core/data.dart';
-import '../core/format.dart' hide count;
 import '../core/format.dart' as format show count;
 import '../theme.dart';
-import '../widgets/dialogs.dart';
 import '../widgets/page.dart';
 import '../widgets/states.dart';
 
@@ -30,22 +27,6 @@ class ToDo extends ConsumerWidget {
 
   /// The server didn't answer the last time, so nothing here is certain.
   final bool lost;
-
-  Future<void> _renew(BuildContext context, int listings) async {
-    final container = ProviderScope.containerOf(context);
-    final ok = await confirm(
-      context,
-      title: 'Renew ${plural(listings, 'listing')}?',
-      message: 'This moves them back up, a few at a time.',
-      action: 'Renew',
-    );
-    if (!ok || !context.mounted) return;
-    await attempt(context, () async {
-      final done = await container.read(apiProvider).listings.renewDue();
-      refreshInventory(container.invalidate);
-      if (context.mounted) showMessage(context, '${plural(done.listings, 'listing')} in line to be renewed.');
-    });
-  }
 
   Widget _waitFor(AsyncValue<Object?> value, VoidCallback retry) => lost
       // Said above, with a way to try again.
@@ -120,13 +101,16 @@ class ToDo extends ConsumerWidget {
           count: review,
           onTap: () => context.go('/review'),
         ),
-      if (counts.listingsToRenew > 0)
+      if (counts.itemsToRenew > 0)
         _Row(
           icon: Icons.autorenew,
           colors: gray,
           title: 'Renew listings',
-          count: counts.listingsToRenew,
-          onTap: () => _renew(context, counts.listingsToRenew),
+          count: counts.itemsToRenew,
+          onTap: () {
+            ref.read(itemsQueryProvider.notifier).startToRenew();
+            context.go('/items');
+          },
         ),
     ];
     return RowsCard(

@@ -142,7 +142,6 @@ export 'listings/listings_client.dart';
 export 'listings/models/created_item.dart';
 export 'listings/models/link_listing_request.dart';
 export 'listings/models/listing_page.dart';
-export 'listings/models/renew_due_result.dart';
 export 'listings/models/review_candidate.dart';
 export 'listings/models/review_entry.dart';
 export 'marketplaces/marketplaces_client.dart';

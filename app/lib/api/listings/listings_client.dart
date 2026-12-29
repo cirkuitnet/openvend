@@ -10,7 +10,6 @@ import '../items/models/listing_status.dart' as models show ListingStatus;
 import 'models/created_item.dart' as models show CreatedItem;
 import 'models/link_listing_request.dart' as models show LinkListingRequest;
 import 'models/listing_page.dart' as models show ListingPage;
-import 'models/renew_due_result.dart' as models show RenewDueResult;
 import 'models/review_entry.dart' as models show ReviewEntry;
 
 class ListingsClient {
@@ -185,26 +184,5 @@ class ListingsClient {
       cancelToken: cancelToken,
     );
     return models.Listing.fromJson(response.data as Map<String, Object?>);
-  }
-
-  /// Put the listings that are old enough in line to be renewed, on accounts that do not renew by themselves, as many as each account's daily limit has room for. The oldest first.
-  Future<models.RenewDueResult> renewDue({
-    Map<String, Object?> extra = const {},
-    CancelToken? cancelToken,
-    Options? options,
-  }) async {
-    final _options = (options ?? Options()).copyWith(
-      method: "POST",
-      responseType: ResponseType.json,
-      extra: {...?options?.extra, ...extra},
-      headers: {...?options?.headers, 'Accept': "application/json"},
-      validateStatus: (status) => status != null && (status == 200),
-    );
-    final response = await _transport.request<dynamic>(
-      "/api/renewals/due",
-      options: _options,
-      cancelToken: cancelToken,
-    );
-    return models.RenewDueResult.fromJson(response.data as Map<String, Object?>);
   }
 }

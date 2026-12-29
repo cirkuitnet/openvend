@@ -6,6 +6,7 @@ import type { Account, Item } from '../db/schema.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import type { Matches } from './matches.js';
 import type { ChoiceState, PostingService } from './posting.js';
+import type { RenewService } from './renew.js';
 import { type ItemQuery, type ItemSort, itemOrder, matching } from './search.js';
 
 export const FIX_KINDS = [
@@ -50,6 +51,7 @@ export class ToFix {
     private readonly registry: MarketplaceRegistry,
     private readonly posting: PostingService,
     matches: Matches,
+    private readonly renew: RenewService,
   ) {
     this.found = new Remembered(db, () => this.look(), matches.compared);
   }
@@ -104,7 +106,7 @@ export class ToFix {
 
   async page(query: ItemQuery, sort: ItemSort | undefined, limit: number, offset: number) {
     const problems = await this.found.get();
-    const { items, total } = await matching(this.db, query, [...problems.keys()]);
+    const { items, total } = await matching({ db: this.db, renew: this.renew }, query, [...problems.keys()]);
     const rows: Item[] = await items.selectAll('item').orderBy(itemOrder(sort, query.q)).limit(limit).offset(offset).execute();
     return {
       total,

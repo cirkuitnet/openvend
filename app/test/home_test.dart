@@ -84,24 +84,30 @@ void main() {
   });
 
   testWidgets('counts what to do, and leads there', (t) async {
-    server
-      ..on(
-        'GET /api/stats',
-        statsJson({'itemsToFix': 3, 'listingsNeedingReview': 4, 'possibleDuplicates': 1, 'listingsToRenew': 12}),
-      )
-      ..on('POST /api/renewals/due', {'listings': 12});
+    server.on(
+      'GET /api/stats',
+      statsJson({'itemsToFix': 3, 'listingsNeedingReview': 4, 'possibleDuplicates': 1, 'itemsToRenew': 12}),
+    );
     await home(t);
     expect(find.text('All caught up'), findsNothing);
     expect(
       find.descendant(of: find.widgetWithText(ListTile, 'Review listings'), matching: find.text('5')),
       findsOneWidget,
     );
-    await tap(t, find.text('Renew listings'));
-    expect(find.text('Renew 12 listings?'), findsOneWidget);
-    await tap(t, find.text('Renew'));
-    expect(server.calls.where((c) => c.path == '/api/renewals/due'), hasLength(1));
     await tap(t, find.text('Fix items'));
     expect(server.calls.map((c) => c.path), contains('/api/items/to-fix'));
+  });
+
+  testWidgets('shows what can be renewed instead of renewing it', (t) async {
+    server.on('GET /api/stats', statsJson({'itemsToRenew': 12}));
+    await home(t);
+    await tap(t, find.text('Renew listings'));
+    expect(find.widgetWithText(InputChip, 'Ready to renew'), findsOneWidget);
+    expect(
+      server.calls.lastWhere((c) => c.path == '/api/items').queryParameters,
+      allOf(containsPair('renewable', 'true'), containsPair('status', 'active')),
+    );
+    expect(server.calls.where((c) => c.method != 'GET'), isEmpty);
   });
 
   testWidgets("doesn't say all is well when it can't tell", (t) async {

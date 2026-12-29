@@ -76,19 +76,4 @@ export const saleRoutes =
         return { ok: true as const };
       },
     );
-
-    app.post(
-      '/renewals/due',
-      {
-        schema: {
-          operationId: 'renewDue',
-          tags: ['listings'],
-          description:
-            'Put the listings that are old enough in line to be renewed, on accounts that do not renew by themselves, ' +
-            "as many as each account's daily limit has room for. The oldest first.",
-          response: { 200: z.object({ listings: z.number().int() }).meta({ id: 'RenewDueResult' }) },
-        },
-      },
-      async () => ({ listings: await s.renew.requestDue() }),
-    );
   };

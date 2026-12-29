@@ -232,6 +232,35 @@ void main() {
       expect(asked(), isNot(contains('pending')));
     });
 
+    testWidgets('show what is ready to renew, where a marketplace has that', (t) async {
+      Future<void> filters() async {
+        await t.tap(find.byTooltip('Filters'));
+        await t.pumpAndSettle();
+      }
+
+      await t.pumpApp(server);
+      await filters();
+      expect(find.text('Only pending'), findsOneWidget);
+      expect(find.text('Only ready to renew'), findsNothing);
+
+      server.on('GET /api/accounts', [
+        accountJson({
+          'renew': {'automatic': false, 'perDay': 50, 'waiting': 0},
+        }),
+      ]);
+      await t.pumpApp(server);
+      await filters();
+      await t.ensureVisible(find.text('Only ready to renew'));
+      await t.tap(find.text('Only ready to renew'));
+      await t.tap(find.text('Show items'));
+      await t.pumpAndSettle();
+      Map<String, Object?> asked() => server.calls.lastWhere((c) => c.path == '/api/items').queryParameters;
+      expect(asked(), containsPair('renewable', 'true'));
+      await t.tap(find.byTooltip('Remove filter'));
+      await t.pumpAndSettle();
+      expect(asked(), isNot(contains('renewable')));
+    });
+
     testWidgets('can be renamed, and the list keeps showing the renamed one', (t) async {
       await t.pumpApp(server);
       await t.tap(find.byTooltip('Filters'));

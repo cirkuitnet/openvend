@@ -137,7 +137,7 @@ export function createServices(
     matches,
     secondLook: new SecondLook(db, ai, matches, photos),
     bulk: new BulkService(db, registry, inventory, posting, renew),
-    toFix: new ToFix(db, registry, posting, matches),
+    toFix: new ToFix(db, registry, posting, matches, renew),
     sales: new Sales(db),
     ebay,
     signIns,

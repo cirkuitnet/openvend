@@ -44,6 +44,9 @@ class ToFixClient {
 
     /// Only items with a listing that is marked pending.
     String? pending,
+
+    /// Only items with a listing that can be renewed now and neither waits for that nor renews by itself.
+    String? renewable,
     models.ItemSort? sort,
   }) async {
     final _options = (options ?? Options()).copyWith(
@@ -69,6 +72,7 @@ class ToFixClient {
         if (status != null) "status": status.toJson(),
         if (tag != null) "tag": tag,
         if (pending != null) "pending": pending,
+        if (renewable != null) "renewable": renewable,
         if (sort != null) "sort": sort.toJson(),
       },
       cancelToken: cancelToken,

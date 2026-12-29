@@ -282,7 +282,7 @@ describe('sales and delisting', () => {
     const listings = [fbListing({ externalId: 'p1', title: 'Teapot', pending: true }), fbListing({ externalId: 'p2', title: 'Skateboard' })];
     await workerCompletes('import_listings', fb.id, { complete: false, listings });
     expect(await pending()).toEqual(['p1']);
-    const found = await matching(t.db, { pending: true });
+    const found = await matching(s, { pending: true });
     expect(found.total).toBe(1);
     // A worker that is too old to say changes nothing.
     await workerCompletes('import_listings', fb.id, { complete: false, listings: [fbListing({ externalId: 'p1', title: 'Teapot' })] });
@@ -291,7 +291,7 @@ describe('sales and delisting', () => {
     expect(await pending()).toEqual(['p2']);
     // Sold: not pending any more.
     await workerCompletes('check_sales', fb.id, { statusUpdates: [{ externalId: 'p2', status: 'sold' }], checkedUntil: new Date().toISOString() });
-    expect((await matching(t.db, { pending: true })).total).toBe(0);
+    expect((await matching(s, { pending: true })).total).toBe(0);
   });
 
   it('a Facebook "sold" status ends the eBay listing through the API', async () => {
