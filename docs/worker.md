@@ -100,7 +100,10 @@ stand-in for Facebook. Clicking may draw more attention to an account than readi
 - The worker opens the listing's own page, clicks, and opens the page again to check.
 - If that page has no such button, it looks for the listing among the first 300 of your list. There it
   leaves the click to you, with an alert, when two unsold listings have the same title.
-- You also get an alert when it can't find the listing, or can't confirm that it worked. **Try again** is on the alert.
+- If Facebook says the listing is sold already, or not available any more, that counts as done, without an
+  alert. Did a buyer on Facebook get it too? OpenVend can't tell that from a listing you marked sold yourself.
+- You do get an alert when it can't tell whether the listing is down, or can't confirm that it worked.
+  **Try again** is on the alert.
 - Archiving an item, or choosing **Take down** for one that didn't sell, still raises an alert: the
   listing would wrongly say "sold".
 - If you mark it sold on Facebook yourself after an alert, OpenVend doesn't count that as another sale.

@@ -477,6 +477,19 @@ describe('sales and delisting', () => {
       expect(await alerts()).toEqual([]);
     });
 
+    it('is done, without an alert, when the worker finds it sold or gone already', async () => {
+      for (const outcome of ['sold', 'already_ended']) {
+        const { fbl } = await crossListed();
+        await s.inventory.recordManualSale(fbl.item_id!, {});
+        const job = (await claimDelist())!;
+        await t.db.insertInto('alert').values({ kind: 'delist_failed', message: 'x', listing_id: fbl.id }).execute();
+        await s.jobs.complete(job, 'w', { outcome }, 'worker');
+        expect(await listingRow(fbl.id)).toMatchObject({ status: 'ended', delist_requested_at: null });
+        expect(await t.db.selectFrom('alert').select('kind').where('resolved_at', 'is', null).execute()).toEqual([]);
+        await t.db.deleteFrom('listing').execute();
+      }
+    });
+
     it('is a double sale when nobody had touched it yet', async () => {
       const { fbl } = await crossListed();
       await record(order);

@@ -308,6 +308,7 @@ export async function fakeFacebook(port = 0, host = '127.0.0.1'): Promise<FakeFa
       fb.opened.push(item);
       const d = fb.details[item];
       if (typeof d === 'string') return go(d);
+      if (!d && fb.listings.some((l) => l.id === item)) return page('<h1>Marketplace</h1>');
       if (!d) return page("<h1>This listing isn't available anymore</h1>");
       // The photos come later than the rest, and other people's listings with them.
       const { listing_photos, ...rest } = d;

@@ -652,7 +652,13 @@ export class InventoryService {
     const now = new Date();
     const told = await this.toldSale(trx, await trx.selectFrom('listing').select('told_sale_id').where('id', '=', listingId).executeTakeFirst());
     if (told) return this.soldAsTold(trx, listingId, told.sold_at);
-    // Sold because an earlier try got that far before it failed: that is what was wanted.
+    // Whatever the outcome, it is down now.
+    await resolveAlerts(trx, { kinds: ['manual_delist', 'delist_failed'], listingId });
+    // Without orders, "sold" may just as well be the seller's own doing: that is what was wanted.
+    // The same if an earlier try got that far before it failed.
+    const seen = await trx.selectFrom('listing').selectAll().where('id', '=', listingId).executeTakeFirst();
+    const byHand = !!seen && this.registry.get(seen.marketplace)?.executor === 'worker';
+    if (result.outcome === 'sold' && !mayHaveActed(job) && byHand) return this.cameDown(trx, seen);
     if (result.outcome === 'sold' && !mayHaveActed(job)) {
       const l = await trx
         .updateTable('listing')

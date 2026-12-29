@@ -469,8 +469,14 @@ describe('an account with many listings', () => {
         expect(fb.asked).toEqual([]);
       });
 
-      it('says so when the listing is gone', async () => {
-        await expect(delist('300', {}, 100)).rejects.toMatchObject({ code: 'not_found', message: expect.stringContaining("isn't available any more") });
+      it('is done when Facebook says the listing is gone, twice', async () => {
+        expect(await delist('9001', {}, 100)).toMatchObject({ outcome: 'already_ended' });
+        expect(fb.opened).toEqual(['9001', '9001']);
+        fb.details['9002'] = '/marketplace/?unavailable_product=1';
+        expect(await delist('9002', {}, 100)).toMatchObject({ outcome: 'already_ended' });
+        // Anything else proves nothing.
+        fb.details['9003'] = '/marketplace/';
+        await expect(delist('9003', {}, 100)).rejects.toMatchObject({ code: 'not_found' });
         expect(fb.clicked).toEqual([]);
       });
 
@@ -778,6 +784,7 @@ describe('an account with many listings', () => {
       expect(saved.unread).toEqual([]);
       // Deleted ones aren't the page's fault.
       fb.details = {};
+      fb.listings = [];
       expect((await reading(['7', '8', '9', '10'])).result).toEqual({ details: [], unread: ['7', '8', '9', '10'] });
     });
 

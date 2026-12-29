@@ -64,7 +64,7 @@
 3. At zero the item is sold, and every other live listing of that item gets a `delist`
    job, routed to the server (eBay) or to workers (Facebook, ...). Where nothing can do it,
    or nobody switched it on (browser marketplaces), a `manual_delist` alert asks a person.
-4. Delist results end the listing, or, if it turns out to have sold there too, raise
+4. Delist results end the listing, or, if an order shows that it sold there too, raise
    `double_sale`.
 
 ## Jobs
