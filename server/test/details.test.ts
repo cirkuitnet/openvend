@@ -352,14 +352,14 @@ it('swaps the small cover from the list for the full one', async () => {
   // B's page was read before OpenVend did any of this, and an import then forgot the larger address.
   await t.db.deleteFrom('job').execute();
   await t.db.updateTable('listing').set({ details_read_at: new Date(), details_tries: 1 }).where('external_id', '=', 'B').execute();
-  await undoLargerPhotos(t.db);
-  await getLargerPhotos(t.db);
+  await undoLargerPhotos(t.db as never);
+  await getLargerPhotos(t.db as never);
   expect(await listing('B')).toMatchObject({ details_read_at: null, details_tries: 0 });
   expect(await queued()).toEqual([]);
   // With the address there is no need to open the page again.
   await t.db.updateTable('listing').set({ details_read_at: new Date(), data: JSON.stringify({ photoUrls: [photo('B', 2), photo('B-back', 2)] }) }).where('external_id', '=', 'B').execute();
-  await undoLargerPhotos(t.db);
-  await getLargerPhotos(t.db);
+  await undoLargerPhotos(t.db as never);
+  await getLargerPhotos(t.db as never);
   expect(await queued()).toEqual([{ payload: { photoId: b!.id, url: photo('B', 2) }, item_id: b!.item_id }]);
   expect((await listing('B')).details_read_at).not.toBeNull();
   await store.checkStored();
