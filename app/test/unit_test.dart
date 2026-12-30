@@ -8,6 +8,7 @@ import 'package:openvend/core/connection.dart';
 import 'package:openvend/core/format.dart';
 import 'package:openvend/core/marketplaces.dart';
 import 'package:openvend/core/session.dart';
+import 'package:openvend/marketplaces/ebay/sold_prices.dart';
 import 'package:openvend/router.dart';
 
 import 'fake_server.dart';
@@ -41,6 +42,33 @@ void main() {
     expect(markets.price('facebook', null), null);
     expect(markets.price('ebay', 1250), 1250);
     expect(markets.price('elsewhere', 1250), 1250);
+  });
+
+  test('sold prices are searched with what says which item it is', () {
+    String? search(String title, {String brand = '', String size = ''}) =>
+        soldPricesUrl(title: title, brand: brand, size: size)?.queryParameters['_nkw'];
+    expect(
+      '${soldPricesUrl(title: 'Wool blanket', brand: 'Pendleton', size: 'Queen')}',
+      'https://www.ebay.com/sch/i.html?_nkw=Pendleton+Wool+blanket+Queen&LH_Sold=1&LH_Complete=1',
+    );
+    // Nothing twice, and nothing that eBay reads as something else.
+    expect(
+      search("LEVI'S 501 jeans (blue) -new \"rare\" \u{1F525}", brand: "Levi's"),
+      "Levi's 501 jeans blue new rare",
+    );
+    expect(search('Boots size 7.5', brand: 'Dr. Martens', size: '7.5'), 'Dr Martens Boots 7.5');
+    expect(search('Vase & bowl', brand: 'Unbranded', size: 'One size'), 'Vase bowl');
+    expect(search('Levi\u2019s 501', brand: "Levi's"), "Levi's 501");
+    expect(search('Boots', size: 'US 10.5 / EU 44'), 'Boots US 10.5');
+    expect(search('Dress', size: 'M (8-10)'), 'Dress M');
+    expect(search('Hat', size: '7 1/2'), 'Hat 7 1/2');
+    // eBay wants every word in a listing, so a long title is cut, but not the size.
+    expect(
+      search('one1 two2 three3 four4 five5 six6 seven7 eight8 nine9 XL', size: 'XL'),
+      'one1 two2 three3 four4 five5 six6 seven7 eight8 XL',
+    );
+    expect(search(' ', brand: "Levi's"), isNull);
+    expect(search('!!'), isNull);
   });
 
   test('a sign-in picture gets a buffer of its own', () {

@@ -9,6 +9,7 @@ import '../core/api.dart';
 import '../core/data.dart';
 import '../core/errors.dart';
 import '../core/format.dart';
+import '../marketplaces/ebay/sold_prices.dart';
 import '../theme.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/money_field.dart';
@@ -350,7 +351,14 @@ class _ItemFormPageState extends ConsumerState<ItemFormPage> {
               ),
               Field(_title, 'Title', required: true, capitalization: TextCapitalization.sentences),
               pair(
-                MoneyField(_price, 'Price', currency: _currency),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 4,
+                  children: [
+                    MoneyField(_price, 'Price', currency: _currency),
+                    SoldPricesButton(title: _title, brand: _brand, size: _size),
+                  ],
+                ),
                 MoneyField(_cost, 'What you paid', currency: _currency, help: 'Only you see this'),
               ),
               MarketplaceChoicesCard(

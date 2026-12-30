@@ -123,6 +123,59 @@ void main() {
     expect(find.text('1,250.50'), findsOneWidget);
   });
 
+  testWidgets('sold prices open on eBay, for what the form says now', (t) async {
+    const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+    final opened = <Object?>[];
+    var works = true;
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcher, (call) async {
+      if (call.method == 'launch') opened.add((call.arguments as Map)['url']);
+      return works;
+    });
+    addTearDown(() => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcher, null));
+    await t.pumpApp(server);
+    await t.tap(find.text('Add item'));
+    await t.pumpAndSettle();
+    final button = find.text('See sold prices on eBay');
+    await t.tap(button);
+    await t.pumpAndSettle();
+    expect(find.text('Enter a title for the item first.'), findsOneWidget);
+    expect(opened, isEmpty);
+
+    await enter(t, 'Title', 'Wool blanket');
+    await enter(t, 'Brand', 'Pendleton');
+    await t.ensureVisible(button);
+    await t.tap(button);
+    await t.pumpAndSettle();
+    expect(opened, ['https://www.ebay.com/sch/i.html?_nkw=Pendleton+Wool+blanket&LH_Sold=1&LH_Complete=1']);
+
+    works = false;
+    await t.tap(button);
+    await t.pumpAndSettle(const Duration(seconds: 5));
+    expect(find.text("Couldn't open eBay."), findsOneWidget);
+  });
+
+  testWidgets('closing eBay early on an iPhone is no error, but not opening is', (t) async {
+    // On an iPhone the plugin says false for this, and throws for a page that didn't load.
+    const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+    var loads = true;
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      launcher,
+      (_) async => loads ? false : throw PlatformException(code: 'failed'),
+    );
+    addTearDown(() => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcher, null));
+    await t.pumpApp(server);
+    await t.tap(find.text('Add item'));
+    await t.pumpAndSettle();
+    await enter(t, 'Title', 'Wool blanket');
+    await t.tap(find.text('See sold prices on eBay'));
+    await t.pumpAndSettle();
+    expect(find.text("Couldn't open eBay."), findsNothing);
+    loads = false;
+    await t.tap(find.text('See sold prices on eBay'));
+    await t.pumpAndSettle();
+    expect(find.text("Couldn't open eBay."), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   group('tags', () {
     const tagId = '00000000-0000-4000-8000-0000000000d1';
     final field = find.widgetWithText(TextField, 'Tags');
