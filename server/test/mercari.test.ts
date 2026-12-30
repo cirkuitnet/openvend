@@ -130,7 +130,10 @@ it('starts every new account with "Only items I pick", and leaves older accounts
   await writeDownListing(t.db as never);
   const settings = async (id: string) => (await t.db.selectFrom('marketplace_account').select('settings').where('id', '=', id).executeTakeFirstOrThrow()).settings;
   expect(await settings(ebay)).toEqual({ listItems: true, autoList: true, markupPercent: 5 });
-  expect(await settings(mercariId)).toEqual({ listItems: false, autoList: false, quietHours: null });
-  // A choice someone made stays.
+  expect(await settings(mercariId)).toEqual({ listItems: true, autoList: false, quietHours: null });
+  // A choice someone made stays, and Facebook listed nothing without one.
   expect(await settings(facebookId)).toEqual({ listItems: true, autoList: false });
+  await t.db.updateTable('marketplace_account').set({ settings: '{}' }).where('id', '=', facebookId).execute();
+  await writeDownListing(t.db as never);
+  expect(await settings(facebookId)).toEqual({ listItems: false, autoList: false });
 });
