@@ -35,6 +35,9 @@ beforeEach(() => {
   mercari.silentOn = [];
   mercari.onPage = null;
   mercari.asked.length = 0;
+  mercari.asksFirst = false;
+  mercari.onDeactivate = null;
+  mercari.clicked.length = 0;
 });
 
 const item = (n: number, more: Partial<FakeItem> = {}): FakeItem => ({ id: `m${n}`, name: `Thing ${n}`, price: 1000 + n, status: 'on_sale', updated: NOW - n * DAY, ...more });
@@ -223,6 +226,65 @@ describe('sales', () => {
     ]);
     mercari.silentOn = ['activeOrder'];
     expect((await check(NOW - DAY)).sales!.map((s) => s.orderId)).toEqual(['m1', 'm2']);
+  });
+});
+
+describe('taking a listing down', () => {
+  const down = (id = 'm1', acting?: () => void) =>
+    run((ctx) => adapter.delist({ ...ctx, ...(acting ? { acting } : {}) }, { accountId: account, listingId: randomUUID(), externalId: id, reason: 'sold_elsewhere' }));
+
+  it('deactivates it, and nothing else', async () => {
+    mercari.listings = [item(1), item(2)];
+    let acted = 0;
+    expect(await down('m1', () => acted++)).toMatchObject({ outcome: 'ended' });
+    expect(mercari.clicked).toEqual(['Deactivate m1']);
+    expect(mercari.listings.map((l) => l.status)).toEqual(['stop', 'on_sale']);
+    expect(acted).toBe(1);
+  });
+
+  it('says yes when Mercari asks whether it is sure', async () => {
+    mercari.listings = [item(1)];
+    mercari.asksFirst = true;
+    expect(await down()).toMatchObject({ outcome: 'ended' });
+    expect(mercari.listings[0]!.status).toBe('stop');
+  });
+
+  it('leaves a listing alone that is already inactive, and never activates it', async () => {
+    mercari.listings = [item(1, { status: 'stop' })];
+    let acted = 0;
+    expect(await down('m1', () => acted++)).toMatchObject({ outcome: 'already_ended' });
+    expect(mercari.clicked).toEqual([]);
+    expect(acted).toBe(0);
+  });
+
+  it('says so when it has a buyer, before or in the moment of the click', async () => {
+    mercari.listings = [sold(1, 0)];
+    expect(await down()).toMatchObject({ outcome: 'sold' });
+    expect(mercari.clicked).toEqual([]);
+
+    mercari.listings = [item(2)];
+    mercari.onDeactivate = (l) => (Object.assign(l, sold(2, 0)), false);
+    expect(await down('m2')).toMatchObject({ outcome: 'sold' });
+  });
+
+  it("doesn't call it down when Mercari still shows it for sale", async () => {
+    mercari.listings = [item(1)];
+    mercari.onDeactivate = () => false;
+    await expect(down()).rejects.toMatchObject({ code: 'transient' });
+    expect(mercari.listings[0]!.status).toBe('on_sale');
+  });
+
+  it("doesn't call a listing gone that Mercari doesn't show", async () => {
+    mercari.listings = [item(1)];
+    await expect(down('m404')).rejects.toMatchObject({ code: 'transient' });
+    expect(mercari.clicked).toEqual([]);
+  });
+
+  it('stops at a warning without clicking', async () => {
+    mercari.listings = [item(1)];
+    mercari.trouble = 'limited';
+    await expect(down()).rejects.toMatchObject({ code: 'checkpoint' });
+    expect(mercari.clicked).toEqual([]);
   });
 });
 

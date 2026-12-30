@@ -97,12 +97,12 @@ describe('taking listings down', () => {
     await caps('check_sales');
     expect((await shown()).takeDown).toBeNull();
     await caps('check_sales', 'delist');
-    expect((await shown()).takeDown).toEqual({ enabled: true, perDay: 20 });
+    expect((await shown()).takeDown).toEqual({ enabled: true, perDay: 20, hides: false });
     const patch = (settings: object) => app.inject({ method: 'PATCH', url: `/api/accounts/${accountId}`, headers: user, payload: { settings } });
-    expect((await patch({ takeDown: false })).json().takeDown).toEqual({ enabled: false, perDay: 20 });
+    expect((await patch({ takeDown: false })).json().takeDown).toEqual({ enabled: false, perDay: 20, hides: false });
     await sell(1);
     expect(await t.db.selectFrom('job').select('id').where('type', '=', 'delist').execute()).toEqual([]);
-    expect((await patch({ takeDown: true, delistsPerDay: 5 })).json().takeDown).toEqual({ enabled: true, perDay: 5 });
+    expect((await patch({ takeDown: true, delistsPerDay: 5 })).json().takeDown).toEqual({ enabled: true, perDay: 5, hides: false });
     expect((await patch({ delistsPerDay: 0 })).statusCode).toBe(400);
 
     // Switching it off hands what still waits to a person.

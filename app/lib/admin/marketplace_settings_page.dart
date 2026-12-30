@@ -413,12 +413,14 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
                 ),
                 if (_takeDown != null)
                   _number(
-                    'Mark sold when sold elsewhere',
+                    _takeDown.hides ? 'Take down listings' : 'Mark sold when sold elsewhere',
                     _markSold,
                     [0, 5, 10, 20, 40],
                     _upTo,
                     (v) => _markSold = v,
-                    help: 'Off: you get an alert instead. $_name may restrict accounts that use automation.',
+                    help:
+                        '${_takeDown.hides ? 'When an item sells elsewhere or you take it down here. You can put it back up on $_name. ' : ''}'
+                        'Off: you get an alert instead. $_name may restrict accounts that use automation.',
                   ),
                 if (_renews != null)
                   _number(

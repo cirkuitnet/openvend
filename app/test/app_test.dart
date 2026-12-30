@@ -639,7 +639,7 @@ void main() {
         ..on('GET /api/accounts', [
           accountJson({
             'marketplace': 'facebook',
-            'takeDown': {'enabled': false, 'perDay': 20},
+            'takeDown': {'enabled': false, 'perDay': 20, 'hides': false},
           }),
         ])
         ..on('PATCH /api/accounts/$accountId', accountJson());
@@ -660,7 +660,7 @@ void main() {
         ..on('GET /api/accounts', [
           accountJson({
             'marketplace': 'facebook',
-            'takeDown': {'enabled': true, 'perDay': 20},
+            'takeDown': {'enabled': true, 'perDay': 20, 'hides': false},
           }),
         ])
         ..on('PATCH /api/accounts/$accountId', accountJson());

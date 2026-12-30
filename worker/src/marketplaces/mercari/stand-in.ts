@@ -35,6 +35,12 @@ export interface FakeMercari {
   sortSoldBy: 'updated' | 'created';
   /** Leaves this out of what it says about a list. */
   silentOn: ('totalCount' | 'hasNext' | 'activeOrder')[];
+  /** After "Deactivate", asks "Are you sure?" first. */
+  asksFirst: boolean;
+  /** Called when "Deactivate" was clicked, before anything changes. Return false, and nothing does. */
+  onDeactivate: ((item: FakeItem) => boolean | void) | null;
+  /** What was clicked on edit pages, as `Deactivate m1`. */
+  clicked: string[];
   /** Called before a page of a list is answered. */
   onPage: ((status: string, page: number) => void) | null;
   /** Every page of a list that was asked for, as `status page`. */
@@ -111,6 +117,18 @@ export async function fakeMercari(port = 0, host = '127.0.0.1'): Promise<FakeMer
         mercari.refused++;
         return send(401, 'application/json', '{}');
       }
+      if (req.method === 'POST') {
+        // The page's own request to change a listing.
+        const { operationName, variables } = JSON.parse((await form(req)).get('body') ?? '{}') as { operationName?: string; variables?: { id?: string } };
+        const target = mercari.listings.find((l) => l.id === variables?.id);
+        if (!target) return send(404, 'application/json', '{}');
+        mercari.clicked.push(`${operationName} ${target.id}`);
+        if (operationName === 'Deactivate' && target.status === 'on_sale' && mercari.onDeactivate?.(target) !== false && target.status === 'on_sale') target.status = 'stop';
+        if (operationName === 'Activate' && target.status === 'stop') target.status = 'on_sale';
+        if (operationName === 'Delete') mercari.listings = mercari.listings.filter((l) => l !== target);
+        mercari.onChange?.();
+        return send(200, 'application/json', '{"data":{}}');
+      }
       const { userItemsInput: input } = JSON.parse(url.searchParams.get('variables') ?? '{}') as { userItemsInput: Input };
       return send(200, 'application/json', JSON.stringify({ data: { userItems: list(input) } }));
     }
@@ -161,8 +179,47 @@ export async function fakeMercari(port = 0, host = '127.0.0.1'): Promise<FakeMer
       );
     }
     if (url.pathname === '/mypage/listings/') return go('/mypage/listings/active/');
+    const editing = mercari.listings.find((l) => url.pathname === `/sell/edit/${l.id}/`);
+    if (editing) {
+      const toggle = editing.status === 'stop' ? 'Activate' : 'Deactivate';
+      return page(
+        `Edit ${editing.name.replace(/[&<>"]/g, '')} | Mercari`,
+        `${HEADER}${warning}<h1>Edit listing</h1><form onsubmit="return false"><input name="name"><div style="height:900px"></div>` +
+          `<button type="button" data-testid="ActivateDeactivateButton">${toggle}</button><button data-testid="DeleteButton" type="button">Delete</button><button data-testid="ListButton" type="submit">Update</button></form>` +
+          `<div role="dialog" id="sure" hidden>Are you sure? <button type="button" id="yes">${toggle}</button><button type="button" id="no">Cancel</button></div>` +
+          `<script>(() => {
+            const change = async (operationName) => {
+              const { token } = await (await fetch('/v1/initialize', { method: 'POST' })).json();
+              await fetch('/v1/api', { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/x-www-form-urlencoded' },
+                body: new URLSearchParams({ body: JSON.stringify({ operationName, variables: { id: ${JSON.stringify(editing.id)} } }) }) });
+              location.href = '/mypage/listings/active/';
+            };
+            const ask = ${JSON.stringify(mercari.asksFirst)};
+            document.querySelector('[data-testid=ActivateDeactivateButton]').onclick = () => (ask ? (document.getElementById('sure').hidden = false) : change(${JSON.stringify(toggle)}));
+            document.getElementById('yes').onclick = () => change(${JSON.stringify(toggle)});
+            document.getElementById('no').onclick = () => (document.getElementById('sure').hidden = true);
+            document.querySelector('[data-testid=DeleteButton]').onclick = () => change('Delete');
+          })();</script>`,
+      );
+    }
     const item = mercari.listings.find((l) => url.pathname === `/us/item/${l.id}/`);
-    if (item) return page(`${item.name} - Mercari`, `${HEADER}<h1 id="name"></h1><p>$${(item.price / 100).toFixed(2)}</p><script>document.getElementById('name').textContent = ${JSON.stringify(item.name).replaceAll('<', '\\u003c')}</script>`);
+    if (item) {
+      // The listing's own page keeps more of it than a list does, its buyer too.
+      const detail = { __typename: 'ItemDetail', id: item.id, name: item.name, price: item.price, status: item.status, updated: item.updated, buyer: item.buyer ?? null, seller: { id: mercari.user } };
+      return page(
+        `${item.name.replace(/[&<>"]/g, '')} | Mercari`,
+        `${HEADER}${warning}<h1 id="name"></h1><p>$${(item.price / 100).toFixed(2)}</p><a data-testid="EditListing" href="/sell/edit/${item.id}/">Edit item</a>` +
+          `<script type="application/json" id="boot">${JSON.stringify(detail).replaceAll('<', '\\u003c')}</script>` +
+          `<script>(() => {
+            const detail = JSON.parse(document.getElementById('boot').textContent);
+            document.getElementById('name').textContent = detail.name;
+            const cache = { ROOT_QUERY: { __typename: 'Query' } };
+            cache['ItemDetail:' + detail.id] = detail;
+            cache.ROOT_QUERY['item(' + JSON.stringify({ id: detail.id }) + ')'] = { __ref: 'ItemDetail:' + detail.id };
+            setTimeout(() => (window.__APOLLO_CLIENT__ = { cache: { extract: () => JSON.parse(JSON.stringify(cache)) } }), 150);
+          })();</script>`,
+      );
+    }
     if (url.pathname === '/' || url.pathname === '/mypage/') {
       // A buyer, for a server in dev mode.
       const shop = mercari.listings
@@ -228,6 +285,9 @@ export async function fakeMercari(port = 0, host = '127.0.0.1'): Promise<FakeMer
     trouble: null,
     sortSoldBy: 'updated',
     silentOn: [],
+    asksFirst: false,
+    onDeactivate: null,
+    clicked: [],
     onPage: null,
     asked: [],
     refused: 0,

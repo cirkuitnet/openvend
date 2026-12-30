@@ -3,6 +3,8 @@ import {
   AdapterError,
   type CheckSalesPayload,
   type CheckSalesResultInput,
+  type DelistPayload,
+  type DelistResult,
   type ExternalSaleInput,
   type ImportListingsPayload,
   type ImportListingsResultInput,
@@ -22,6 +24,17 @@ const MAX_PART = 500;
 /** While someone signs in: how long to leave them alone before opening their listings again. */
 const LOOK_AGAIN_MS = 20_000;
 
+/** The one button on a listing's edit page that says "Deactivate" while it is for sale, and "Activate" once it isn't. */
+const TOGGLE = '[data-testid="ActivateDeactivateButton"]';
+/** Mercari's words for a listing that is for sale, one the seller took down, and one that has a buyer. */
+const FOR_SALE = 'on_sale';
+const TAKEN_DOWN = 'stop';
+const BOUGHT = ['sold_out', 'trading'];
+
+const DEACTIVATED: DelistResult = { outcome: 'ended', message: 'Deactivated' };
+const ALREADY_DOWN: DelistResult = { outcome: 'already_ended', message: 'It was already inactive on Mercari' };
+const ALREADY_SOLD: DelistResult = { outcome: 'sold', message: 'It has a buyer on Mercari' };
+
 /** One of the seller's lists, read to its end or as far as was asked. */
 interface ListRead {
   items: MercariItem[];
@@ -34,12 +47,13 @@ interface ListRead {
 }
 
 /**
- * Mercari. It opens the seller's own lists page by page and reads what Mercari's page loads for them. It
- * changes nothing there, and it never signs in (a person does, see sign-in.ts).
+ * Mercari. It opens the seller's own lists page by page and reads what Mercari's page loads for them. The
+ * one thing it changes there is to click "Deactivate" on a listing that has to come down, which the seller
+ * can undo with "Activate". It never deletes, and it never signs in (a person does, see sign-in.ts).
  */
 export class MercariAdapter implements BrowserAdapter {
   readonly id = 'mercari';
-  readonly jobTypes = ['import_listings', 'check_sales'] as const;
+  readonly jobTypes = ['import_listings', 'check_sales', 'delist'] as const;
   /** When each page that someone is signing in on was last sent to their listings. */
   private readonly sent = new WeakMap<Page, number>();
 
@@ -172,6 +186,119 @@ export class MercariAdapter implements BrowserAdapter {
       return { sales: [...sales.values()], statusUpdates: [], checkedUntil: cut ? payload.since : checkedUntil };
     } finally {
       stop();
+    }
+  }
+
+  /**
+   * Takes a listing down with "Deactivate" on its edit page, and looks at the listing again to see that it
+   * took. One that has a buyer is left alone: that is a sale, and a person has to sort out the two.
+   */
+  async delist(ctx: PageContext, { externalId }: DelistPayload): Promise<DelistResult> {
+    const { page, signal } = ctx;
+    let status = await this.statusOf(ctx, externalId);
+    if (status === null) {
+      // Once could be a hiccup.
+      await this.pause(10, 20, signal);
+      status = await this.statusOf(ctx, externalId);
+    }
+    if (status === null) throw new AdapterError('transient', "Mercari didn't show this listing");
+    if (BOUGHT.includes(status)) return ALREADY_SOLD;
+    if (status === TAKEN_DOWN) return ALREADY_DOWN;
+    if (status !== FOR_SALE) throw new AdapterError('error', `Mercari shows this listing as "${status}". Check it on Mercari.`);
+
+    await this.pause(2, 5, signal);
+    await this.open(page, `/sell/edit/${externalId}/`, signal);
+    const editing = () => new URL(page.url()).pathname.replace(/\/?$/, '/') === `/sell/edit/${externalId}/`;
+    const toggle = page.locator(TOGGLE);
+    await toggle.first().waitFor({ timeout: Math.max(30_000 * this.pace, 2000) }).catch(() => {});
+    await assertUsable(page);
+    if (!editing()) throw new AdapterError('error', 'Mercari opened a different page.');
+    // Only the one button, saying the one thing: "Delete" is right next to it, and the same button
+    // says "Activate" on a listing that is down. The click can't land on either.
+    const button = toggle.filter({ hasText: /^\s*Deactivate\s*$/ });
+    if ((await toggle.count()) !== 1 || (await button.count()) !== 1) {
+      throw new AdapterError('error', 'Mercari has no "Deactivate" button for this listing.');
+    }
+    await button.scrollIntoViewIfNeeded({ timeout: 10_000 });
+    await this.pause(1.5, 3.5, signal);
+    if (!editing()) throw new AdapterError('transient', 'Mercari left the page of this listing');
+    // Something lies over it: nothing was clicked.
+    await button.click({ trial: true, timeout: 10_000 }).catch((cause: unknown) => {
+      throw new AdapterError('transient', `Couldn't reach "Deactivate" on Mercari's page`, { cause });
+    });
+    ctx.acting?.();
+    await button.click({ timeout: 10_000 });
+    await this.pause(2, 4);
+    if (editing()) await this.confirm(page);
+    await this.pause(2, 4);
+
+    const now = await this.statusOf(ctx, externalId);
+    if (now === TAKEN_DOWN) return DEACTIVATED;
+    // Bought in the very moment: the click then did nothing.
+    if (now !== null && BOUGHT.includes(now)) return ALREADY_SOLD;
+    throw new AdapterError('transient', 'Clicked "Deactivate", but Mercari still shows it as active');
+  }
+
+  /**
+   * "Are you sure?", if Mercari asks: only a question about deactivating, and only its "Deactivate".
+   * Whether the listing came down is checked next either way.
+   */
+  private async confirm(page: Page): Promise<void> {
+    try {
+      const asking = page.locator('[role=dialog]:visible, [role=alertdialog]:visible').filter({ hasText: /deactivate/i });
+      const yes = asking.getByRole('button', { name: /^Deactivate$/ });
+      if ((await yes.count()) === 1) await yes.click({ timeout: 5000 });
+    } catch {
+      // Checked next.
+    }
+  }
+
+  /**
+   * Where a listing stands, from its own page: Mercari's word for it. Null when the page doesn't say, which
+   * is not the same as gone.
+   */
+  private async statusOf(ctx: PageContext, externalId: string): Promise<string | null> {
+    const { page, signal } = ctx;
+    await this.open(page, `/us/item/${externalId}/`, signal);
+    const deadline = Date.now() + Math.max(PAGE_MS * this.pace, 3000);
+    for (;;) {
+      signal?.throwIfAborted();
+      if (isSignInPage(page.url())) throw new AdapterError('auth_required', 'Mercari signed this account out.');
+      // Picked inside the page: a listing's own page names its buyer too.
+      const status = await page
+        .evaluate((id) => {
+          type Kept = Record<string, Record<string, unknown>>;
+          const cache = (window as unknown as { __APOLLO_CLIENT__?: { cache?: { extract?: () => Kept } } }).__APOLLO_CLIENT__?.cache?.extract?.();
+          const kept = cache?.ROOT_QUERY?.[`item(${JSON.stringify({ id })})`] as { __ref?: string; id?: unknown; status?: unknown } | undefined;
+          const item = kept?.__ref ? cache?.[kept.__ref] : kept;
+          return item?.id === id && typeof item.status === 'string' ? item.status : null;
+        }, externalId)
+        .catch(() => null);
+      if (status) {
+        await assertUsable(page);
+        log(`mercari listing page: ${status}`);
+        return status;
+      }
+      if (Date.now() > deadline) break;
+      await sleep(500, undefined, { signal }).catch(() => signal?.throwIfAborted());
+    }
+    await assertUsable(page);
+    log(`mercari listing page: no word on it, at ${new URL(page.url()).pathname.replace(/m\d+/, 'm...')}`);
+    return null;
+  }
+
+  private async open(page: Page, path: string, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    for (let tries = 0; ; tries++) {
+      try {
+        await page.goto(this.origin + path, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+        return;
+      } catch (cause) {
+        signal?.throwIfAborted();
+        // After a click Mercari's page may be on its own way somewhere: let it arrive first.
+        if (tries > 0 || !/interrupted by another navigation/.test(String(cause))) throw new AdapterError('transient', "Couldn't open Mercari.", { cause });
+        await page.waitForLoadState('domcontentloaded', { timeout: 30_000 }).catch(() => {});
+      }
     }
   }
 

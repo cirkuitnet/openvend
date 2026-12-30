@@ -24,10 +24,15 @@ account pauses until you have opened that window and passed it.
 |---|---|
 | Import listings | Yes. Opens **My listings** page by page and reads what Mercari's own page loads. Mercari counts its lists, so OpenVend knows it has seen every listing and can tell when one is gone. |
 | Detect sales | Yes, every hour outside the quiet hours. Reads the orders that are in progress and the finished ones. Each sale has Mercari's order number, so it is counted once. |
-| When an item sells elsewhere | Tells you to take the listing down, with a link. |
-| Take listings down, copy details, create listings | Not built yet. |
+| Take a listing down | Yes: when its item sells elsewhere, and when you take it down in OpenVend. It clicks **Deactivate** on the listing's edit page, then looks at the listing again to see that it is inactive. You can undo that on Mercari with **Activate**. OpenVend never deletes a listing. |
+| Copy details, create listings | Not built yet. |
 
-It clicks nothing and changes nothing on Mercari. Who bought something never leaves Mercari's page.
+"Deactivate" is the only thing it clicks on Mercari. Who bought something never leaves Mercari's page.
+
+A take-down for an item that sold elsewhere doesn't wait: it runs at night too, and ahead of imports and
+sales checks, because every sale on Mercari is a paid order. If the listing has a buyer by then, OpenVend
+leaves it alone and tells you that two buyers may be waiting. Switch take-downs off under
+**Marketplaces → Mercari → Settings → Take down listings**, and you get an alert with a link instead.
 
 ## Going easy on Mercari
 
@@ -37,10 +42,12 @@ is your decision, and your account's risk.
 
 - One account per person is Mercari's rule, so there is no throwaway account to try things with.
 - Quiet hours (11 PM to 7 AM unless you change them) apply to imports and sales checks.
+- At most 20 take-downs a day, two minutes apart, unless you change that.
 - The worker needs to be in the US, without a VPN: Mercari turns visitors from elsewhere away.
 
 ## Develop
 
 The tests use a stand-in (`worker/src/marketplaces/mercari/stand-in.ts`) that has the sign-in and the lists as
-the real site has them: paged, and loaded by the page with a token that only the page has. A server in
+the real site has them: paged, and loaded by the page with a token that only the page has. It has a
+listing's own page and its edit page with Deactivate, Delete and Update too. A server in
 [dev mode](dev-mode.md) runs that stand-in on port 2293. Its home page can buy a listing.

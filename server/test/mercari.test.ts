@@ -15,7 +15,7 @@ let facebookId: string;
 const user = { authorization: 'Bearer ovs_user' };
 const worker = { authorization: 'Bearer ovw_worker' };
 const CAN = [
-  { marketplace: 'mercari', jobTypes: ['import_listings', 'check_sales'] },
+  { marketplace: 'mercari', jobTypes: ['import_listings', 'check_sales', 'delist'] },
   { marketplace: 'facebook', jobTypes: ['delist'] },
 ];
 
@@ -57,7 +57,7 @@ async function lamp() {
 
 it('shows up as a marketplace that reads, and offers nothing it can not do', async () => {
   const all = (await app.inject({ url: '/api/marketplaces', headers: user })).json() as { id: string }[];
-  expect(all.find((m) => m.id === 'mercari')).toMatchObject({ name: 'Mercari', executor: 'worker', auth: 'browser_session', jobTypes: ['import_listings', 'check_sales'], canRenew: false });
+  expect(all.find((m) => m.id === 'mercari')).toMatchObject({ name: 'Mercari', executor: 'worker', auth: 'browser_session', jobTypes: ['import_listings', 'check_sales', 'delist'], canRenew: false });
   const [account] = ((await app.inject({ url: '/api/accounts', headers: user })).json() as { id: string; posting: { canList: boolean }; canTakeDown?: boolean }[]).filter((a) => a.id === mercariId);
   expect(account!.posting.canList).toBe(false);
 });
@@ -103,8 +103,58 @@ it('counts an order once, and takes the item down where else it is up', async ()
   expect(await t.db.selectFrom('sale_event').select('id').execute()).toHaveLength(1);
 });
 
-it('asks a person to take a listing down there when its item sold elsewhere', async () => {
+it('takes a listing down there when its item sold elsewhere, at night too, and ahead of everything else', async () => {
   const item = await lamp();
+  await claim(); // The worker says what it can do.
+  await t.db.deleteFrom('job').execute();
+  await t.db.updateTable('marketplace_account').set({ settings: JSON.stringify({ quietHours: { from: 0, to: 24 } }) }).where('id', '=', mercariId).execute();
+  await s.inventory.recordManualSale(item.id, {});
+  expect(await t.db.selectFrom('alert').select('kind').where('account_id', '=', mercariId).execute()).toEqual([]);
+  const job = (await claim()).body;
+  expect(job).toMatchObject({ marketplace: 'mercari', type: 'delist', payload: { externalId: 'm1', reason: 'sold_elsewhere' } });
+  expect((await post(`/worker/jobs/${job.id}/complete`, { result: { outcome: 'ended', message: 'Deactivated' } })).status).toBe(200);
+  expect(await listing('m1')).toMatchObject({ status: 'ended', delist_requested_at: null });
+});
+
+it('says two buyers may be waiting when the listing had a buyer there too', async () => {
+  const item = await lamp();
+  await claim();
+  await t.db.deleteFrom('job').execute();
+  await s.inventory.recordManualSale(item.id, {});
+  const job = (await claim()).body;
+  expect(job).toMatchObject({ marketplace: 'mercari', type: 'delist' });
+  // "Deactivate" was clicked, and Mercari says sold all the same: a click can't do that.
+  await t.db.updateTable('job').set({ error: JSON.stringify({ code: 'transient', message: 'x', acted: true }) }).where('id', '=', job.id).execute();
+  expect((await post(`/worker/jobs/${job.id}/complete`, { result: { outcome: 'sold', message: 'It has a buyer on Mercari' } })).status).toBe(200);
+  expect(await listing('m1')).toMatchObject({ status: 'sold' });
+  expect(await t.db.selectFrom('alert').select(['kind', 'message']).where('account_id', '=', mercariId).execute()).toEqual([
+    { kind: 'double_sale', message: expect.stringContaining('sold on Mercari too') },
+  ]);
+  // The order itself is read next, ahead of the hourly look.
+  expect((await claim()).body).toMatchObject({ marketplace: 'mercari', type: 'check_sales' });
+});
+
+it("doesn't speak of two buyers when the listing was coming down for another reason", async () => {
+  const item = await lamp();
+  await claim();
+  await t.db.deleteFrom('job').execute();
+  await app.inject({ method: 'POST', url: `/api/items/${item.id}/delist`, headers: user, payload: {} });
+  let job = (await claim()).body;
+  while (job.marketplace !== 'mercari') job = (await claim()).body;
+  expect(job).toMatchObject({ type: 'delist', payload: { reason: 'manual' } });
+  await post(`/worker/jobs/${job.id}/complete`, { result: { outcome: 'sold', message: 'It has a buyer on Mercari' } });
+  expect(await listing('m1')).toMatchObject({ status: 'sold' });
+  expect(await t.db.selectFrom('alert').select('kind').where('account_id', '=', mercariId).execute()).toEqual([]);
+  expect(await t.db.selectFrom('job').select('priority').where('account_id', '=', mercariId).where('type', '=', 'check_sales').where('status', '=', 'queued').execute()).toEqual([{ priority: 5 }]);
+});
+
+it('asks a person to take it down when that is switched off, and says that it hides listings', async () => {
+  const item = await lamp();
+  await claim();
+  await t.db.deleteFrom('job').execute();
+  const [account] = ((await app.inject({ url: '/api/accounts', headers: user })).json() as { id: string; takeDown: unknown }[]).filter((a) => a.id === mercariId);
+  expect(account!.takeDown).toMatchObject({ enabled: true, perDay: 20, hides: true });
+  await t.db.updateTable('marketplace_account').set({ settings: JSON.stringify({ takeDown: false }) }).where('id', '=', mercariId).execute();
   await s.inventory.recordManualSale(item.id, {});
   expect(await t.db.selectFrom('alert').select(['kind', 'account_id']).where('account_id', '=', mercariId).execute()).toEqual([{ kind: 'manual_delist', account_id: mercariId }]);
   expect(await t.db.selectFrom('job').select('id').where('account_id', '=', mercariId).where('type', '=', 'delist').execute()).toEqual([]);

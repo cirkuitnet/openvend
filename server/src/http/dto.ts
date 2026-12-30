@@ -349,6 +349,8 @@ const TakeDownDto = z.object({
   enabled: z.boolean(),
   /** At most this many in 24 hours. */
   perDay: z.number().int(),
+  /** It hides the listing, whatever the reason. False: all it can do is mark it sold. */
+  hides: z.boolean(),
 });
 
 // No id, as for ImportProgressDto.

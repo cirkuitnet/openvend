@@ -132,7 +132,7 @@ export const accountRoutes =
           : null,
       ]);
       const takeDown = canTakeDown
-        ? { enabled: takeDownOn(a), perDay: pacingOf(registry.get(a.marketplace), a)?.delistsPerDay ?? 0 }
+        ? { enabled: takeDownOn(a), perDay: pacingOf(registry.get(a.marketplace), a)?.delistsPerDay ?? 0, hides: registry.get(a.marketplace)?.takeDown === 'any' }
         : null;
       return toAccountDto(a, registry.get(a.marketplace), progress, queue, takeDown, details?.perDay ?? null, renew, workerOnline);
     };

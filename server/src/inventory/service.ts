@@ -10,7 +10,7 @@ import type {
 import { sql } from 'kysely';
 import { type Database, json } from '../db/index.js';
 import type { Account, Item, ItemUpdate, Job, Listing, Photo, SaleSource } from '../db/schema.js';
-import { URGENT } from '../jobs/pacing.js';
+import { ASKED_FOR, URGENT } from '../jobs/pacing.js';
 import { type EnqueueSpec, type JobQueue, mayHaveActed } from '../jobs/queue.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { listingReviewed, postTurnedUp, raiseAlert, resolveAlerts } from './alerts.js';
@@ -211,7 +211,7 @@ export class InventoryService {
     if (!listing.item_id) {
       await raiseAlert(trx, {
         kind: 'unmatched_sale',
-        message: `"${listing.title}" sold on ${account.label} but isn't linked to an item. Link it so OpenVend can delist it elsewhere.`,
+        message: `"${listing.title}" sold on ${account.label} but isn't linked to an item. Link it so OpenVend can take it down elsewhere.`,
         accountId,
         listingId: listing.id,
       });
@@ -621,7 +621,7 @@ export class InventoryService {
   private askToTakeDown(trx: Database, l: Pick<Listing, 'id' | 'account_id' | 'marketplace' | 'url'>, item: Pick<Item, 'id' | 'title'>) {
     return raiseAlert(trx, {
       kind: 'manual_delist',
-      message: `Remove "${item.title}" from ${this.registry.get(l.marketplace)?.displayName ?? l.marketplace} by hand${l.url ? `: ${l.url}` : '.'}`,
+      message: `Take "${item.title}" down on ${this.registry.get(l.marketplace)?.displayName ?? l.marketplace} yourself${l.url ? `: ${l.url}` : '.'}`,
       accountId: l.account_id,
       itemId: item.id,
       listingId: l.id,
@@ -664,33 +664,58 @@ export class InventoryService {
     // Whatever the outcome, it is down now.
     await resolveAlerts(trx, { kinds: ['manual_delist', 'delist_failed'], listingId });
     // Without orders, "sold" may just as well be the seller's own doing: that is what was wanted.
-    // The same if an earlier try got that far before it failed.
+    // The same if an earlier try got that far before it failed. Where a listing is hidden and not
+    // marked sold, "sold" is an order: somebody bought it there.
     const seen = await trx.selectFrom('listing').selectAll().where('id', '=', listingId).executeTakeFirst();
-    const byHand = !!seen && this.registry.get(seen.marketplace)?.executor === 'worker';
+    const there = seen && this.registry.get(seen.marketplace);
+    const hides = there?.executor === 'worker' && there.takeDown === 'any';
+    const byHand = !!seen && there?.executor === 'worker' && !hides;
     if (result.outcome === 'sold' && !mayHaveActed(job) && byHand) return this.cameDown(trx, seen);
-    if (result.outcome === 'sold' && !mayHaveActed(job)) {
+    // A click that hides a listing can't have made it "sold", so there it is always a buyer.
+    if (result.outcome === 'sold' && (hides || !mayHaveActed(job))) {
       const l = await trx
         .updateTable('listing')
         .set({ status: 'sold', sold_at: now, delist_requested_at: null, updated_at: now })
         .where('id', '=', listingId)
-        .returning(['account_id', 'item_id', 'title'])
+        .returning(['account_id', 'item_id', 'title', 'marketplace'])
         .executeTakeFirst();
-      if (l) {
-        await raiseAlert(trx, {
-          kind: 'double_sale',
-          message: `"${l.title}" had already sold here too before OpenVend could delist it. Two buyers may be waiting on one item.`,
-          accountId: l.account_id,
-          itemId: l.item_id,
-          listingId,
-          jobId: job.id,
-        });
-      }
+      if (!l) return;
+      // Taken down for another reason than a sale, the item has this one buyer. The order says the rest.
+      const item = hides && l.item_id ? await trx.selectFrom('item').select('status').where('id', '=', l.item_id).executeTakeFirst() : undefined;
+      if (hides) await this.checkSalesNow(trx, l.account_id, l.marketplace);
+      if (item && item.status !== 'sold') return;
+      await raiseAlert(trx, {
+        kind: 'double_sale',
+        message: `"${l.title}" sold on ${there?.displayName ?? l.marketplace} too before OpenVend could take it down. Two buyers may be waiting on one item.`,
+        accountId: l.account_id,
+        itemId: l.item_id,
+        listingId,
+        jobId: job.id,
+      });
       return;
     }
     await trx
       .updateTable('listing')
       .set({ status: 'ended', ended_at: now, taken_down_at: now, delist_requested_at: null, updated_at: now })
       .where('id', '=', listingId)
+      .execute();
+  }
+
+  /** A look at the orders, ahead of what else waits for this account. */
+  private async checkSalesNow(trx: Database, accountId: string, marketplace: string): Promise<void> {
+    const descriptor = this.registry.get(marketplace);
+    if (!descriptor || !this.registry.supports(marketplace, 'check_sales')) return;
+    const { job, created } = await this.queue.enqueue(
+      { type: 'check_sales', executor: descriptor.executor, marketplace, accountId, payload: { accountId }, priority: ASKED_FOR, dedupeKey: `sales:${accountId}` },
+      trx,
+    );
+    if (created || job.status !== 'queued') return;
+    await trx
+      .updateTable('job')
+      .set({ priority: sql<number>`greatest(priority, ${ASKED_FOR}::int)`, run_after: sql<Date>`least(run_after, now())` })
+      .where('id', '=', job.id)
+      .where('status', '=', 'queued')
+      .where((eb) => eb.or([eb('error', 'is', null), sql<boolean>`error->>'code' <> 'rate_limited'`]))
       .execute();
   }
 

@@ -1,16 +1,16 @@
 import type { MarketplaceDescriptor } from '@openvend/contract';
 
 /**
- * Mercari runs in the browser worker (worker/src/marketplaces/mercari). So far it reads: what is for
- * sale, and the orders. Every sale there is a paid order, so a listing that sold elsewhere has to come
- * down at once, at night too.
+ * Mercari runs in the browser worker (worker/src/marketplaces/mercari). It reads what is for sale and
+ * the orders, and takes a listing down with "Deactivate". Every sale there is a paid order, so a listing
+ * that sold elsewhere has to come down at once, at night too.
  */
 export const mercariDescriptor = {
   id: 'mercari',
   name: 'Mercari',
   displayName: 'Mercari',
   executor: 'worker',
-  jobTypes: ['import_listings', 'check_sales'],
+  jobTypes: ['import_listings', 'check_sales', 'delist'],
   // Two short pages, most of the time.
   salesPollMinutes: 60,
   importPollMinutes: 1440,

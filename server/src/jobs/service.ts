@@ -364,7 +364,7 @@ export class JobService {
       if (error.message === ALREADY_DOWN) return;
       await raiseAlert(trx, {
         kind: 'delist_failed',
-        message: `Couldn't delist a listing on ${job.marketplace}: ${error.message.replace(/\.$/, '')}. ${mayHaveActed(job) ? 'It may still be up: check, and' : 'It is still up;'} remove it by hand.`,
+        message: `Couldn't take a listing down on ${(job.marketplace && this.registry.get(job.marketplace)?.displayName) ?? job.marketplace}: ${error.message.replace(/\.$/, '')}. ${mayHaveActed(job) ? 'It may still be up: check, and' : 'It is still up;'} take it down there yourself.`,
         accountId: job.account_id,
         itemId: job.item_id,
         listingId: job.listing_id,

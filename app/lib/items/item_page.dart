@@ -97,7 +97,7 @@ class _ItemView extends ConsumerWidget {
     final ok = await confirm(
       context,
       title: 'Take this listing down?',
-      message: 'OpenVend ends "${item.title}" on $where. The item stays in your inventory.',
+      message: 'Buyers no longer see "${item.title}" on $where. The item stays in your inventory.',
       action: 'Take down',
       destructive: true,
     );
@@ -115,7 +115,7 @@ class _ItemView extends ConsumerWidget {
         showMessage(
           context,
           r.delistJobs == 0
-              ? "OpenVend can't take it down there. See Alerts for what to do by hand."
+              ? 'Take it down there yourself. Alerts has the link.'
               : 'Taking down ${plural(r.delistJobs, 'listing')}.',
         );
       }
