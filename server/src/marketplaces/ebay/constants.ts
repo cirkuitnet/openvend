@@ -10,6 +10,8 @@ export interface EbayEndpoints {
   viewItem: (itemId: string) => string;
   /** Where a seller sets up business policies. */
   policies: string;
+  /** The seller's own overview. eBay shows there what an account still has to do. */
+  account: string;
 }
 
 export const EBAY_ENDPOINTS: Record<EbayEnv, EbayEndpoints> = {
@@ -21,6 +23,7 @@ export const EBAY_ENDPOINTS: Record<EbayEnv, EbayEndpoints> = {
     trading: 'https://api.ebay.com/ws/api.dll',
     viewItem: (id) => `https://www.ebay.com/itm/${encodeURIComponent(id)}`,
     policies: 'https://www.ebay.com/bp',
+    account: 'https://www.ebay.com/mye/myebay/summary',
   },
   sandbox: {
     authorize: 'https://auth.sandbox.ebay.com/oauth2/authorize',
@@ -30,6 +33,7 @@ export const EBAY_ENDPOINTS: Record<EbayEnv, EbayEndpoints> = {
     trading: 'https://api.sandbox.ebay.com/ws/api.dll',
     viewItem: (id) => `https://sandbox.ebay.com/itm/${encodeURIComponent(id)}`,
     policies: 'https://www.bizpolicy.sandbox.ebay.com/businesspolicy',
+    account: 'https://www.sandbox.ebay.com/mye/myebay/summary',
   },
 };
 

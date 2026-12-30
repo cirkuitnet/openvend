@@ -244,6 +244,8 @@ export const JobError = z.object({
   acted: z.boolean().optional(),
   /** The marketplace needs answers about the item that only a person can give. */
   needsDetails: z.boolean().optional(),
+  /** The account itself isn't ready, and this page of the marketplace settles it. Nothing else goes up until someone tries again. */
+  accountUrl: z.url().optional(),
 });
 export type JobError = z.infer<typeof JobError>;
 
@@ -256,7 +258,7 @@ export class AdapterError extends Error {
   constructor(
     readonly code: JobErrorCode,
     message: string,
-    readonly options: { retryable?: boolean; retryAfterSeconds?: number; needsDetails?: boolean; cause?: unknown } = {},
+    readonly options: { retryable?: boolean; retryAfterSeconds?: number; needsDetails?: boolean; accountUrl?: string; cause?: unknown } = {},
   ) {
     super(message, { cause: options.cause });
     this.name = 'AdapterError';
@@ -269,6 +271,7 @@ export class AdapterError extends Error {
       retryable: this.options.retryable ?? defaultRetryable(this.code),
       ...(this.options.retryAfterSeconds ? { retryAfterSeconds: this.options.retryAfterSeconds } : {}),
       ...(this.options.needsDetails ? { needsDetails: true } : {}),
+      ...(this.options.accountUrl ? { accountUrl: this.options.accountUrl } : {}),
     };
   }
 }

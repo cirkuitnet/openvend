@@ -42,6 +42,8 @@ export interface Problem {
   message: string | null;
   /** Answering the marketplace's questions settles it. */
   needsDetails: boolean;
+  /** The account isn't ready: where to settle that. */
+  accountUrl: string | null;
 }
 
 /** Items that are meant to go up somewhere and can't until a person does something. */
@@ -64,7 +66,7 @@ export class ToFix {
     for (const account of accounts) {
       if (!this.posting.settings(account).listItems || !(await this.posting.canList(account))) continue;
       const [unanswered, failures] = [await this.posting.unanswered(account), await this.posting.failures(account)];
-      const unclear = [...failures].filter(([, f]) => f.mayBeUp).map(([id]) => id);
+      const unclear = [...failures].filter(([, f]) => f.mayBeUp || f.accountUrl).map(([id]) => id);
       const minSide = this.registry.get(account.marketplace)?.minPhotoSide;
       const { rows } = await sql<{ itemId: string; state: ChoiceState; ownTitle: string | null; details: PostingDetails | null; postError: string | null; hasPhoto: boolean }>`
         SELECT "itemId", state, "ownTitle", details, "postError",
@@ -75,7 +77,7 @@ export class ToFix {
       for (const row of rows) {
         const here = { account, details: row.details ?? {}, title: row.ownTitle };
         const add = (kind: FixKind, more: Partial<Problem> = {}) => {
-          const problem: Problem = { kind, accounts: [here], field: null, titleMax: null, message: null, needsDetails: false, ...more };
+          const problem: Problem = { kind, accounts: [here], field: null, titleMax: null, message: null, needsDetails: false, accountUrl: null, ...more };
           const known = found.get(row.itemId);
           const same = known?.find((p) => sameProblem(p, problem));
           if (same) same.accounts.push(here);
@@ -87,6 +89,9 @@ export class ToFix {
         if (row.state === 'listed') continue;
         if (failure?.mayBeUp) {
           add('may_be_up', { message: row.postError });
+        } else if (failure?.accountUrl) {
+          // Everything else waits for this, whatever state the item is in by now.
+          add('failed', { message: row.postError, accountUrl: failure.accountUrl });
         } else if (need) {
           add(need, {
             titleMax: this.registry.get(account.marketplace)?.text?.titleMax ?? null,

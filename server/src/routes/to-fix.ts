@@ -36,6 +36,8 @@ const ProblemDto = z
     message: z.string().optional(),
     /** For `item`: the marketplace asks something that nobody answered yet. */
     needsDetails: z.boolean().default(false),
+    /** For `failed`: the account isn't ready, and this page of the marketplace settles it. */
+    accountUrl: z.string().optional(),
   })
   .meta({ id: 'Fix' });
 
@@ -52,6 +54,7 @@ const toProblemDto = (p: Problem): z.infer<typeof ProblemDto> => ({
   titleMax: p.kind === 'title' ? (p.titleMax ?? undefined) : undefined,
   message: p.message ?? undefined,
   needsDetails: p.needsDetails,
+  accountUrl: p.accountUrl ?? undefined,
 });
 
 const ToFixPage = z

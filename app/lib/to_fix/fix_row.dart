@@ -67,7 +67,10 @@ class _Problem extends ConsumerWidget {
     final accounts = ref.watch(accountsProvider).value ?? const <Account>[];
     final where = {
       for (final a in fix.accounts)
-        markets.account(accounts, id: a.accountId, marketplace: a.marketplace, label: a.label),
+        // They have to sign in there as this one.
+        fix.accountUrl != null
+            ? markets.fullAccount(a.marketplace, a.label)
+            : markets.account(accounts, id: a.accountId, marketplace: a.marketplace, label: a.label),
     }.join(', ');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

@@ -576,6 +576,30 @@ class _PlannedRow extends ConsumerWidget {
       _ when choice.waitsFor == WaitReason.next => ('Up next', null),
       _ => ('Waiting to be listed', waitReason(choice, markets)),
     };
+    // Something about the account comes first, on the marketplace itself.
+    final settle = choice.state == ItemMarketplaceState.failed ? choice.accountUrl : null;
+    final tryAgain = TextButton(
+      onPressed: () => attempt(context, () async {
+        await ref
+            .read(apiProvider)
+            .items
+            .updateItem(
+              id: item.id,
+              body: ItemPatch(
+                marketplaces: [
+                  MarketplaceChoice(
+                    accountId: choice.accountId,
+                    enabled: true,
+                    priceCents: (value: choice.ownPriceCents),
+                  ),
+                ],
+              ),
+            );
+        refreshInventory(ref.invalidate);
+        if (context.mounted) showMessage(context, 'OpenVend tries $name again.');
+      }),
+      child: const Text('Try again'),
+    );
     return ListTile(
       contentPadding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
       title: Text(markets.fullAccount(choice.marketplace, choice.label)),
@@ -601,6 +625,22 @@ class _PlannedRow extends ConsumerWidget {
               ],
             ),
             if (detail != null) Text(detail),
+            if (settle != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.open_in_new, size: 18),
+                      label: Text('Open $name'),
+                      onPressed: () => launchUrl(Uri.parse(settle), mode: LaunchMode.externalApplication),
+                    ),
+                    tryAgain,
+                  ],
+                ),
+              ),
           ],
         ),
       ),
@@ -629,28 +669,7 @@ class _PlannedRow extends ConsumerWidget {
               child: const Text('Fill in'),
             )
           : failed
-          ? TextButton(
-              onPressed: () => attempt(context, () async {
-                await ref
-                    .read(apiProvider)
-                    .items
-                    .updateItem(
-                      id: item.id,
-                      body: ItemPatch(
-                        marketplaces: [
-                          MarketplaceChoice(
-                            accountId: choice.accountId,
-                            enabled: true,
-                            priceCents: (value: choice.ownPriceCents),
-                          ),
-                        ],
-                      ),
-                    );
-                refreshInventory(ref.invalidate);
-                if (context.mounted) showMessage(context, 'OpenVend tries $name again.');
-              }),
-              child: const Text('Try again'),
-            )
+          ? (settle == null ? tryAgain : null)
           : choice.canListNow
           ? AsyncButton(
               label: 'List now',

@@ -200,6 +200,8 @@ export const ItemMarketplaceDto = z.object({
   mayBeUp: z.boolean(),
   /** It failed because the marketplace asks something nobody answered. Its details settle it. */
   needsDetails: z.boolean(),
+  /** It failed because the account isn't ready. This page of the marketplace settles it. */
+  accountUrl: z.string().nullable(),
   /** Whether "List now" would do something. */
   canListNow: z.boolean(),
   /** It is going up right now. */
@@ -224,6 +226,7 @@ export const toItemMarketplaceDto = (c: ItemChoice): z.infer<typeof ItemMarketpl
   error: c.postError,
   mayBeUp: c.mayBeUp,
   needsDetails: c.needsDetails,
+  accountUrl: c.accountUrl,
   canListNow: c.canListNow,
   posting: c.posting,
   waitsFor: c.waitsFor,

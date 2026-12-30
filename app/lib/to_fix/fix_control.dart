@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api.dart';
 import '../core/data.dart';
@@ -113,6 +114,10 @@ class FixControl extends ConsumerWidget {
         ),
       ),
       FixKind.item => button('Edit item', () => context.go('/items/${item.id}/edit')),
+      _ when fix.accountUrl != null => button(
+        'Open ${ref.watch(marketsProvider).name(fix.accounts.first.marketplace)}',
+        () => launchUrl(Uri.parse(fix.accountUrl!), mode: LaunchMode.externalApplication),
+      ),
       // "Try again" above the list covers these.
       _ => const SizedBox.shrink(),
     };

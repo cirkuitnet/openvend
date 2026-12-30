@@ -112,6 +112,10 @@ export class EbayClient {
     return this.config.env;
   }
 
+  get accountUrl(): string {
+    return this.endpoints.account;
+  }
+
   viewItemUrl(itemId: string): string {
     return this.endpoints.viewItem(itemId);
   }

@@ -374,6 +374,26 @@ describe('posting to eBay', () => {
     expect(form.missing).toContain('Fabric Type');
   });
 
+  it('says what to do when the seller account is not finished, and holds the rest back', async () => {
+    const words = "Before you can list this item we need some additional information to create a seller's account.";
+    const page = 'https://register.ebay.com/seller-reg?client=API';
+    mock.trading('AddFixedPriceItem', () => tradingError('AddFixedPriceItem', '640', words).replace('</Errors>', `<ErrorParameters ParamID="4"><Value>${page}</Value></ErrorParameters></Errors>`));
+    const id = await add(FULL);
+    await round();
+    expect(await on(id)).toMatchObject({ state: 'failed', error: expect.stringContaining('Finish your seller sign-up'), accountUrl: page });
+    const res = await app.inject({ method: 'GET', url: '/api/items/to-fix', headers });
+    expect(res.json()).toMatchObject({ failed: 1, items: [{ fixes: [{ kind: 'failed', accountUrl: expect.any(String) }] }] });
+    // It would be the same for every other item.
+    const other = await add(FULL, { sku: null });
+    await round();
+    expect(sent()).toHaveLength(1);
+    expect(await on(other)).toMatchObject({ state: 'waiting', waitsFor: 'check' });
+    // The refused try doesn't use up a turn.
+    await call('POST', '/items/to-fix/retry');
+    await round();
+    expect(sent()).toHaveLength(2);
+  });
+
   it('waits out a selling limit without blaming the item', async () => {
     mock.trading('AddFixedPriceItem', () => tradingError('AddFixedPriceItem', '21919188', 'You have reached your selling limit.'));
     const id = await add(FULL);

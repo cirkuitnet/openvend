@@ -19,6 +19,7 @@ class ItemMarketplace {
     required this.error,
     required this.mayBeUp,
     required this.needsDetails,
+    required this.accountUrl,
     required this.canListNow,
     required this.posting,
     required this.waitsFor,
@@ -43,6 +44,9 @@ class ItemMarketplace {
     if (!json.containsKey("error")) {
       throw ArgumentError("Missing required property: error");
     }
+    if (!json.containsKey("accountUrl")) {
+      throw ArgumentError("Missing required property: accountUrl");
+    }
     if (!json.containsKey("waitsUntil")) {
       throw ArgumentError("Missing required property: waitsUntil");
     }
@@ -60,6 +64,7 @@ class ItemMarketplace {
       error: json["error"] as String?,
       mayBeUp: json["mayBeUp"] as bool,
       needsDetails: json["needsDetails"] as bool,
+      accountUrl: json["accountUrl"] as String?,
       canListNow: json["canListNow"] as bool,
       posting: json["posting"] as bool,
       waitsFor: WaitReason.fromJson(json["waitsFor"]),
@@ -98,6 +103,8 @@ class ItemMarketplace {
 
   final bool needsDetails;
 
+  final String? accountUrl;
+
   final bool canListNow;
 
   final bool posting;
@@ -122,6 +129,7 @@ class ItemMarketplace {
     "error",
     "mayBeUp",
     "needsDetails",
+    "accountUrl",
     "canListNow",
     "posting",
     "waitsFor",
@@ -147,6 +155,7 @@ class ItemMarketplace {
     "error": this.error,
     "mayBeUp": this.mayBeUp,
     "needsDetails": this.needsDetails,
+    "accountUrl": this.accountUrl,
     "canListNow": this.canListNow,
     "posting": this.posting,
     "waitsFor": this.waitsFor.toJson(),

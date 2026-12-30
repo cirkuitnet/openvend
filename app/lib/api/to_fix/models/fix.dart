@@ -12,6 +12,7 @@ class Fix {
     this.titleMax,
     this.message,
     required this.needsDetails,
+    this.accountUrl,
     this.additionalProperties = const {},
   });
 
@@ -26,6 +27,7 @@ class Fix {
     titleMax: json.containsKey("titleMax") ? json["titleMax"] as int : null,
     message: json.containsKey("message") ? json["message"] as String : null,
     needsDetails: json["needsDetails"] as bool,
+    accountUrl: json.containsKey("accountUrl") ? json["accountUrl"] as String : null,
     additionalProperties: {
       for (final entry in json.entries)
         if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -44,7 +46,9 @@ class Fix {
 
   final bool needsDetails;
 
-  static const _knownKeys = <String>{"kind", "accounts", "fields", "titleMax", "message", "needsDetails"};
+  final String? accountUrl;
+
+  static const _knownKeys = <String>{"kind", "accounts", "fields", "titleMax", "message", "needsDetails", "accountUrl"};
 
   final Map<String, Object?> additionalProperties;
 
@@ -57,5 +61,6 @@ class Fix {
     if (this.titleMax != null) "titleMax": this.titleMax,
     if (this.message != null) "message": this.message,
     "needsDetails": this.needsDetails,
+    if (this.accountUrl != null) "accountUrl": this.accountUrl,
   };
 }

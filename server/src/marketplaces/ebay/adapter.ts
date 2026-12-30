@@ -70,9 +70,19 @@ const MAX_PAGES = 125;
 const ALREADY_CLOSED = '1047';
 /** Trading error: a listing with this UUID was made before. */
 const SAME_UUID = '488';
+/** Trading errors: "we need some additional information to create a seller's account". Registering as a seller isn't finished. */
+const NOT_A_SELLER = ['120', '640'];
 const MAX_PHOTOS = 24;
 /** eBay zooms up to 1600 pixels, and wants no more than 12 MB. */
 const PHOTO_SIDE = 2400;
+
+/** eBay names the page to register on, among the parameters of the error. */
+function registrationPage(err: EbayTradingError): string | undefined {
+  const errors = (err.response.Errors as { ErrorCode?: unknown; ErrorParameters?: unknown }[] | undefined) ?? [];
+  const said = JSON.stringify(errors.filter((e) => NOT_A_SELLER.includes(String(e.ErrorCode))).map((e) => e.ErrorParameters ?? null));
+  const url = /https:\/\/[\w.-]+\.ebay\.com\/[^\s"'<>\\]*/.exec(said)?.[0].replace(/&amp;/g, '&').replace(/[.,;)]+$/, '');
+  return url && URL.canParse(url) ? url : undefined;
+}
 
 export interface EbayContext {
   client: EbayClient;
@@ -252,6 +262,12 @@ export class EbayAdapter implements ServerAdapter<EbayContext> {
     } catch (err) {
       if (!(err instanceof EbayTradingError)) throw err;
       if (!err.errorCodes.includes(SAME_UUID)) {
+        if (NOT_A_SELLER.some((c) => err.errorCodes.includes(c))) {
+          throw new AdapterError('error', 'Finish your seller sign-up on eBay first.', {
+            accountUrl: registrationPage(err) ?? ctx.client.accountUrl,
+            cause: err,
+          });
+        }
         const lacks = /^The item specific (.+?) is missing/.exec(err.explanation)?.[1];
         if (lacks) await this.insist(payload, lacks);
         if (lacks) throw new AdapterError('unsupported', `eBay needs ${lacks}`, { needsDetails: true, cause: err });

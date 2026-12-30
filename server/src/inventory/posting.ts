@@ -103,7 +103,7 @@ export const POSTING_HOLDS = [
   'setup',
   /** Until its first import is done, OpenVend doesn't know what is listed there already. */
   'first_import',
-  /** Browser marketplaces: a listing may or may not be up, or several failed. A person has to look first. */
+  /** The account isn't ready, a listing may or may not be up, or several failed. A person has to look first. */
   'check',
 ] as const;
 export type PostingHold = (typeof POSTING_HOLDS)[number];
@@ -197,6 +197,8 @@ export interface Failure {
   mayBeUp: boolean;
   /** The marketplace asks something that nobody answered yet. */
   needsDetails: boolean;
+  /** The account isn't ready: where on the marketplace to settle that. */
+  accountUrl: string | null;
 }
 
 /** Everything about one item on one account. */
@@ -210,6 +212,7 @@ export interface ItemChoice extends Choice, Turn {
   mayBeUp: boolean;
   /** For `failed`: answering the marketplace's questions settles it. */
   needsDetails: boolean;
+  accountUrl: string | null;
 }
 
 export interface ChoiceInput {
@@ -335,6 +338,7 @@ export class PostingService {
       missing: missing.map((f) => f.needs!),
       mayBeUp: failure?.mayBeUp ?? false,
       needsDetails: failure?.needsDetails ?? false,
+      accountUrl: failure?.accountUrl ?? null,
       account,
     };
   }
@@ -360,12 +364,13 @@ export class PostingService {
    * counts whatever happened to the item since: switched off or sold, someone still has to look.
    */
   async failures(account: Pick<Account, 'id' | 'marketplace'>, db: Database = this.db): Promise<Map<string, Failure>> {
-    const { rows } = await sql<{ itemId: string; code: string | null; acted: boolean | null; needsDetails: boolean | null; wanted: boolean }>`
-      SELECT m.item_id AS "itemId", j.code, j.acted, j.needs_details AS "needsDetails", m.enabled AND i.status = 'active' AS wanted
+    const { rows } = await sql<{ itemId: string; code: string | null; acted: boolean | null; needsDetails: boolean | null; accountUrl: string | null; wanted: boolean }>`
+      SELECT m.item_id AS "itemId", j.code, j.acted, j.needs_details AS "needsDetails", j.account_url AS "accountUrl", m.enabled AND i.status = 'active' AS wanted
       FROM item_marketplace m
       JOIN item i ON i.id = m.item_id
       LEFT JOIN (
-        SELECT DISTINCT ON (item_id) item_id, error->>'code' AS code, ${MAY_BE_UP} AS acted, (error->>'needsDetails')::boolean AS needs_details
+        SELECT DISTINCT ON (item_id) item_id, error->>'code' AS code, ${MAY_BE_UP} AS acted, (error->>'needsDetails')::boolean AS needs_details,
+          error->>'accountUrl' AS account_url
         FROM job WHERE type = 'post_listing' AND account_id = ${account.id} AND status = 'failed'
         ORDER BY item_id, created_at DESC
       ) j ON j.item_id = m.item_id
@@ -378,11 +383,11 @@ export class PostingService {
     `.execute(db);
     const d = this.registry.get(account.marketplace);
     return new Map(
-      rows.flatMap(({ itemId, code, acted, needsDetails, wanted }): [string, Failure][] => {
+      rows.flatMap(({ itemId, code, acted, needsDetails, accountUrl, wanted }): [string, Failure][] => {
         const aboutItem = code === 'unsupported';
         // A worker says when it publishes. An API may have gone through although the answer got lost.
         const mayBeUp = d?.executor === 'server' ? !d.safeToRepost && !aboutItem : (acted ?? false);
-        return wanted || mayBeUp ? [[itemId, { aboutItem, mayBeUp, needsDetails: !!needsDetails }]] : [];
+        return wanted || mayBeUp ? [[itemId, { aboutItem, mayBeUp, needsDetails: !!needsDetails, accountUrl }]] : [];
       }),
     );
   }
@@ -595,10 +600,11 @@ export class PostingService {
     return this.registry.get(account.marketplace)!.executor === 'server' || workerCan(this.db, account, 'post_listing');
   }
 
-  /** Stop at one that may be up, or at several failures that weren't about the item itself, until someone settles them. */
+  /** Stop when the account isn't ready, at one that may be up, or at several failures that weren't about the item itself, until someone settles them. */
   private async needsALook(account: Account): Promise<boolean> {
-    if (this.registry.get(account.marketplace)?.executor !== 'worker') return false;
     const failures = [...(await this.failures(account)).values()];
+    if (failures.some((f) => f.accountUrl)) return true;
+    if (this.registry.get(account.marketplace)?.executor !== 'worker') return false;
     return failures.some((f) => f.mayBeUp) || failures.filter((f) => !f.aboutItem).length >= MAX_FAILURES;
   }
 
@@ -615,7 +621,7 @@ export class PostingService {
       SELECT max(created_at) AS last, count(*) FILTER (WHERE created_at >= ${startOfDay(now)}) AS today
       FROM job
       WHERE account_id = ${accountId} AND type = 'post_listing' AND status <> 'cancelled' AND priority < ${LIST_NOW}
-        AND NOT (status = 'failed' AND COALESCE((error->>'needsDetails')::boolean, false))
+        AND NOT (status = 'failed' AND COALESCE((error->>'needsDetails')::boolean, error ? 'accountUrl', false))
     `.execute(this.db);
     return { last: rows[0]!.last, today: Number(rows[0]!.today) };
   }

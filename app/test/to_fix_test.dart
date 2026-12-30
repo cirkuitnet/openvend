@@ -147,6 +147,7 @@ void main() {
       'priceCents': 2000,
       'missing': <Object?>[],
       'mayBeUp': false,
+      'accountUrl': null,
       'needsDetails': false,
       'error': null,
       'canListNow': false,
@@ -308,5 +309,23 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Mine'), findsOneWidget);
     expect(server.calls.where((c) => c.path.endsWith('/ebay/fill')), hasLength(1));
+  });
+
+  testWidgets('a seller account that is not ready is settled on the marketplace', (t) async {
+    items = [
+      item(1, 'Doll', [
+        fix(
+          'failed',
+          on: ['ebay'],
+          more: {'message': 'Finish your seller sign-up on eBay first.', 'accountUrl': 'https://register.ebay.com/'},
+        ),
+      ]),
+    ];
+    await t.pumpApp(server, size: const Size(390, 844));
+    await t.tap(find.text('To fix 1'));
+    await t.pumpAndSettle();
+    expect(find.text('Finish your seller sign-up on eBay first.'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'Open eBay'), findsOneWidget);
+    expect(t.takeException(), isNull);
   });
 }
