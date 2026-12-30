@@ -5,7 +5,7 @@ A second OpenVend for testing. It can't touch your real listings, and its data c
 | | Real server | Dev instance |
 |---|---|---|
 | eBay | Production or sandbox | Sandbox only. With production keys it doesn't start. |
-| Facebook | The real one | A stand-in that runs inside the worker |
+| Facebook, Mercari | The real ones | Stand-ins that run inside the worker |
 | Every screen | | A purple **DEV** bar |
 | **Test data** page | | Adds sample items, wipes everything |
 
@@ -27,7 +27,7 @@ docker compose logs server    # the setup code
 `openvend-dev`. So the containers, database, photos and logins are its own. Open it on port 2291.
 
 Leave about 1.5 GB of memory free for it. Most of that is for the worker's browser, which only runs while
-there is something to do on Facebook. Don't need Facebook? Set `WORKER_REPLICAS=0`.
+there is something to do on Facebook or Mercari. Don't need them? Set `WORKER_REPLICAS=0`.
 
 ## Facebook
 
@@ -40,6 +40,11 @@ the next sales check finds it. **Start over** on its home page brings the first 
 
 It has only the pages OpenVend uses, and the worker goes through them faster than on the real site. That
 something works here doesn't prove that it works on Facebook.
+
+## Mercari
+
+The same, on port 2293: any email address and password, and the code is 123456. **Buy this one** on its
+home page is how something sells there. `MERCARI_STAND_IN_PORT` and `MERCARI_STAND_IN_URL` in `.env` move it.
 
 ## Keeping them apart
 

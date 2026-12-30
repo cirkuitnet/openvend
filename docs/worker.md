@@ -1,7 +1,9 @@
 # The browser worker
 
-Some marketplaces (Facebook) have no API for sellers. OpenVend uses them the way you do: in a
+Some marketplaces (Facebook, Mercari) have no API for sellers. OpenVend uses them the way you do: in a
 real browser that is signed in as you. That browser runs in the `worker` container.
+
+This page is about Facebook. Mercari has [its own](mercari.md).
 
 ## Connect Facebook
 
@@ -223,7 +225,7 @@ npm test -w @openvend/worker      # needs Xvfb and `npx playwright install chrom
 OPENVEND_URL=http://localhost:8080 WORKER_TOKEN=ovw_... PROFILE_DIR=./profiles npx tsx worker/src/main.ts
 ```
 
-The tests sign in to a stand-in for Facebook (`worker/src/marketplaces/facebook/stand-in.ts`). A new marketplace
+The tests sign in to a stand-in for each marketplace (`worker/src/marketplaces/<id>/stand-in.ts`). A new marketplace
 implements `BrowserAdapter` (`worker/src/marketplaces/adapter.ts`), gets a line in
 `worker/src/marketplaces/index.ts` and a descriptor in `server/src/marketplaces/<id>/descriptor.ts`. See
 "Adding a marketplace" in [architecture.md](architecture.md).

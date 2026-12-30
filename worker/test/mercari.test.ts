@@ -1,0 +1,259 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Browsers } from '../src/browsers.js';
+import type { PageContext } from '../src/marketplaces/adapter.js';
+import { MercariAdapter } from '../src/marketplaces/mercari/index.js';
+import { warningIn } from '../src/marketplaces/mercari/session.js';
+import { type FakeItem, type FakeMercari, fakeMercari } from '../src/marketplaces/mercari/stand-in.js';
+import { LiveSignIn } from '../src/sign-in.js';
+
+let mercari: FakeMercari;
+let adapter: MercariAdapter;
+let browsers: Browsers;
+const account = randomUUID();
+const NOW = Math.floor(Date.now() / 1000);
+const DAY = 86_400;
+
+beforeAll(async () => {
+  mercari = await fakeMercari();
+  adapter = new MercariAdapter(mercari.origin, 0.01, 'https://www.mercari.com');
+  browsers = new Browsers(await mkdtemp(join(tmpdir(), 'ov-mercari-')), {
+    ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}),
+    chromiumSandbox: false,
+  });
+});
+afterAll(() => mercari.close());
+beforeEach(() => {
+  mercari.listings = [];
+  mercari.pageSize = 2;
+  mercari.rendered = false;
+  mercari.trouble = null;
+  mercari.sortSoldBy = 'updated';
+  mercari.silentOn = [];
+  mercari.onPage = null;
+  mercari.asked.length = 0;
+});
+
+const item = (n: number, more: Partial<FakeItem> = {}): FakeItem => ({ id: `m${n}`, name: `Thing ${n}`, price: 1000 + n, status: 'on_sale', updated: NOW - n * DAY, ...more });
+const sold = (n: number, daysAgo: number, more: Partial<FakeItem> = {}): FakeItem =>
+  item(n, { status: 'sold_out', updated: NOW - daysAgo * DAY, order: { orderId: `order-${n}`, status: 'done' }, buyer: { id: `9${n}`, name: 'Private Person' }, ...more });
+const run = <T>(f: (ctx: PageContext) => Promise<T>) => browsers.use(account, (context) => f({ context, page: context.pages()[0]! }));
+const until = async (ok: () => boolean) => {
+  const deadline = Date.now() + 15_000;
+  while (!ok()) {
+    if (Date.now() > deadline) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 50));
+  }
+};
+
+it('lets a person sign in with email, password and a code, and knows who they are from their own listings', async () => {
+  const seen = { live: false, pictures: 0 };
+  const signIn: LiveSignIn = new LiveSignIn(
+    adapter,
+    { live: () => (seen.live = true), picture: () => (seen.pictures++, signIn.ack()), notice() {}, field() {} },
+    null,
+    { width: 900, height: 640 },
+  );
+  const giveUp = setTimeout(() => signIn.abort(), 60_000);
+  const done = browsers.use(account, (c) => signIn.run(c));
+  await until(() => seen.live && seen.pictures > 0);
+  const type = async (text: string) => {
+    signIn.input({ type: 'text', text });
+    signIn.input({ type: 'key', key: 'Enter', modifiers: [] });
+    await new Promise((r) => setTimeout(r, 1500));
+  };
+  // The email field has the cursor.
+  signIn.input({ type: 'text', text: 'robin@example.com' });
+  signIn.input({ type: 'key', key: 'Tab', modifiers: [] });
+  await type('a password');
+  await type('123456');
+  expect(await done).toBe('700123');
+  clearTimeout(giveUp);
+});
+
+it('finds the seller from any page of the site, by opening their listings', async () => {
+  const user = await run(async (ctx) => {
+    await ctx.page.goto(`${mercari.origin}/`);
+    for (let i = 0; i < 100; i++) {
+      const now = await adapter.signedInUser(ctx);
+      if (now) return now;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return null;
+  });
+  expect(user).toBe('700123');
+});
+
+describe('import', () => {
+  it('reads what is for sale page by page, and says that it is all of it', async () => {
+    mercari.listings = [1, 2, 3, 4, 5].map((n) => item(n));
+    mercari.listings.push(item(6, { status: 'stop' }), sold(7, 1));
+    const result = await run((ctx) => adapter.importListings(ctx, { accountId: account, knownExternalIds: [] }));
+    expect(result).toMatchObject({ complete: true, confirmed: true, reachedEnd: true, scanned: 5 });
+    expect(result.listings.map((l) => l.externalId)).toEqual(['m1', 'm2', 'm3', 'm4', 'm5']);
+    expect(result.listings[0]).toEqual({
+      externalId: 'm1',
+      url: 'https://www.mercari.com/us/item/m1/',
+      status: 'active',
+      title: 'Thing 1',
+      price: { amountCents: 1001, currency: 'USD' },
+      quantity: 1,
+      photoUrls: ['https://u-mercari-images.mercdn.net/photos/m1_1.jpg'],
+      position: 1,
+    });
+    // The page asked, not the worker: nothing went out without the page's own token.
+    expect(mercari.asked).toEqual(['on_sale 1', 'on_sale 2', 'on_sale 3']);
+    expect(mercari.refused).toBe(0);
+  });
+
+  it('looks among the inactive ones for a listing that is no longer for sale, and never calls one sold', async () => {
+    mercari.listings = [item(1), item(2, { status: 'stop' }), sold(3, 0)];
+    const result = await run((ctx) => adapter.importListings(ctx, { accountId: account, knownExternalIds: ['m1', 'm2', 'm3'], unsoldOnly: true, activeExternalIds: ['m1', 'm2', 'm3'] }));
+    expect(result.listings.map((l) => [l.externalId, l.status])).toEqual([
+      ['m1', 'active'],
+      ['m2', 'ended'],
+    ]);
+    expect(result.complete).toBe(true);
+    expect(mercari.asked).toEqual(['on_sale 1', 'stop 1']);
+  });
+
+  it('reads a list that came with the page', async () => {
+    mercari.rendered = true;
+    mercari.pageSize = 20;
+    mercari.listings = [item(1), item(2)];
+    const result = await run((ctx) => adapter.importListings(ctx, { accountId: account, knownExternalIds: [] }));
+    expect(result.listings.map((l) => l.title)).toEqual(['Thing 1', 'Thing 2']);
+    expect(result.complete).toBe(true);
+  });
+
+  it('reports an empty list as one, and leaves it to a second look to believe it', async () => {
+    expect(await run((ctx) => adapter.importListings(ctx, { accountId: account, knownExternalIds: [] }))).toEqual({ listings: [], scanned: 0, reachedEnd: true, confirmed: false, complete: true });
+  });
+
+  it("doesn't vouch for a list that changed while it was read, or that Mercari didn't count", async () => {
+    mercari.listings = [1, 2, 3].map((n) => item(n));
+    // One sells between two pages: the rest moves up, and one is never seen.
+    mercari.onPage = (_, page) => void (page === 2 && mercari.listings.shift());
+    const moved = await run((ctx) => adapter.importListings(ctx, { accountId: account, knownExternalIds: [] }));
+    expect(moved).toMatchObject({ complete: false, confirmed: false, reachedEnd: true });
+
+    mercari.onPage = null;
+    mercari.listings = [1, 2, 3].map((n) => item(n));
+    mercari.silentOn = ['totalCount'];
+    const uncounted = await run((ctx) => adapter.importListings(ctx, { accountId: account, knownExternalIds: [] }));
+    expect(uncounted.listings).toHaveLength(3);
+    expect(uncounted).toMatchObject({ complete: false, confirmed: false });
+  });
+
+  it('stops at the number of listings asked for', async () => {
+    mercari.listings = [1, 2, 3, 4, 5].map((n) => item(n));
+    const result = await run((ctx) => adapter.importListings(ctx, { accountId: account, knownExternalIds: [], maxListings: 4 }));
+    expect(result).toMatchObject({ complete: false, reachedEnd: false, scanned: 4 });
+  });
+
+  it('saves what it read when Mercari objects halfway', async () => {
+    mercari.listings = [1, 2, 3, 4].map((n) => item(n));
+    mercari.onPage = () => void (mercari.trouble = 'slow down');
+    const saved: string[] = [];
+    const report: PageContext['report'] = async (listings) => (saved.push(...listings.map((l) => l.externalId)), true);
+    await expect(run((ctx) => adapter.importListings({ ...ctx, report }, { accountId: account, knownExternalIds: [] }))).rejects.toMatchObject({ code: 'rate_limited' });
+    expect(saved).toEqual(['m1', 'm2']);
+  });
+});
+
+describe('sales', () => {
+  const check = (since: number, max?: number) =>
+    run((ctx) => adapter.checkSales(ctx, { accountId: account, since: new Date(since * 1000).toISOString(), activeExternalIds: [], ...(max ? { maxListings: max } : {}) }));
+
+  it('reports each order once, with its number and price and nothing about the buyer', async () => {
+    mercari.listings = [
+      item(1),
+      item(2, { status: 'trading', updated: NOW - 60, order: { orderId: 'order-2', status: 'wait_shipping' }, buyer: { id: '77', name: 'Private Person' } }),
+      sold(3, 1, { price: 2465 }),
+      sold(4, 40),
+    ];
+    const result = await check(NOW - 7 * DAY);
+    expect(result.sales).toEqual([
+      { externalListingId: 'm2', orderId: 'order-2', lineId: 'order-2', quantity: 1, price: { amountCents: 1002, currency: 'USD' }, soldAt: new Date((NOW - 60) * 1000).toISOString(), cancelled: false },
+      { externalListingId: 'm3', orderId: 'order-3', lineId: 'order-3', quantity: 1, price: { amountCents: 2465, currency: 'USD' }, soldAt: new Date((NOW - DAY) * 1000).toISOString(), cancelled: false },
+    ]);
+    expect(result.statusUpdates).toEqual([]);
+    expect(JSON.stringify(result)).not.toMatch(/Private|buyer|77/);
+    expect(mercari.refused).toBe(0);
+  });
+
+  it('stops at orders older than the last look, where the newest change comes first', async () => {
+    mercari.listings = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => sold(n, n));
+    const result = await check(NOW - 1.5 * DAY);
+    expect(result.sales!.map((s) => s.orderId)).toEqual(['order-1']);
+    expect(mercari.asked).toEqual(['trading 1', 'sold_out 1', 'sold_out 2']);
+  });
+
+  it('reads on when the list is sorted another way', async () => {
+    mercari.sortSoldBy = 'created';
+    // Listed long ago, sold today: the last one in the list.
+    mercari.listings = [...[1, 2, 3, 4].map((n) => sold(n, 30 + n)), sold(5, 0)];
+    const result = await check(NOW - DAY);
+    expect(result.sales!.map((s) => s.orderId)).toEqual(['order-5']);
+    expect(mercari.asked.filter((a) => a.startsWith('sold_out'))).toHaveLength(3);
+  });
+
+  it('reports an order that is under way however long ago its listing changed', async () => {
+    mercari.listings = [item(1, { status: 'trading', updated: NOW - 90 * DAY, order: { orderId: 'order-1', status: 'wait_shipping' } })];
+    expect((await check(NOW - DAY)).sales!.map((s) => s.orderId)).toEqual(['order-1']);
+  });
+
+  it("starts the next look where this one did when it couldn't read every order", async () => {
+    mercari.sortSoldBy = 'created';
+    mercari.listings = [1, 2, 3, 4, 5, 6].map((n) => sold(n, 40));
+    const since = new Date((NOW - DAY) * 1000).toISOString();
+    expect((await check(NOW - DAY, 4)).checkedUntil).toBe(since);
+    expect((await check(NOW - DAY, 40)).checkedUntil).not.toBe(since);
+  });
+
+  it('reports a cancelled order as cancelled, and one without a number under its listing', async () => {
+    mercari.listings = [sold(1, 0, { order: { orderId: 'order-1', status: 'cancel_request' } }), sold(2, 0)];
+    mercari.silentOn = [];
+    expect((await check(NOW - DAY)).sales!.map((s) => [s.orderId, s.cancelled])).toEqual([
+      ['order-1', true],
+      ['order-2', false],
+    ]);
+    mercari.silentOn = ['activeOrder'];
+    expect((await check(NOW - DAY)).sales!.map((s) => s.orderId)).toEqual(['m1', 'm2']);
+  });
+});
+
+describe('when Mercari wants a person', () => {
+  const read = () => run((ctx) => adapter.importListings(ctx, { accountId: account, knownExternalIds: [] }));
+
+  it('stops at a security check, a warning, or "too many requests"', async () => {
+    mercari.listings = [item(1)];
+    mercari.trouble = 'check';
+    await expect(read()).rejects.toMatchObject({ code: 'checkpoint' });
+    mercari.trouble = 'limited';
+    await expect(read()).rejects.toMatchObject({ code: 'checkpoint', message: expect.stringContaining('your account has been limited') });
+    mercari.trouble = 'slow down';
+    await expect(read()).rejects.toMatchObject({ code: 'rate_limited' });
+  });
+
+  it("isn't stopped by a listing with those words in its title", async () => {
+    mercari.listings = [item(1, { name: 'Poster: Your account has been limited' })];
+    expect((await read()).listings).toHaveLength(1);
+    expect(warningIn('Poster: Your account has been limited\nYour account has been limited.', ['Poster: Your account has been limited'])).toBe('your account has been limited');
+  });
+
+  it('says so when the account is signed out', async () => {
+    mercari.signOut();
+    await expect(read()).rejects.toMatchObject({ code: 'auth_required' });
+    expect(await run((ctx) => adapter.signedInUser(ctx))).toBeNull();
+  });
+});
+
+it("keeps Mercari's cookies and no one else's", () => {
+  const real = new MercariAdapter();
+  expect(['www.mercari.com', '.mercari.com', 'mercari.com'].map((d) => real.keepsCookie(d))).toEqual([true, true, true]);
+  expect(['.google.com', 'accounts.google.com', 'notmercari.com', 'mercari.com.example.org'].map((d) => real.keepsCookie(d))).toEqual([false, false, false, false]);
+});

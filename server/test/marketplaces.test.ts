@@ -76,11 +76,11 @@ const call = async (method: 'GET' | 'POST' | 'PATCH', path: string, payload?: ob
 
 it('describes every marketplace to the app, also one this server lacks keys for', async () => {
   const all = await call('GET', '/marketplaces');
-  expect(all.map((m: { id: string }) => m.id)).toEqual(['facebook', 'swapshop', 'ebay']);
-  expect(all[1]).toMatchObject({ name: 'Swapshop', titleMax: 20, wholePrices: true, minPriceCents: 500, asks: 'Color and condition.' });
-  expect(all[1]).not.toHaveProperty('serverSetup');
-  expect(all.map((m: { canRenew: boolean }) => m.canRenew)).toEqual([true, true, false]);
-  expect(all[2]).toMatchObject({ name: 'eBay', serverSetup: expect.stringMatching(/API keys/), setupHint: expect.any(String) });
+  expect(all.map((m: { id: string }) => m.id)).toEqual(['facebook', 'mercari', 'swapshop', 'ebay']);
+  expect(all[2]).toMatchObject({ name: 'Swapshop', titleMax: 20, wholePrices: true, minPriceCents: 500, asks: 'Color and condition.' });
+  expect(all[2]).not.toHaveProperty('serverSetup');
+  expect(all.map((m: { canRenew: boolean }) => m.canRenew)).toEqual([true, false, true, false]);
+  expect(all[3]).toMatchObject({ name: 'eBay', serverSetup: expect.stringMatching(/API keys/), setupHint: expect.any(String) });
 });
 
 it('takes a new marketplace from its description to a listing', async () => {

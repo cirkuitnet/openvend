@@ -19,6 +19,7 @@ List an item once and track it across eBay, Facebook Marketplace, Poshmark, Vint
 | eBay (official API): import, sale detection, delist | Working against mocks; sandbox testing next. Setup: [docs/ebay.md](docs/ebay.md) |
 | Import from marketplaces, with matching to existing items | Working |
 | Facebook Marketplace (browser worker) | Sign-in inside the web app, import and sale detection built, tested against a stand-in only. Marking items sold is built too, and on by default. So is listing items, which is off by default. Setup: [docs/worker.md](docs/worker.md) |
+| Mercari (browser worker) | Sign-in inside the web app, import and sale detection built, tested against a stand-in only. Setup: [docs/mercari.md](docs/mercari.md) |
 | Web app (Flutter): first-run setup, inventory, import review, alerts, marketplaces, workers, users | Working |
 | Finding dark or blurry photos and likely duplicate items | Working |
 | Optional AI features: listings from photos, text for each marketplace, search in your own words, with OpenAI, Claude or your own model | Working with a self-hosted model. OpenAI and Claude tested against a stand-in only. Setup: [docs/ai.md](docs/ai.md) |
@@ -31,9 +32,9 @@ List an item once and track it across eBay, Facebook Marketplace, Poshmark, Vint
 ```
 app/                 Flutter app; the server serves its web build at /
 server/              REST API, inventory, job queue, API-based adapters (eBay)
-worker/              browser worker for marketplaces without an API (Facebook)
+worker/              browser worker for marketplaces without an API (Facebook, Mercari)
 packages/contract/   job contract + adapter interface shared with workers and the extension
-docs/                architecture.md, ebay.md, worker.md, remote-access.md, openid.md, ai.md, notifications.md, dev-mode.md, website.md
+docs/                architecture.md, ebay.md, worker.md, mercari.md, remote-access.md, openid.md, ai.md, notifications.md, dev-mode.md, website.md
 site/                the openvend.app website
 compose.yaml         app, server, worker and Postgres
 ```

@@ -34,6 +34,8 @@ class MarketplaceChoices {
     if (_all.isNotEmpty) return;
     for (final a in accounts) {
       final saved = item?.marketplaces.where((m) => m.accountId == a.id).firstOrNull;
+      // No switch for an account OpenVend can't list on.
+      if (!a.posting.canList && saved == null) continue;
       _all.add(_Choice(a, saved, item == null ? a.posting.onForNewItems : saved?.enabled ?? false));
     }
     _separate = _all.any((c) => c.saved?.ownPriceCents != null);

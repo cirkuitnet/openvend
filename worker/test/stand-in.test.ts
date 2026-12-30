@@ -7,6 +7,7 @@ import { loadConfig, serverHeaders } from '../src/config.js';
 import { DetailsCollector } from '../src/marketplaces/facebook/details.js';
 import { ListingCollector } from '../src/marketplaces/facebook/listings.js';
 import { startStandIn } from '../src/marketplaces/facebook/stand-in.js';
+import { startMercariStandIn } from '../src/marketplaces/mercari/stand-in.js';
 
 const env = { OPENVEND_URL: 'http://server:8080', WORKER_TOKEN: 'ovw_x' };
 
@@ -47,4 +48,36 @@ it('starts with listings the worker can read, and remembers what happened to the
   await fetch(`${fb.origin}/start-over`, { method: 'POST', headers, redirect: 'manual' });
   expect(fb.listings.find((l) => l.id === '1002')!.is_sold).toBe(false);
   await fb.close();
+});
+
+it("has a stand-in for Mercari too, where something can be bought and that remembers it", async () => {
+  expect(loadConfig({ ...env, OPENVEND_MODE: 'dev', MERCARI_STAND_IN_URL: 'http://192.168.1.20:2293/' }).dev).toEqual({
+    port: 8090,
+    url: 'http://localhost:2292',
+    mercari: { port: 8091, url: 'http://192.168.1.20:2293' },
+  });
+  const config = { profileDir: await mkdtemp(join(tmpdir(), 'ov-stand-in-')), dev: { port: 0, url: 'http://localhost:2293' } };
+  let mercari = await startMercariStandIn(config);
+  const [first] = mercari.listings;
+  expect(mercari.listings.filter((l) => l.status === 'on_sale').length).toBeGreaterThan(3);
+
+  // Signed in, as the home page wants a buyer to be.
+  const logIn = await fetch(`${mercari.origin}/login/`, { method: 'POST', redirect: 'manual' });
+  const cookie = logIn.headers.get('set-cookie')!.split(';')[0]!;
+  const send = (path: string, body = '') => fetch(`${mercari.origin}${path}`, { method: 'POST', redirect: 'manual', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' }, body });
+  await send('/verification/', 'code=123456');
+  await send(`/stand-in/sell/${first!.id}/`);
+  expect(mercari.listings[0]).toMatchObject({ status: 'sold_out', order: { orderId: expect.any(String) } });
+  await expect.poll(async () => {
+    const again = await startMercariStandIn(config);
+    await again.close();
+    return again.listings[0]!.status;
+  }).toBe('sold_out');
+
+  await send('/stand-in/start-over/');
+  expect(mercari.listings[0]!.status).toBe('on_sale');
+  await mercari.close();
+  mercari = await startMercariStandIn(config);
+  expect(mercari.listings[0]!.status).toBe('on_sale');
+  await mercari.close();
 });

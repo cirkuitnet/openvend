@@ -1,0 +1,35 @@
+import type { MarketplaceDescriptor } from '@openvend/contract';
+
+/**
+ * Mercari runs in the browser worker (worker/src/marketplaces/mercari). So far it reads: what is for
+ * sale, and the orders. Every sale there is a paid order, so a listing that sold elsewhere has to come
+ * down at once, at night too.
+ */
+export const mercariDescriptor = {
+  id: 'mercari',
+  name: 'Mercari',
+  displayName: 'Mercari',
+  executor: 'worker',
+  jobTypes: ['import_listings', 'check_sales'],
+  // Two short pages, most of the time.
+  salesPollMinutes: 60,
+  importPollMinutes: 1440,
+  auth: 'browser_session',
+  listingsUrl: 'https://www.mercari.com/mypage/listings/active/',
+  // Listings don't expire there, and putting one up again to move it up is against its rules.
+  renew: null,
+  // "Deactivate" hides a listing without calling it sold, and "Activate" brings it back.
+  takeDown: 'any',
+  pacing: {
+    // Its lists come in pages of 20 with a count, so the whole of one is a few minutes.
+    listingsPerDay: 0,
+    salesCheckListings: 100,
+    detailsPerDay: 0,
+    detailsPerVisit: 0,
+    photoSeconds: 15,
+    delistsPerDay: 20,
+    delistMinutes: 2,
+    urgentTakeDowns: true,
+    quietHours: { from: 23, to: 7 },
+  },
+} as const satisfies MarketplaceDescriptor;

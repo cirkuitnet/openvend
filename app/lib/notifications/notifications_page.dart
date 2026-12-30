@@ -140,8 +140,8 @@ class _SwitchesState extends ConsumerState<_Switches> {
             SwitchListTile(
               title: const TipTitle(
                 'When something sells',
-                'As soon as OpenVend sees it. eBay is checked every few minutes, Facebook about once an hour and not '
-                    'at night.',
+                'As soon as OpenVend sees it. eBay is checked every few minutes, Facebook and Mercari about once an '
+                    'hour and not at night.',
               ),
               secondary: _spinner(_pending?.sales),
               value: _pending?.sales ?? status.sales,

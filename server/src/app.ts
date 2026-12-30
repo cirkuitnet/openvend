@@ -42,6 +42,7 @@ import { EbayAdapter, ebayDescriptor } from './marketplaces/ebay/adapter.js';
 import { facebookDetails } from './marketplaces/facebook/details.js';
 import { facebookForm } from './marketplaces/facebook/listing.js';
 import { facebookDescriptor } from './marketplaces/facebook/descriptor.js';
+import { mercariDescriptor } from './marketplaces/mercari/descriptor.js';
 import { MarketplaceRegistry } from './marketplaces/registry.js';
 import { PushBusyError, PushSetupError } from './push/firebase.js';
 import { PushService } from './push/service.js';
@@ -116,6 +117,7 @@ export function createServices(
   if (ebay) registry.registerServerAdapter(ebay);
   else registry.registerUnavailable(ebayDescriptor, EBAY_SETUP);
   registry.registerWorkerMarketplace(facebookDescriptor, facebookForm, facebookDetails);
+  registry.registerWorkerMarketplace(mercariDescriptor);
   const inventory = new InventoryService(db, queue, registry);
   const importer = new Importer(inventory);
   const details = new DetailsService(db, queue, registry, inventory);

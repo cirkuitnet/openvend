@@ -184,6 +184,8 @@ export class InventoryService {
     if (new Date(sale.soldAt) >= account.created_at) await queuePush(trx, { saleId: inserted.id });
 
     if (!listing) {
+      // An order from before the account was connected, for a listing that was gone by then: nothing to do.
+      if (new Date(sale.soldAt) < account.created_at) return none;
       await raiseAlert(trx, {
         kind: 'unmatched_sale',
         message: `A sale on ${account.label} (listing ${sale.externalListingId}) isn't in OpenVend yet. Importing that account.`,

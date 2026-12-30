@@ -26,7 +26,7 @@ class TestDataPage extends ConsumerWidget {
 
     return AppPage(
       title: 'Test data',
-      intro: "Nothing here is real. eBay is eBay's sandbox, and Facebook is a stand-in that runs next to this server.",
+      intro: "Nothing here is real. eBay is eBay's sandbox. Facebook and Mercari are stand-ins that run next to this server.",
       maxWidth: 560,
       children: [
         RowsCard(

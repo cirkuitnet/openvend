@@ -345,17 +345,20 @@ class _MarketplaceSettingsPageState extends ConsumerState<MarketplaceSettingsPag
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Field(_label, 'Name', required: true),
-              const SizedBox(height: 16),
-              ListenableBuilder(
-                listenable: _markup,
-                builder: (_, _) => Field(
-                  _markup,
-                  'Markup %',
-                  help: _example,
-                  keyboard: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                  validator: (v) => _parsePercent(v) == null ? 'Enter a number from -90 to 500' : null,
+              // A price only matters where OpenVend lists.
+              if (_canList) ...[
+                const SizedBox(height: 16),
+                ListenableBuilder(
+                  listenable: _markup,
+                  builder: (_, _) => Field(
+                    _markup,
+                    'Markup %',
+                    help: _example,
+                    keyboard: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                    validator: (v) => _parsePercent(v) == null ? 'Enter a number from -90 to 500' : null,
+                  ),
                 ),
-              ),
+              ],
               if (_canList)
                 section('Listing', [
                   _choice(

@@ -12,6 +12,9 @@ services:
       OPENVEND_MODE: dev
       # Where you open the stand-in for Facebook.
       STAND_IN_URL: ${STAND_IN_URL:-http://localhost:2292}
+      # And the one for Mercari.
+      MERCARI_STAND_IN_URL: ${MERCARI_STAND_IN_URL:-http://localhost:2293}
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${STAND_IN_PORT:-2292}:8090"
+      - "${BIND_ADDRESS:-127.0.0.1}:${MERCARI_STAND_IN_PORT:-2293}:8091"
     mem_limit: 1000m

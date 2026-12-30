@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
-import type { Config } from '../../config.js';
+import type { Config, StandInAt } from '../../config.js';
 import { errorText, log } from '../../log.js';
 
 /**
@@ -492,7 +492,7 @@ function firstListings(): Pick<FakeFacebook, 'listings' | 'details'> {
 }
 
 /** For dev mode: open to people too, and it remembers its listings when the worker restarts. */
-export async function startStandIn(config: Pick<Config, 'profileDir'> & { dev: NonNullable<Config['dev']> }): Promise<FakeFacebook> {
+export async function startStandIn(config: Pick<Config, 'profileDir'> & { dev: StandInAt }): Promise<FakeFacebook> {
   const file = join(config.profileDir, 'stand-in.json');
   const saved = await readFile(file, 'utf8').then((text) => JSON.parse(text) as ReturnType<typeof firstListings>, () => null);
   const fb = await fakeFacebook(config.dev.port, '0.0.0.0');

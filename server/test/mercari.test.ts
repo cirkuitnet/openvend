@@ -1,0 +1,120 @@
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
+import type { Services } from '../src/app.js';
+import { hashToken } from '../src/lib/crypto.js';
+import type { Scheduler } from '../src/jobs/scheduler.js';
+import { FetchMock, type TestDb, createTestDb, seedFacebookAccount, testApp, testServices } from './helpers.js';
+
+let t: TestDb;
+let s: Services;
+let app: FastifyInstance;
+let scheduler: Scheduler;
+let mercariId: string;
+let facebookId: string;
+const user = { authorization: 'Bearer ovs_user' };
+const worker = { authorization: 'Bearer ovw_worker' };
+const CAN = [
+  { marketplace: 'mercari', jobTypes: ['import_listings', 'check_sales'] },
+  { marketplace: 'facebook', jobTypes: ['delist'] },
+];
+
+beforeAll(async () => {
+  t = await createTestDb();
+  s = await testServices(t.db, new FetchMock().fetch);
+  ({ app, scheduler } = await testApp(s));
+  const u = await t.db.insertInto('app_user').values({ email: 'robin@example.com', name: 'Robin', password_hash: 'x' }).returning('id').executeTakeFirstOrThrow();
+  await t.db.insertInto('session').values({ user_id: u.id, token_hash: hashToken('ovs_user'), expires_at: new Date(Date.now() + 3600_000_000) }).execute();
+  await t.db.insertInto('worker').values({ name: 'w', kind: 'browser', token_hash: hashToken('ovw_worker') }).execute();
+});
+afterAll(async () => {
+  await app.close();
+  await t.drop();
+});
+beforeEach(async () => {
+  for (const table of ['alert', 'sale_event', 'import_run', 'job', 'listing', 'photo', 'item', 'marketplace_account'] as const) await t.db.deleteFrom(table).execute();
+  const settings = JSON.stringify({ quietHours: null });
+  facebookId = (await seedFacebookAccount(s)).id;
+  await t.db.updateTable('marketplace_account').set({ settings }).where('id', '=', facebookId).execute();
+  mercariId = (await t.db.insertInto('marketplace_account').values({ marketplace: 'mercari', label: 'Mercari: Robin', status: 'connected', settings }).returning('id').executeTakeFirstOrThrow()).id;
+});
+
+const post = async (path: string, payload: object = {}, headers = worker) => {
+  const res = await app.inject({ method: 'POST', url: `/api${path}`, headers, payload });
+  return { status: res.statusCode, body: res.body ? res.json() : null };
+};
+const claim = () => post('/worker/jobs/claim', { capabilities: CAN });
+const listing = (externalId: string) => t.db.selectFrom('listing').selectAll().where('account_id', '=', mercariId).where('external_id', '=', externalId).executeTakeFirstOrThrow();
+const up = (id: string, title: string, cents: number) => ({ externalId: id, url: `https://www.mercari.com/us/item/${id}/`, status: 'active', title, price: { amountCents: cents, currency: 'USD' }, quantity: 1, photoUrls: [] });
+
+/** An item that is up on Mercari and on Facebook. */
+async function lamp() {
+  const item = await t.db.insertInto('item').values({ title: 'Brass lamp' }).returning(['id', 'title']).executeTakeFirstOrThrow();
+  const row = { item_id: item.id, link_state: 'linked', status: 'active', title: 'Brass lamp', quantity: 1 } as const;
+  await t.db.insertInto('listing').values([{ ...row, account_id: mercariId, marketplace: 'mercari', external_id: 'm1' }, { ...row, account_id: facebookId, marketplace: 'facebook', external_id: 'F1' }]).execute();
+  return item;
+}
+
+it('shows up as a marketplace that reads, and offers nothing it can not do', async () => {
+  const all = (await app.inject({ url: '/api/marketplaces', headers: user })).json() as { id: string }[];
+  expect(all.find((m) => m.id === 'mercari')).toMatchObject({ name: 'Mercari', executor: 'worker', auth: 'browser_session', jobTypes: ['import_listings', 'check_sales'], canRenew: false });
+  const [account] = ((await app.inject({ url: '/api/accounts', headers: user })).json() as { id: string; posting: { canList: boolean }; canTakeDown?: boolean }[]).filter((a) => a.id === mercariId);
+  expect(account!.posting.canList).toBe(false);
+});
+
+it('imports what is for sale, and believes Mercari that a listing is gone', async () => {
+  await lamp();
+  await post(`/accounts/${mercariId}/import`, {}, user);
+  const job = (await claim()).body;
+  expect(job).toMatchObject({ marketplace: 'mercari', type: 'import_listings', payload: { unsoldOnly: true } });
+  const done = await post(`/worker/jobs/${job.id}/complete`, {
+    result: { listings: [up('m2', 'Wool blanket', 2400)], scanned: 1, reachedEnd: true, confirmed: true, complete: true },
+  });
+  expect(done.status).toBe(200);
+  expect(await listing('m2')).toMatchObject({ status: 'active', title: 'Wool blanket', price_cents: 2400 });
+  // Not for sale any more. Whether it sold is for the sales check to say.
+  expect(await listing('m1')).toMatchObject({ status: 'ended' });
+  expect(await t.db.selectFrom('sale_event').selectAll().execute()).toEqual([]);
+});
+
+it('counts an order once, and takes the item down where else it is up', async () => {
+  const item = await lamp();
+  await scheduler.tick();
+  let job = (await claim()).body;
+  while (job.type !== 'check_sales') {
+    await post(`/worker/jobs/${job.id}/complete`, { result: { listings: [up('m1', 'Brass lamp', 4500)], scanned: 1, reachedEnd: true, confirmed: true, complete: true } });
+    job = (await claim()).body;
+  }
+  expect(job.payload.since).toEqual(expect.any(String));
+  const sale = { externalListingId: 'm1', orderId: 'b0a1', lineId: 'b0a1', quantity: 1, price: { amountCents: 4465, currency: 'USD' }, soldAt: new Date().toISOString() };
+  const result = { sales: [sale], statusUpdates: [], checkedUntil: new Date().toISOString() };
+  expect((await post(`/worker/jobs/${job.id}/complete`, { result })).status).toBe(200);
+
+  expect(await t.db.selectFrom('sale_event').select(['marketplace', 'external_order_id', 'price_cents', 'item_id']).execute()).toEqual([
+    { marketplace: 'mercari', external_order_id: 'b0a1', price_cents: 4465, item_id: item.id },
+  ]);
+  expect(await listing('m1')).toMatchObject({ status: 'sold' });
+  expect((await t.db.selectFrom('item').select('status').where('id', '=', item.id).executeTakeFirstOrThrow()).status).toBe('sold');
+  expect((await claim()).body).toMatchObject({ marketplace: 'facebook', type: 'delist', payload: { externalId: 'F1', reason: 'sold_elsewhere' } });
+
+  // The next look finds the same order again.
+  const again = await s.inventory.recordSale(t.db, mercariId, { ...sale, cancelled: false, awaitingPayment: false }, 'worker');
+  expect(again.duplicate).toBe(true);
+  expect(await t.db.selectFrom('sale_event').select('id').execute()).toHaveLength(1);
+});
+
+it('asks a person to take a listing down there when its item sold elsewhere', async () => {
+  const item = await lamp();
+  await s.inventory.recordManualSale(item.id, {});
+  expect(await t.db.selectFrom('alert').select(['kind', 'account_id']).where('account_id', '=', mercariId).execute()).toEqual([{ kind: 'manual_delist', account_id: mercariId }]);
+  expect(await t.db.selectFrom('job').select('id').where('account_id', '=', mercariId).where('type', '=', 'delist').execute()).toEqual([]);
+});
+
+it("doesn't raise an alert for an old order of a listing it never knew", async () => {
+  const sale = { externalListingId: 'm9', orderId: 'old1', lineId: 'old1', quantity: 1, cancelled: false, awaitingPayment: false };
+  await s.inventory.recordSale(t.db, mercariId, { ...sale, soldAt: new Date(Date.now() - 5 * 86_400_000).toISOString() }, 'worker');
+  expect(await t.db.selectFrom('alert').select('kind').execute()).toEqual([]);
+  expect(await t.db.selectFrom('sale_event').select('external_order_id').execute()).toEqual([{ external_order_id: 'old1' }]);
+  // One from after it was connected is worth a look.
+  await s.inventory.recordSale(t.db, mercariId, { ...sale, orderId: 'new1', lineId: 'new1', soldAt: new Date(Date.now() + 1000).toISOString() }, 'worker');
+  expect(await t.db.selectFrom('alert').select('kind').execute()).toEqual([{ kind: 'unmatched_sale' }]);
+});
