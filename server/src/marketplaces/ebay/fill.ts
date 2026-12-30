@@ -181,8 +181,8 @@ function says(text: string, aspect: EbayAspect, value: string): boolean {
   }
   const said = plain(value).trim();
   if (!said || !words.includes(` ${said} `)) return false;
-  // "10" and "M" are in many texts that say nothing about a size. A year stands on its own.
-  const vague = said.length <= 2 || /^[\d.\s]+$/.test(said);
+  // "10" and "M" are in many texts that say nothing about a size, unlike "XL". A year stands on its own.
+  const vague = (said.length <= 2 && !/^x[sl]$/.test(said)) || /^[\d.\s]+$/.test(said);
   if (!vague || (/year/i.test(aspect.name) && /^(1[89]|20)\d\d$/.test(said))) return named({ ...aspect, values: [value] }, text) !== undefined;
   const about = plain(aspect.name).trim().split(' ').filter((w) => w.length > 3);
   return about.some((w) => words.includes(` ${w} ${said} `) || words.includes(` ${w} is ${said} `));

@@ -72,7 +72,7 @@ beforeEach(async () => {
             aspect('Brand', ['&amp; Other Stories', 'Pendleton', 'Patagonia'], { required: true }),
             aspect('Size Type', ['Regular', 'Plus'], { required: true, mode: 'SELECTION_ONLY' }),
             aspect('Department', ['Women', 'Men'], { required: true }),
-            aspect('Size', ['S', 'M', 'L'], { required: true }),
+            aspect('Size', ['S', 'M', 'L', 'XL'], { required: true }),
             aspect('Color', ['Blue', 'Light Blue', 'Gray'], { multi: true }),
             aspect('Season', ['Winter']),
           ],
@@ -200,11 +200,15 @@ describe('with a connected AI', () => {
   });
 
   it('does not take any number in the text for a size', async () => {
-    await connectAi(() => ({ answers: [{ field: 'Size', values: ['L'], from: 'photo' }, { field: 'Size Type', values: ['Regular'], from: 'photo' }], weightOz: null }));
+    let size = 'L';
+    await connectAi(() => ({ answers: [{ field: 'Size', values: [size], from: 'photo' }, { field: 'Size Type', values: ['Regular'], from: 'photo' }], weightOz: null }));
     const ask = (description: string) => call('POST', '/marketplaces/ebay/fill', { title: 'Wool Coat Women', brand: 'Patagonia', description, condition: 'Used' });
     const isGuess = async (text: string) => { const d = (await ask(text)).details; return !d.aspects.Size || !!d.check?.includes('Size'); };
     expect(await isGuess('Fits in an L shaped box')).toBe(true);
     expect(await isGuess('Lovely, size L')).toBe(false);
+    size = 'XL';
+    expect(await isGuess('Sweater vest XL')).toBe(false);
+    expect(await isGuess('Sweater vest')).toBe(true);
   });
 
   it('suggests "Unbranded" for a thing without a brand, and keeps what a person chose', async () => {
