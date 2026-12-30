@@ -6,7 +6,7 @@ import { expect, it } from 'vitest';
 import { loadConfig, serverHeaders } from '../src/config.js';
 import { DetailsCollector } from '../src/marketplaces/facebook/details.js';
 import { ListingCollector } from '../src/marketplaces/facebook/listings.js';
-import { startStandIn } from '../src/stand-in.js';
+import { startStandIn } from '../src/marketplaces/facebook/stand-in.js';
 
 const env = { OPENVEND_URL: 'http://server:8080', WORKER_TOKEN: 'ovw_x' };
 

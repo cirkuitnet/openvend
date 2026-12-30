@@ -38,8 +38,8 @@ export async function canChooseTakeDown(db: Database, registry: MarketplaceRegis
 export const takeDownOn = (account: Pick<Account, 'settings'>): boolean => (account.settings as TakeDownSettings).takeDown !== false;
 
 /**
- * Does OpenVend take this listing down itself, or ask a person? Through a browser it only marks
- * things sold, so only for what did sell, and not where someone switched it off.
+ * Does OpenVend take this listing down itself, or ask a person? Not where someone switched it off. Through
+ * a browser, only for what did sell where all it can do is mark things sold (`takeDown` in the descriptor).
  */
 export async function takesDown(
   db: Database,
@@ -50,6 +50,6 @@ export async function takesDown(
   const descriptor = registry.get(account.marketplace);
   if (!descriptor || !registry.supports(account.marketplace, 'delist')) return null;
   if (descriptor.executor === 'server') return descriptor;
-  const on = reason === 'sold_elsewhere' && takeDownOn(account);
+  const on = (reason === 'sold_elsewhere' || descriptor.takeDown === 'any') && takeDownOn(account);
   return on && (await workerCan(db, account, 'delist')) ? descriptor : null;
 }

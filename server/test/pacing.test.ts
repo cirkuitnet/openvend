@@ -6,6 +6,7 @@ import { hashToken } from '../src/lib/crypto.js';
 import { afterQuiet, isQuiet } from '../src/jobs/pacing.js';
 import type { ServerJobRunner } from '../src/jobs/runner.js';
 import type { Scheduler } from '../src/jobs/scheduler.js';
+import { facebookDescriptor } from '../src/marketplaces/facebook/descriptor.js';
 import { FetchMock, type TestDb, createTestDb, seedFacebookAccount, testApp, testServices } from './helpers.js';
 
 const HOUR = 3600_000;
@@ -383,4 +384,88 @@ it('downloads one photo at a time, spaced out, and takes a break when told to sl
   await later(61 * 60_000);
   await work();
   expect(asked()).toBe(3);
+});
+
+describe('where a second sale is a paid order', () => {
+  // A made-up marketplace that can hide a listing whatever the reason, and can't wait to.
+  const quick = {
+    ...facebookDescriptor,
+    id: 'quicksale',
+    name: 'Quicksale',
+    displayName: 'Quicksale',
+    jobTypes: ['import_listings', 'check_sales', 'delist'],
+    renew: null,
+    takeDown: 'any',
+    pacing: { ...facebookDescriptor.pacing, urgentTakeDowns: true },
+  } as const;
+  const both = () =>
+    post('/worker/jobs/claim', { capabilities: [{ marketplace: 'facebook', jobTypes: ['import_listings', 'delist'] }, { marketplace: 'quicksale', jobTypes: ['import_listings', 'delist'] }] });
+  let quickId: string;
+  let item: { id: string; title: string };
+
+  beforeEach(async () => {
+    s.registry.registerWorkerMarketplace(quick);
+    const h = new Date().getHours();
+    const settings = JSON.stringify({ quietHours: { from: h, to: (h + 2) % 24 } });
+    quickId = (await t.db.insertInto('marketplace_account').values({ marketplace: 'quicksale', label: 'Quicksale: Robin', status: 'connected', settings }).returning('id').executeTakeFirstOrThrow()).id;
+    item = await t.db.insertInto('item').values({ title: 'Brass lamp' }).returning(['id', 'title']).executeTakeFirstOrThrow();
+    const up = { item_id: item.id, link_state: 'linked', status: 'active', title: 'Brass lamp', quantity: 1 } as const;
+    await t.db.insertInto('listing').values([{ ...up, account_id: quickId, marketplace: 'quicksale', external_id: 'Q1' }, { ...up, account_id: accountId, marketplace: 'facebook', external_id: 'F1' }]).execute();
+    await both();
+  });
+
+  it('takes a sold item down in the quiet hours too', async () => {
+    await set({ settings: (await t.db.selectFrom('marketplace_account').select('settings').where('id', '=', quickId).executeTakeFirstOrThrow()).settings });
+    await s.inventory.recordManualSale(item.id, {});
+    // Facebook's waits for the morning.
+    const job = (await both()).body;
+    expect(job).toMatchObject({ marketplace: 'quicksale', type: 'delist', payload: { externalId: 'Q1', reason: 'sold_elsewhere' } });
+    await post(`/worker/jobs/${job.id}/complete`, { result: { outcome: 'ended' } });
+    expect((await both()).status).toBe(204);
+  });
+
+  it('takes an unsold one down too, but that can wait for the morning', async () => {
+    await t.db.transaction().execute((trx) => s.inventory.requestDelists(trx, item, { reason: 'manual' }));
+    expect(await t.db.selectFrom('job').select(['marketplace', 'priority']).where('type', '=', 'delist').execute()).toEqual([{ marketplace: 'quicksale', priority: 1 }]);
+    // Facebook could only call it sold.
+    expect(await t.db.selectFrom('alert').select(['kind', 'account_id']).execute()).toEqual([{ kind: 'manual_delist', account_id: accountId }]);
+    expect((await both()).status).toBe(204);
+  });
+
+  const beat = async (jobId: string) => (await post(`/worker/jobs/${jobId}/heartbeat`, { extendSeconds: 60 })).status;
+  const job = (id: string) => t.db.selectFrom('job').select(['status', 'attempts', 'run_after']).where('id', '=', id).executeTakeFirstOrThrow();
+
+  it('calls off a visit that only reads, without counting it as a try', async () => {
+    await scheduler.tick();
+    const reading = (await both()).body;
+    expect(reading).toMatchObject({ marketplace: 'facebook', type: 'import_listings' });
+    expect(await beat(reading.id)).toBe(200);
+    // Something a person asked for doesn't do that.
+    await post(`/accounts/${quickId}/import`, {}, user);
+    expect(await beat(reading.id)).toBe(200);
+    await s.inventory.recordManualSale(item.id, {});
+    expect(await beat(reading.id)).toBe(409);
+    const waiting = await job(reading.id);
+    expect(waiting).toMatchObject({ status: 'queued', attempts: 0 });
+    expect(waiting.run_after.getTime()).toBeGreaterThan(Date.now() + 9 * 60_000);
+
+    // The take-down goes before what that person asked for, and a visit that changes something is left alone.
+    const down = (await both()).body;
+    expect(down).toMatchObject({ marketplace: 'quicksale', type: 'delist' });
+    expect(await beat(down.id)).toBe(200);
+  });
+
+  it("leaves a visit alone when ending it wouldn't help", async () => {
+    await scheduler.tick();
+    const reading = (await both()).body;
+    await s.inventory.recordManualSale(item.id, {});
+    // A worker that can't take listings down there.
+    await post('/worker/jobs/claim', { capabilities: [{ marketplace: 'facebook', jobTypes: ['import_listings'] }] });
+    expect(await beat(reading.id)).toBe(200);
+    await both();
+    // One just came down, and the next has to wait some minutes anyway.
+    await t.db.insertInto('job').values({ type: 'delist', executor: 'worker', marketplace: 'quicksale', account_id: quickId, status: 'succeeded', attempts: 1, payload: '{}' }).execute();
+    expect(await beat(reading.id)).toBe(200);
+    expect(await job(reading.id)).toMatchObject({ status: 'running', attempts: 1 });
+  });
 });

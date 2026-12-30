@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Services } from '../src/app.js';
 import { hashToken } from '../src/lib/crypto.js';
-import { facebookDescriptor } from '../src/marketplaces/registry.js';
+import { facebookDescriptor } from '../src/marketplaces/facebook/descriptor.js';
 import { FetchMock, createTestDb, seedEbayAccount, seedFacebookAccount, testApp, testServices } from './helpers.js';
 
 let t: Awaited<ReturnType<typeof createTestDb>>;

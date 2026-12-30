@@ -44,4 +44,10 @@ export interface BrowserAdapter extends MarketplaceActions<PageContext> {
    * page is still asking for something (a code, a security check, "trust this device").
    */
   signedInUser(ctx: PageContext): Promise<string | null>;
+  /**
+   * For a marketplace that lets people sign in with another site's account, such as Google: is a cookie of
+   * this domain part of its own session? The others are deleted once the person is in, so that the other
+   * account isn't left signed in here. Absent: every cookie is kept.
+   */
+  keepsCookie?(domain: string): boolean;
 }

@@ -11,6 +11,9 @@ export const BATCH_RETRY_MS = 20 * 3600_000;
 /** Jobs with at least this priority were asked for by a person, or are urgent. They ignore quiet hours. */
 export const ASKED_FOR = 5;
 
+/** A take-down that can't wait: before anything a person asked for, and a visit that only reads ends early for it. */
+export const URGENT = ASKED_FOR + 1;
+
 export interface PacingSettings {
   listingsPerDay?: number;
   delistsPerDay?: number;

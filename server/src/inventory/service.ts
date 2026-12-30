@@ -10,6 +10,7 @@ import type {
 import { sql } from 'kysely';
 import { type Database, json } from '../db/index.js';
 import type { Account, Item, ItemUpdate, Job, Listing, Photo, SaleSource } from '../db/schema.js';
+import { URGENT } from '../jobs/pacing.js';
 import { type EnqueueSpec, type JobQueue, mayHaveActed } from '../jobs/queue.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { listingReviewed, postTurnedUp, raiseAlert, resolveAlerts } from './alerts.js';
@@ -82,8 +83,11 @@ function delistJob(l: Listing, descriptor: MarketplaceDescriptor, reason: Delist
     itemId: l.item_id,
     listingId: l.id,
     payload,
-    // Through an API right away. In a browser it waits out the quiet hours, but goes first after.
-    ...(descriptor.pacing ? { priority: 1, maxAttempts: 3 } : { priority: 10 }),
+    // Through an API right away. In a browser it waits out the quiet hours, but goes first after,
+    // unless a second sale there costs too much to wait.
+    ...(descriptor.pacing
+      ? { priority: descriptor.pacing.urgentTakeDowns && reason === 'sold_elsewhere' ? URGENT : 1, maxAttempts: 3 }
+      : { priority: 10 }),
     dedupeKey: `delist:${l.id}`,
   };
 }

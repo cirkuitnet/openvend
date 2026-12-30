@@ -3,8 +3,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
-import type { Config } from './config.js';
-import { errorText, log } from './log.js';
+import type { Config } from '../../config.js';
+import { errorText, log } from '../../log.js';
 
 /**
  * A stand-in for Facebook, for the tests and for dev mode: just enough of its pages for the worker to

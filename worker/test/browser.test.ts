@@ -11,7 +11,7 @@ import { JobLoop } from '../src/jobs.js';
 import type { BrowserAdapter, PageContext } from '../src/marketplaces/adapter.js';
 import { FacebookAdapter } from '../src/marketplaces/facebook/index.js';
 import { LiveSignIn } from '../src/sign-in.js';
-import { type FakeFacebook, fakeFacebook, newForm, renewal } from '../src/stand-in.js';
+import { type FakeFacebook, fakeFacebook, newForm, renewal } from '../src/marketplaces/facebook/stand-in.js';
 
 let fb: FakeFacebook;
 let adapter: FacebookAdapter;
@@ -932,6 +932,33 @@ it('turns passkeys down at once, so the page can offer something else', async ()
   server.close();
   expect(notices).toEqual([expect.stringContaining('Try another way')]);
   expect({ user, last: titles.at(-1) }).toEqual({ user: '1', last: 'NotAllowedError NotAllowedError' });
+});
+
+it('signs out of the site someone signed in with, once the marketplace has them', async () => {
+  // The marketplace is at 127.0.0.1 and sends people to "localhost" to sign in, which sends them back.
+  const server = createServer((req, res) => {
+    const { port } = server.address() as AddressInfo;
+    const go = (to: string, cookie: string) => res.writeHead(302, { location: to, 'set-cookie': `${cookie}; Path=/` }).end();
+    if (req.url === '/') return go(`http://localhost:${port}/account`, 'visitor=1');
+    if (req.url === '/account') return go(`http://127.0.0.1:${port}/in`, 'other_account=1');
+    res.setHeader('set-cookie', 'session=42; Path=/').end('in');
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  const { port } = server.address() as AddressInfo;
+  const stub: BrowserAdapter = {
+    id: 'stub',
+    jobTypes: [],
+    signInUrl: `http://127.0.0.1:${port}/`,
+    signedInUser: async ({ context }) => (await context.cookies(`http://127.0.0.1:${port}/`)).find((c) => c.name === 'session')?.value ?? null,
+    keepsCookie: (domain) => domain === '127.0.0.1',
+  };
+  const signIn: LiveSignIn = new LiveSignIn(stub, { live() {}, notice() {}, field() {}, picture: () => signIn.ack() }, null, { width: 900, height: 640 });
+  const giveUp = setTimeout(() => signIn.abort(), 45_000);
+  const left = await browsers.use(randomUUID(), async (c) => ({ user: await signIn.run(c), cookies: (await c.cookies()).map((k) => `${k.domain} ${k.name}`).sort() }));
+  clearTimeout(giveUp);
+  server.closeAllConnections();
+  server.close();
+  expect(left).toEqual({ user: '42', cookies: ['127.0.0.1 session', '127.0.0.1 visitor'] });
 });
 
 it.each([

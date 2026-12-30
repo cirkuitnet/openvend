@@ -2,7 +2,7 @@ import { type JobError, defaultRetryable } from '@openvend/contract';
 import { sql } from 'kysely';
 import { type Database, json } from '../db/index.js';
 import type { Executor, Job } from '../db/schema.js';
-import { ASKED_FOR } from './pacing.js';
+import { ASKED_FOR, URGENT } from './pacing.js';
 
 export interface EnqueueSpec {
   type: string;
@@ -333,6 +333,56 @@ export class JobQueue {
         AND error->>'message' IS DISTINCT FROM ${ALREADY_DOWN}
     `.execute(this.db);
     return Number(rows[0]!.today) >= perDay || Number(rows[0]!.recent) > 0;
+  }
+
+  /**
+   * Is a take-down that can't wait held up by the visit `runningJobId`? Only where ending that visit lets
+   * this worker start it: not if it is paced out, or another visit is on its account.
+   */
+  async urgentTakeDownWaits(
+    runningJobId: string,
+    filter: { marketplaces: readonly string[]; workerId: string; accountIds: readonly string[] | null; delistsWaitFor: readonly string[] },
+  ): Promise<boolean> {
+    if (!filter.marketplaces.length) return false;
+    const { rows } = await sql`
+      SELECT 1 FROM job j
+      JOIN marketplace_account a ON a.id = j.account_id
+      WHERE j.status = 'queued' AND j.executor = 'worker' AND j.type = 'delist'
+        AND j.priority >= ${URGENT} AND j.run_after <= now() AND a.status = 'connected'
+        AND j.marketplace = ANY(${[...filter.marketplaces]}::text[])
+        AND (a.worker_id IS NULL OR a.worker_id = ${filter.workerId})
+        ${filter.accountIds ? sql`AND j.account_id = ANY(${[...filter.accountIds]}::uuid[])` : sql``}
+        ${filter.delistsWaitFor.length ? sql`AND j.account_id <> ALL(${[...filter.delistsWaitFor]}::uuid[])` : sql``}
+        AND NOT EXISTS (
+          SELECT 1 FROM job r
+          WHERE r.status = 'running' AND r.account_id = j.account_id AND r.executor = 'worker' AND r.id <> ${runningJobId}
+        )
+      LIMIT 1
+    `.execute(this.db);
+    return rows.length > 0;
+  }
+
+  /**
+   * Take a running visit back without counting it as a try, to start again after `seconds`. The worker
+   * learns of it as of a job that was called off. Not one that may have changed something. False: it stays.
+   */
+  async release(jobId: string, owner: string, seconds: number): Promise<boolean> {
+    const done = await this.db
+      .updateTable('job')
+      .set({
+        status: 'queued',
+        attempts: sql`greatest(attempts - 1, 0)`,
+        lease_owner: null,
+        lease_expires_at: null,
+        run_after: new Date(Date.now() + seconds * 1000),
+        updated_at: new Date(),
+      })
+      .where('id', '=', jobId)
+      .where('status', '=', 'running')
+      .where('lease_owner', '=', owner)
+      .where(sql<boolean>`NOT ${MAY_BE_UP}`)
+      .executeTakeFirst();
+    return Number(done.numUpdatedRows) > 0;
   }
 
   /** Someone asks for what is still to be done: it goes before the scheduled work. Null: there is no such job. */

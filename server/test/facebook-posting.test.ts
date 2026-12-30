@@ -7,7 +7,7 @@ import { fitPrice } from '../src/inventory/posting.js';
 import type { Scheduler } from '../src/jobs/scheduler.js';
 import { hashToken } from '../src/lib/crypto.js';
 import { FACEBOOK_CATEGORIES, facebookForm } from '../src/marketplaces/facebook/listing.js';
-import { facebookDescriptor } from '../src/marketplaces/registry.js';
+import { facebookDescriptor } from '../src/marketplaces/facebook/descriptor.js';
 import { FetchMock, type TestDb, createTestDb, seedFacebookAccount, testApp, testServices } from './helpers.js';
 
 const HOUR = 3600_000;

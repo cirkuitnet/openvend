@@ -61,6 +61,15 @@ export class LiveSignIn {
 
   /** Resolves with the marketplace's user id once signed in, or null when aborted. */
   async run(context: BrowserContext): Promise<string | null> {
+    try {
+      return await this.signIn(context);
+    } finally {
+      // Also when the person gave up half way: they may be signed in to the other site by then.
+      await forgetOthers(context, this.adapter).catch((err: unknown) => log(`couldn't delete the other sites' cookies: ${errorText(err)}`));
+    }
+  }
+
+  private async signIn(context: BrowserContext): Promise<string | null> {
     if (this.signal.aborted) return null;
     this.page = context.pages()[0] ?? (await context.newPage());
     // "Continue in a new window": show the newest one, and go back when it closes.
@@ -275,6 +284,15 @@ async function answer<T>(found: Promise<T>): Promise<T | undefined> {
     clearTimeout(timer);
     // It may still fail after the wait was over.
     found.catch(() => {});
+  }
+}
+
+/** Signs the person out of everything but the marketplace, where it says which cookies are its own. */
+async function forgetOthers(context: BrowserContext, adapter: BrowserAdapter): Promise<void> {
+  if (!adapter.keepsCookie) return;
+  const domains = new Set((await context.cookies()).map((c) => c.domain));
+  for (const domain of domains) {
+    if (!adapter.keepsCookie(domain.replace(/^\./, ''))) await context.clearCookies({ domain });
   }
 }
 

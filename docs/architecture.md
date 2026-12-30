@@ -321,7 +321,7 @@ the server doesn't care who did the work, and a marketplace can move from worker
 - Server adapters (`server/src/marketplaces/<id>/`) implement `ServerAdapter`: the verbs
   plus `context(account)`.
 - Worker marketplaces only register a descriptor in the server
-  (`server/src/marketplaces/registry.ts`); their code lives with the worker.
+  (`server/src/marketplaces/<id>/descriptor.ts`); their code lives with the worker.
 
 ### Adding a marketplace
 
@@ -334,7 +334,15 @@ forms and hints from them (`app/lib/core/marketplaces.dart`). So a new one needs
    or its rules, with `renew_listings` in `jobTypes` and `renewListings` in the adapter. The button,
    the setting and the pacing then come by themselves,
 3. if it asks about items, a `ListingForm`: the fields, and the answers the item already gives. The
-   app draws them, and says what is still missing.
+   app draws them, and says what is still missing,
+4. for one that runs in a browser, in its descriptor: `takeDown`, which says whether the worker can take
+   a listing down for any reason (`any`) or only mark it sold (`sold_only`), and `pacing`. Set
+   `pacing.urgentTakeDowns` where a second sale is a paid order: a listing that sold elsewhere then comes
+   down in the quiet hours too, and a visit that only reads is called off at its next heartbeat (409) and
+   starts again ten minutes later, without counting as a try,
+5. in the worker, a line in `worker/src/marketplaces/index.ts`, and a stand-in for the tests and dev mode.
+   If people can sign in there with another site's account, `keepsCookie` in its adapter says which
+   cookies are its own. The others are deleted after the sign-in.
 
 `server/test/marketplaces.test.ts` and `app/test/marketplaces_test.dart` do this with a marketplace
 that doesn't exist. What doesn't fit, like OAuth or eBay's search for a category, gets its own widget

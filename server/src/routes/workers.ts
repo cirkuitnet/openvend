@@ -3,7 +3,7 @@ import type { FastifyPluginAsyncZod, ZodTypeProvider } from 'fastify-type-provid
 import { z } from 'zod';
 import type { Services } from '../app.js';
 import { json } from '../db/index.js';
-import type { Job } from '../db/schema.js';
+import type { Job, Worker } from '../db/schema.js';
 import { HttpError, requireAdmin, requireWorker } from '../http/auth.js';
 import { IdParams, Ok, WorkerDto, WorkerKindDto, toWorkerDto } from '../http/dto.js';
 import { hashToken, newToken } from '../lib/crypto.js';
@@ -14,6 +14,11 @@ import { isQuiet, pacingOf } from '../jobs/pacing.js';
 import { InvalidResultError } from '../jobs/service.js';
 
 const LEASE_SECONDS = 300;
+
+/** Visits that change nothing on a marketplace, so ending one early loses only time. */
+const READS_ONLY: ReadonlySet<string> = new Set(['import_listings', 'check_sales', 'read_details']);
+/** Such a visit starts again after this long. Its try isn't counted. */
+const MAKE_WAY_SECONDS = 600;
 
 export const workerRoutes =
   (s: Services): FastifyPluginAsyncZod =>
@@ -130,6 +135,16 @@ export const workerRoutes =
         return done;
       }
 
+      /** Is a take-down that can't wait held up by this visit, and could this worker do it? */
+      async function takeDownWaitsFor(job: Job, worker: Pick<Worker, 'id' | 'capabilities' | 'account_ids'>): Promise<boolean> {
+        // Where it can take listings down, as it said when it last asked for work.
+        const said = z.array(ClaimRequest.shape.capabilities.element).safeParse(worker.capabilities);
+        const can = new Set((said.data ?? []).flatMap((c) => (c.jobTypes.includes('delist') ? c.marketplace : [])));
+        const marketplaces = registry.list().flatMap((d) => (d.executor === 'worker' && d.pacing?.urgentTakeDowns && can.has(d.id) ? d.id : []));
+        if (!marketplaces.length) return false;
+        return queue.urgentTakeDownWaits(job.id, { marketplaces, workerId: worker.id, accountIds: worker.account_ids, delistsWaitFor: await accountsDoneTakingDown() });
+      }
+
       // Waiting workers would hold up a shutdown, so send them away; they ask again once the server is back.
       let closing = false;
       app.addHook('preClose', async () => {
@@ -212,8 +227,12 @@ export const workerRoutes =
           },
         },
         async (req) => {
-          const job = await queue.heartbeat(req.params.id, owner(req.worker!.id), req.body.extendSeconds);
+          const worker = req.worker!;
+          const job = await queue.heartbeat(req.params.id, owner(worker.id), req.body.extendSeconds);
           if (!job) throw new HttpError(409, 'Lease lost');
+          if (READS_ONLY.has(job.type) && (await takeDownWaitsFor(job, worker)) && (await queue.release(job.id, owner(worker.id), MAKE_WAY_SECONDS))) {
+            throw new HttpError(409, 'A take-down needs the browser. This visit starts again later.');
+          }
           return { leaseExpiresAt: job.lease_expires_at!.toISOString() };
         },
       );

@@ -38,6 +38,11 @@ export interface Pacing {
   /** Take down at most this many listings in 24 hours, this many minutes apart. */
   delistsPerDay: number;
   delistMinutes: number;
+  /**
+   * A listing that sold elsewhere comes down right away: in the quiet hours too, and a visit that only
+   * reads is called off for it and starts again later. For marketplaces where a second sale is a paid order someone has to cancel.
+   */
+  urgentTakeDowns?: boolean;
   /** Hours of the day, server time, without visits. Work a person asks for still runs. */
   quietHours: { from: number; to: number };
 }
@@ -135,6 +140,12 @@ export interface MarketplaceDescriptor {
    * where listings don't sink, renew by themselves, or cost a fee each time.
    */
   renew: RenewRules | null;
+  /**
+   * For browser marketplaces: when a worker may take a listing down by itself. `sold_only`, also when
+   * absent: only when its item sold, because all it can do there is say "sold" (Facebook). `any`:
+   * whatever the reason, because it can hide a listing without saying why. An API always can.
+   */
+  takeDown?: 'sold_only' | 'any';
   /** Set for browser marketplaces. */
   pacing?: Pacing;
 }
