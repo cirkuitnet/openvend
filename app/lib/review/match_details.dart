@@ -53,10 +53,10 @@ class _MatchDetailsState extends ConsumerState<_MatchDetails> {
   }
 
   /// Both, to go back and forth between them.
-  void _openPhotos(MatchSide first) {
+  Future<void> _openPhotos(MatchSide first, Pinch? pinch) {
     final isListing = widget.match.from.kind == MatchKind.listing;
     final sides = [widget.match.from, ?_item].where((s) => s.photoUrl != null).toList();
-    showPhotos(context, [
+    return showPhotos(context, pinch: pinch, [
       for (final s in sides)
         (
           url: s.photoUrl,
@@ -116,7 +116,7 @@ class _MatchDetailsState extends ConsumerState<_MatchDetails> {
                   Expanded(
                     child: _Side(
                       side,
-                      onOpenPhoto: side.photoUrl == null ? null : () => _openPhotos(side),
+                      onOpenPhoto: side.photoUrl == null ? null : (pinch) => _openPhotos(side, pinch),
                       onKeep: isListing || other == null
                           ? null
                           : () => _do((page) => linkMatches(page, [(from: other, itemId: side.id)])),
@@ -174,7 +174,7 @@ class _MatchDetailsState extends ConsumerState<_MatchDetails> {
 class _Side extends ConsumerWidget {
   const _Side(this.side, {this.onOpenPhoto, this.onKeep});
   final MatchSide side;
-  final VoidCallback? onOpenPhoto;
+  final Future<void> Function(Pinch? pinch)? onOpenPhoto;
 
   /// For two items: this one stays.
   final Future<void> Function()? onKeep;

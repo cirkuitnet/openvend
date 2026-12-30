@@ -17,61 +17,220 @@ import 'photo_view.dart';
 /// top of it, in place of which photo of how many it is.
 typedef ViewerPhoto = ({String? url, Uint8List? bytes, String label, String? name});
 
+/// Two fingers that were put on a photo before it opened: how far they moved apart, and around where.
+class Pinch extends ValueNotifier<({double scale, Offset middle})> {
+  Pinch(super.value);
+
+  /// How the photo was on the screen in the end.
+  (double, Offset)? result;
+  final _ended = Completer<void>();
+  Future<void> get ended => _ended.future;
+  void end() => _ended.isCompleted ? null : _ended.complete();
+}
+
 /// Shows [photos] over the whole screen, one at a time, to zoom in on and leaf through.
-/// [onShown] hears which one is on the screen, the first one excepted.
-Future<void> showPhotos(BuildContext context, List<ViewerPhoto> photos, {int start = 0, ValueChanged<int>? onShown}) {
+/// [onShown] hears which one is on the screen, the first one excepted. [pinch] zooms the first one.
+Future<void> showPhotos(
+  BuildContext context,
+  List<ViewerPhoto> photos, {
+  int start = 0,
+  ValueChanged<int>? onShown,
+  Pinch? pinch,
+}) async {
   final still = MediaQuery.disableAnimationsOf(context);
-  return Navigator.of(context, rootNavigator: true).push(
+  final navigator = Navigator.of(context, rootNavigator: true);
+  OverlayEntry? before;
+  if (pinch != null) {
+    // A new page would take the photo out of the fingers. So until they let go, it is only a picture.
+    before = OverlayEntry(
+      builder: (_) => IgnorePointer(
+        child: _PhotoViewer(photos: photos, start: start, pinch: pinch, held: true),
+      ),
+    );
+    navigator.overlay!.insert(before);
+    await pinch.ended;
+    if (!context.mounted) {
+      // The page with the photo is gone.
+      before
+        ..remove()
+        ..dispose();
+      return;
+    }
+  }
+  final closed = navigator.push(
     PageRouteBuilder<void>(
       opaque: false,
-      transitionDuration: still ? Duration.zero : Durations.short4,
+      transitionDuration: still || before != null ? Duration.zero : Durations.short4,
       reverseTransitionDuration: still ? Duration.zero : Durations.short4,
-      pageBuilder: (_, _, _) => _PhotoViewer(photos: photos, start: start, onShown: onShown),
+      pageBuilder: (_, _, _) => _PhotoViewer(photos: photos, start: start, onShown: onShown, pinch: pinch),
       transitionsBuilder: (_, animation, _, child) => FadeTransition(opacity: animation, child: child),
     ),
   );
+  if (before != null) {
+    // Once the page shows the same.
+    await WidgetsBinding.instance.endOfFrame;
+    await WidgetsBinding.instance.endOfFrame;
+    before
+      ..remove()
+      ..dispose();
+  }
+  await closed;
 }
 
-/// Makes [child] open the photos up close, and shows that it does.
-class OpensPhotos extends StatelessWidget {
+/// Makes [child] open the photos up close, with a tap or by pinching it, and shows that it does.
+class OpensPhotos extends StatefulWidget {
   const OpensPhotos({super.key, required this.label, required this.onOpen, required this.child, this.small = false});
   final String label;
-  final VoidCallback onOpen;
+
+  /// Shows the photos, until they are closed. Hands the pinch on to [showPhotos], if it was one.
+  final Future<void> Function(Pinch? pinch) onOpen;
   final Widget child;
 
   /// For a small photo, which a sign of the usual size would cover.
   final bool small;
 
   @override
-  Widget build(BuildContext context) => Semantics(
+  State<OpensPhotos> createState() => _OpensPhotosState();
+}
+
+class _OpensPhotosState extends State<OpensPhotos> {
+  /// Where the fingers on the photo are.
+  final _fingers = <int, Offset>{};
+
+  /// How far apart the first two were when the second came down.
+  double _apart = 0;
+  Pinch? _pinch;
+  bool _opened = false;
+
+  Future<void> _open([Pinch? pinch]) async {
+    // A pinch may end in what looks like a tap.
+    if (_opened) return;
+    _opened = true;
+    _pinch = pinch;
+    try {
+      await widget.onOpen(pinch);
+    } finally {
+      _opened = false;
+      _pinch = null;
+    }
+  }
+
+  ({double apart, Offset middle}) get _two {
+    final [a, b, ...] = _fingers.values.toList();
+    return (apart: math.max((a - b).distance, 1), middle: (a + b) / 2);
+  }
+
+  void _down(PointerDownEvent e) {
+    if (e.kind != PointerDeviceKind.touch) return;
+    _fingers[e.pointer] = e.position;
+    if (_fingers.length == 2) _apart = _two.apart;
+  }
+
+  /// Straight from the fingers, before the page takes them for scrolling.
+  void _moved(PointerMoveEvent e) {
+    if (!_fingers.containsKey(e.pointer)) return;
+    _fingers[e.pointer] = e.position;
+    if (_fingers.length != 2) return;
+    final (:apart, :middle) = _two;
+    final now = (scale: apart / _apart, middle: middle);
+    if (_pinch case final pinch?) {
+      pinch.value = now;
+    } else if (apart > _apart + 10) {
+      unawaited(_open(Pinch(now)));
+    }
+  }
+
+  void _up(PointerEvent e) {
+    _fingers.remove(e.pointer);
+    if (_fingers.length == 2) _apart = _two.apart;
+    _pinch?.end();
+    _pinch = null;
+  }
+
+  @override
+  void dispose() {
+    _pinch?.end();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    onPointerDown: _down,
+    onPointerMove: _moved,
+    onPointerUp: _up,
+    onPointerCancel: _up,
+    child: _sign(context),
+  );
+
+  Widget _sign(BuildContext context) => Semantics(
     button: true,
     image: true,
-    label: label,
+    label: widget.label,
     hint: 'Zoom in',
     excludeSemantics: true,
-    onTap: onOpen,
+    onTap: _open,
     child: Stack(
       fit: StackFit.passthrough,
       children: [
-        child,
+        widget.child,
         Positioned(
-          right: small ? 4 : 8,
-          bottom: small ? 4 : 8,
+          right: widget.small ? 4 : 10,
+          bottom: widget.small ? 4 : 10,
           child: DecoratedBox(
-            decoration: const BoxDecoration(color: _shade, shape: BoxShape.circle),
-            child: Padding(
-              padding: EdgeInsets.all(small ? 4 : 8),
-              child: Icon(Icons.zoom_in, size: small ? 16 : 20, color: Colors.white),
-            ),
+            decoration: BoxDecoration(color: _shade, borderRadius: BorderRadius.circular(20)),
+            child: widget.small
+                ? const Padding(
+                    padding: EdgeInsets.all(4),
+                    child: Icon(Icons.zoom_in, size: 16, color: Colors.white),
+                  )
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 8, 14, 8),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 6,
+                      children: [
+                        const Icon(Icons.zoom_in, size: 22, color: Colors.white),
+                        Text('Zoom', style: context.text.labelLarge?.copyWith(color: Colors.white)),
+                      ],
+                    ),
+                  ),
           ),
         ),
         Positioned.fill(
           child: Material(
             type: MaterialType.transparency,
-            child: InkWell(mouseCursor: SystemMouseCursors.zoomIn, onTap: onOpen),
+            child: InkWell(mouseCursor: SystemMouseCursors.zoomIn, onTap: _open),
           ),
         ),
       ],
+    ),
+  );
+}
+
+/// A button on a small photo that does something else when tapped.
+class ZoomButton extends StatelessWidget {
+  const ZoomButton({super.key, required this.label, required this.onPressed});
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: label,
+    child: InkResponse(
+      onTap: onPressed,
+      mouseCursor: SystemMouseCursors.zoomIn,
+      // Larger to tap than to look at.
+      child: const Padding(
+        padding: EdgeInsets.fromLTRB(16, 16, 6, 6),
+        child: DecoratedBox(
+          decoration: BoxDecoration(color: _shade, shape: BoxShape.circle),
+          child: Padding(
+            padding: EdgeInsets.all(4),
+            child: Icon(Icons.zoom_in, size: 18, color: Colors.white),
+          ),
+        ),
+      ),
     ),
   );
 }
@@ -85,10 +244,14 @@ const _most = 5.0;
 const _closer = 2.5;
 
 class _PhotoViewer extends StatefulWidget {
-  const _PhotoViewer({required this.photos, required this.start, this.onShown});
+  const _PhotoViewer({required this.photos, required this.start, this.onShown, this.pinch, this.held = false});
   final List<ViewerPhoto> photos;
   final int start;
   final ValueChanged<int>? onShown;
+  final Pinch? pinch;
+
+  /// Still between the fingers that opened it, and not a page yet.
+  final bool held;
 
   @override
   State<_PhotoViewer> createState() => _PhotoViewerState();
@@ -110,7 +273,11 @@ class _PhotoViewerState extends State<_PhotoViewer> {
   bool _bare = false;
   GoRouterDelegate? _router;
   RouteMatchList? _under;
-  late final BrowserBack _back;
+  BrowserBack? _back;
+
+  /// Where the middle of the pinch was, and whether this page took over what it ended with.
+  Offset? _middle;
+  bool _taken = false;
   bool _movedOn = false;
 
   _ZoomPhotoState? get _photo => _photos[_index].currentState;
@@ -118,13 +285,15 @@ class _PhotoViewerState extends State<_PhotoViewer> {
   @override
   void initState() {
     super.initState();
-    _back = BrowserBack(_close);
+    if (!widget.held) _back = BrowserBack(_close);
+    widget.pinch?.addListener(_pinched);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _pinched());
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_router != null) return;
+    if (_router != null || widget.held) return;
     _router = GoRouter.maybeOf(context)?.routerDelegate?..addListener(_moved);
     _under = _router?.currentConfiguration;
   }
@@ -132,7 +301,8 @@ class _PhotoViewerState extends State<_PhotoViewer> {
   @override
   void dispose() {
     _router?.removeListener(_moved);
-    _movedOn ? _back.left() : _back.done();
+    widget.pinch?.removeListener(_pinched);
+    _movedOn ? _back?.left() : _back?.done();
     _pages.dispose();
     super.dispose();
   }
@@ -146,6 +316,23 @@ class _PhotoViewerState extends State<_PhotoViewer> {
       final route = ModalRoute.of(context)!;
       if (route.isActive) Navigator.of(context).removeRoute(route);
     });
+  }
+
+  void _pinched() {
+    final pinch = widget.pinch;
+    final photo = _photo;
+    if (!mounted || pinch == null || photo == null || !photo.ready) return;
+    if (!widget.held) {
+      if (_taken) return;
+      _taken = true;
+    }
+    if (!widget.held && pinch.result != null) {
+      photo.place(pinch.result!);
+      return;
+    }
+    photo.zoomTo(pinch.value.scale, from: _middle ?? pinch.value.middle, to: pinch.value.middle);
+    _middle = pinch.value.middle;
+    pinch.result = photo.placed;
   }
 
   void _close() => unawaited(Navigator.of(context).maybePop());
@@ -213,7 +400,7 @@ class _PhotoViewerState extends State<_PhotoViewer> {
             const CharacterActivator('0'): () => _photo?.zoomBy(0),
           },
           child: Focus(
-            autofocus: true,
+            autofocus: !widget.held,
             child: Material(
               color: Colors.black.withValues(alpha: 1 - _leaving * 0.7),
               child: Stack(
@@ -240,6 +427,7 @@ class _PhotoViewerState extends State<_PhotoViewer> {
                           onLeaving: (part) => setState(() => _leaving = part),
                           onClose: _close,
                           onTurn: _turn,
+                          onReady: () => i == widget.start ? _pinched() : null,
                           onTap: () => setState(() => _bare = !_bare),
                         ),
                       ),
@@ -367,6 +555,7 @@ class _ZoomPhoto extends ConsumerStatefulWidget {
     required this.onClose,
     required this.onTurn,
     required this.onTap,
+    required this.onReady,
   });
   final ViewerPhoto photo;
   final ValueChanged<double> onZoom;
@@ -376,6 +565,9 @@ class _ZoomPhoto extends ConsumerStatefulWidget {
 
   /// One tap of a finger.
   final VoidCallback onTap;
+
+  /// The photo has loaded.
+  final VoidCallback onReady;
 
   @override
   ConsumerState<_ZoomPhoto> createState() => _ZoomPhotoState();
@@ -430,6 +622,9 @@ class _ZoomPhotoState extends ConsumerState<_ZoomPhoto> with SingleTickerProvide
       setState(() {
         _ready = true;
         _failed = false;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onReady();
       });
     },
     onError: (_, _) {
@@ -535,6 +730,17 @@ class _ZoomPhotoState extends ConsumerState<_ZoomPhoto> with SingleTickerProvide
     final photo = Alignment.center.inscribe(_fitted, Offset.zero & _screen);
     _scale == 1 && !photo.contains(point) ? widget.onClose() : _toggle(point);
   }
+
+  /// Follows a pinch that began before this opened.
+  void zoomTo(double scale, {required Offset from, required Offset to}) {
+    final next = scale.clamp(1.0, _most);
+    final before = from - _screen.center(Offset.zero);
+    _set(next, _within(before - (before - _offset) * (next / _scale) + (to - from), next));
+  }
+
+  bool get ready => _ready;
+  (double, Offset) get placed => (_scale, _offset);
+  void place((double, Offset) to) => _set(to.$1, to.$2);
 
   void _toggle(Offset point) {
     if (!_ready) return;

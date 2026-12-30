@@ -228,7 +228,7 @@ void main() {
     await settle(t);
     await t.tap(find.bySemanticsLabel('Photo 3'));
     await t.pumpAndSettle();
-    await t.tap(find.text('View'));
+    await t.tap(find.text('Zoom in'));
     await settle(t);
     expect(find.text('2 of 2'), findsOneWidget);
   });
@@ -292,5 +292,102 @@ void main() {
     await settle(t);
     expect(find.text("This photo didn't load."), findsNothing);
     expect(shown(t), const Rect.fromLTWH(0, 300, 400, 200));
+  });
+
+  testWidgets("pinching the photo on the item's page opens it and goes on zooming", (t) async {
+    await open(t);
+    await t.tap(find.byTooltip('Close'));
+    await settle(t);
+    final middle = t.getCenter(find.byType(OpensPhotos));
+    final a = await t.startGesture(middle - const Offset(20, 0));
+    final b = await t.startGesture(middle + const Offset(20, 0), pointer: 9);
+    await t.pump();
+    for (var i = 0; i < 6; i++) {
+      await a.moveBy(const Offset(-10, 0));
+      await b.moveBy(const Offset(10, 0));
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    await a.up();
+    await b.up();
+    await settle(t);
+    expect(viewer, findsOneWidget);
+    expect(shown(t).width, closeTo(400 * 4, 1));
+    await t.tap(find.byTooltip('Close'));
+    await settle(t);
+    expect(viewer, findsNothing);
+    // Still on the first one.
+    expect(
+      find.byWidgetPredicate((w) => w is PhotoView && w.url == '/api/photos/p1/file' && w.thumbnail == null),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('two fingers held still or moved together open it no more than once', (t) async {
+    await open(t);
+    await t.tap(find.byTooltip('Close'));
+    await settle(t);
+    final middle = t.getCenter(find.byType(OpensPhotos));
+    final a = await t.startGesture(middle - const Offset(20, 0));
+    final b = await t.startGesture(middle + const Offset(20, 0), pointer: 9);
+    // Little enough for a tap.
+    await a.moveBy(const Offset(-8, 0));
+    await b.moveBy(const Offset(8, 0));
+    await a.up();
+    await b.up();
+    await settle(t);
+    await t.tap(find.byTooltip('Close'));
+    await settle(t);
+    expect(viewer, findsNothing);
+  });
+
+  testWidgets('a photo stays where it was when the fingers let go', (t) async {
+    await open(t);
+    await t.tap(find.byTooltip('Close'));
+    await settle(t);
+    final middle = t.getCenter(find.byType(OpensPhotos));
+    // The thumb keeps still.
+    final a = await t.startGesture(middle - const Offset(20, 0));
+    final b = await t.startGesture(middle + const Offset(20, 0), pointer: 9);
+    for (var i = 0; i < 8; i++) {
+      await b.moveBy(const Offset(12, -9));
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    final held = shown(t);
+    expect(held.width, greaterThan(1000));
+    await b.up();
+    await a.up();
+    await settle(t);
+    expect(viewer, findsOneWidget);
+    expect(shown(t), held);
+  });
+
+  testWidgets('a pinch opens nothing when its page goes away', (t) async {
+    await open(t);
+    await t.tap(find.byTooltip('Close'));
+    await settle(t);
+    final middle = t.getCenter(find.byType(OpensPhotos));
+    final router = ProviderScope.containerOf(t.element(find.byType(OpensPhotos))).read(routerProvider);
+    final a = await t.startGesture(middle - const Offset(20, 0));
+    final b = await t.startGesture(middle + const Offset(20, 0), pointer: 9);
+    await b.moveBy(const Offset(40, 0));
+    await t.pump();
+    expect(viewer, findsOneWidget);
+    router.go('/items');
+    await settle(t);
+    await a.up();
+    await b.up();
+    await settle(t);
+    expect(viewer, findsNothing);
+  });
+
+  testWidgets('photos on the form have a button to zoom', (t) async {
+    await open(t);
+    ProviderScope.containerOf(t.element(viewer)).read(routerProvider).go('/items/$itemId/edit');
+    await settle(t);
+    // Not on the one that is still to be downloaded.
+    expect(find.byType(ZoomButton), findsNWidgets(2));
+    await t.tap(find.byType(ZoomButton).last);
+    await settle(t);
+    expect(find.text('2 of 2'), findsOneWidget);
   });
 }

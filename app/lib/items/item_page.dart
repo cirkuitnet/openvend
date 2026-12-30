@@ -379,6 +379,9 @@ class _GalleryState extends State<_Gallery> {
   final _pages = PageController();
   int _index = 0;
 
+  /// Two fingers opened the photo and are still on this one, which stays where it is.
+  bool _pinching = false;
+
   @override
   void dispose() {
     _pages.dispose();
@@ -387,16 +390,18 @@ class _GalleryState extends State<_Gallery> {
 
   String _label(int i) => 'Photo ${i + 1} of ${widget.photos.length}: ${widget.title}';
 
-  void _open(int index) {
+  Future<void> _open(int index, [Pinch? pinch]) async {
     // Those still to be downloaded can't be opened.
     final photos = widget.photos;
     final shown = [
       for (final (i, p) in photos.indexed)
         if (p.url != null) i,
     ];
-    showPhotos(
+    if (pinch != null) setState(() => _pinching = true);
+    await showPhotos(
       context,
       [for (final i in shown) (url: photos[i].url, bytes: null, label: _label(i), name: null)],
+      pinch: pinch,
       start: shown.indexOf(index),
       onShown: (i) {
         // The item may have changed since.
@@ -404,6 +409,7 @@ class _GalleryState extends State<_Gallery> {
         if (now >= 0) _pages.jumpToPage(now);
       },
     );
+    if (mounted && _pinching) setState(() => _pinching = false);
   }
 
   Widget _photo(int i) {
@@ -412,7 +418,7 @@ class _GalleryState extends State<_Gallery> {
       color: context.colors.surfaceContainerHighest,
       child: PhotoView(url, fit: BoxFit.contain, label: _label(i)),
     );
-    if (url != null) return OpensPhotos(label: _label(i), onOpen: () => _open(i), child: photo);
+    if (url != null) return OpensPhotos(label: _label(i), onOpen: (pinch) => _open(i, pinch), child: photo);
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -441,6 +447,7 @@ class _GalleryState extends State<_Gallery> {
                 ? const PhotoView(null)
                 : PageView.builder(
                     controller: _pages,
+                    physics: _pinching ? const NeverScrollableScrollPhysics() : null,
                     onPageChanged: (i) => setState(() => _index = i),
                     itemCount: photos.length,
                     itemBuilder: (_, i) => _photo(i),
@@ -458,9 +465,10 @@ class _GalleryState extends State<_Gallery> {
                   button: true,
                   selected: i == index,
                   label: 'Show photo ${i + 1}',
+                  hint: i == index && p.url != null ? 'Zoom in' : null,
                   child: InkWell(
                     borderRadius: BorderRadius.circular(8),
-                    onTap: () => _pages.jumpToPage(i),
+                    onTap: () => i == index && p.url != null ? _open(i) : _pages.jumpToPage(i),
                     child: Container(
                       width: 64,
                       height: 64,

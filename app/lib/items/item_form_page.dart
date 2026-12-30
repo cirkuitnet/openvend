@@ -546,6 +546,12 @@ class _PhotoStrip extends StatelessWidget {
                     child: Text('Cover', style: context.text.labelSmall),
                   ),
                 ),
+              if (_toView(i) != null)
+                Positioned(
+                  right: 0,
+                  bottom: 0,
+                  child: ZoomButton(label: 'Zoom in on photo ${i + 1}', onPressed: () => _view(context, i)),
+                ),
               if (photo.issues.isNotEmpty)
                 Positioned(
                   left: 6,
@@ -573,7 +579,7 @@ class _PhotoStrip extends StatelessWidget {
         ),
       ),
       menuChildren: [
-        if (_toView(i) != null) MenuItemButton(onPressed: () => _view(context, i), child: const Text('View')),
+        if (_toView(i) != null) MenuItemButton(onPressed: () => _view(context, i), child: const Text('Zoom in')),
         if (i > 0) MenuItemButton(onPressed: () => onMakeCover(i), child: const Text('Make cover')),
         if (i > 0) MenuItemButton(onPressed: () => onMove(i, i - 1), child: const Text('Move left')),
         if (i < photos.length - 1) MenuItemButton(onPressed: () => onMove(i, i + 1), child: const Text('Move right')),
