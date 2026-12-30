@@ -25,7 +25,8 @@ account pauses until you have opened that window and passed it.
 | Import listings | Yes. Opens **My listings** page by page and reads what Mercari's own page loads. Mercari counts its lists, so OpenVend knows it has seen every listing and can tell when one is gone. |
 | Detect sales | Yes, every hour outside the quiet hours. Reads the orders that are in progress and the finished ones. Each sale has Mercari's order number, so it is counted once. |
 | Take a listing down | Yes: when its item sells elsewhere, and when you take it down in OpenVend. It clicks **Deactivate** on the listing's edit page, then looks at the listing again to see that it is inactive. You can undo that on Mercari with **Activate**. OpenVend never deletes a listing. |
-| Copy details, create listings | Not built yet. |
+| Copy details | Yes. Opens each listing's own page once and copies the description, condition, brand, size, category and all photos into the item, where the item has none yet. Up to 50 a day, ten at a time. |
+| Create listings | Not built yet. |
 
 "Deactivate" is the only thing it clicks on Mercari. Who bought something never leaves Mercari's page.
 
@@ -42,6 +43,7 @@ is your decision, and your account's risk.
 
 - One account per person is Mercari's rule, so there is no throwaway account to try things with.
 - Quiet hours (11 PM to 7 AM unless you change them) apply to imports and sales checks.
+- At most 50 listings a day are opened for their details, a few seconds apart. Take-downs count toward that.
 - At most 20 take-downs a day, two minutes apart, unless you change that.
 - The worker needs to be in the US, without a VPN: Mercari turns visitors from elsewhere away.
 

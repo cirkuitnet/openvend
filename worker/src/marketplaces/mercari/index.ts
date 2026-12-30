@@ -5,6 +5,9 @@ import {
   type CheckSalesResultInput,
   type DelistPayload,
   type DelistResult,
+  type ListingDetailsInput,
+  type ReadDetailsPayload,
+  type ReadDetailsResultInput,
   type ExternalSaleInput,
   type ImportListingsPayload,
   type ImportListingsResultInput,
@@ -53,7 +56,7 @@ interface ListRead {
  */
 export class MercariAdapter implements BrowserAdapter {
   readonly id = 'mercari';
-  readonly jobTypes = ['import_listings', 'check_sales', 'delist'] as const;
+  readonly jobTypes = ['import_listings', 'check_sales', 'delist', 'read_details'] as const;
   /** When each page that someone is signing in on was last sent to their listings. */
   private readonly sent = new WeakMap<Page, number>();
 
@@ -239,6 +242,29 @@ export class MercariAdapter implements BrowserAdapter {
     throw new AdapterError('transient', 'Clicked "Deactivate", but Mercari still shows it as active');
   }
 
+  /** Opens listings one after the other, at the pace of someone looking through them, and reads what only their own page says. */
+  async readDetails(ctx: PageContext, { externalIds }: ReadDetailsPayload): Promise<ReadDetailsResultInput> {
+    const result = { details: [] as ListingDetailsInput[], unread: [] as string[] };
+    let read = 0;
+    for (const [i, externalId] of externalIds.entries()) {
+      if (i) await this.pause(8, 20, ctx.signal);
+      const details = (await this.pageOf(ctx, externalId, detailsInPage));
+      if (details) {
+        read++;
+        result.details.push({ ...details, externalId });
+      } else {
+        result.unread.push(externalId);
+        // Nothing but pages that say nothing: Mercari changed them, so don't open more.
+        if (!read && result.unread.length >= 3) break;
+      }
+      // Saved one by one, so that none is opened twice.
+      if (read && (await ctx.reportDetails?.(result.details, result.unread))) Object.assign(result, { details: [], unread: [] });
+    }
+    if (!read) throw new AdapterError('error', "Couldn't read the details of your listings: Mercari's page looks different than expected.");
+    log(`mercari details: ${read} of ${externalIds.length} read`);
+    return result;
+  }
+
   /**
    * "Are you sure?", if Mercari asks: only a question about deactivating, and only its "Deactivate".
    * Whether the listing came down is checked next either way.
@@ -253,37 +279,33 @@ export class MercariAdapter implements BrowserAdapter {
     }
   }
 
-  /**
-   * Where a listing stands, from its own page: Mercari's word for it. Null when the page doesn't say, which
-   * is not the same as gone.
-   */
+  /** Where a listing stands, from its own page: Mercari's word for it. Null when the page doesn't say, which is not the same as gone. */
   private async statusOf(ctx: PageContext, externalId: string): Promise<string | null> {
+    const status = await this.pageOf(ctx, externalId, statusInPage);
+    log(`mercari listing page: ${status ?? 'no word on it'}`);
+    return status;
+  }
+
+  /**
+   * Opens a listing's own page and waits for what `pick` makes of it. `pick` runs inside Mercari's page:
+   * the page names the buyer too, and only what `pick` returns leaves it.
+   */
+  private async pageOf<T>(ctx: PageContext, externalId: string, pick: (id: string) => T | null): Promise<T | null> {
     const { page, signal } = ctx;
     await this.open(page, `/us/item/${externalId}/`, signal);
     const deadline = Date.now() + Math.max(PAGE_MS * this.pace, 3000);
     for (;;) {
       signal?.throwIfAborted();
       if (isSignInPage(page.url())) throw new AdapterError('auth_required', 'Mercari signed this account out.');
-      // Picked inside the page: a listing's own page names its buyer too.
-      const status = await page
-        .evaluate((id) => {
-          type Kept = Record<string, Record<string, unknown>>;
-          const cache = (window as unknown as { __APOLLO_CLIENT__?: { cache?: { extract?: () => Kept } } }).__APOLLO_CLIENT__?.cache?.extract?.();
-          const kept = cache?.ROOT_QUERY?.[`item(${JSON.stringify({ id })})`] as { __ref?: string; id?: unknown; status?: unknown } | undefined;
-          const item = kept?.__ref ? cache?.[kept.__ref] : kept;
-          return item?.id === id && typeof item.status === 'string' ? item.status : null;
-        }, externalId)
-        .catch(() => null);
-      if (status) {
+      const picked = (await page.evaluate(pick, externalId).catch(() => null)) as T | null;
+      if (picked !== null && picked !== undefined) {
         await assertUsable(page);
-        log(`mercari listing page: ${status}`);
-        return status;
+        return picked;
       }
       if (Date.now() > deadline) break;
       await sleep(500, undefined, { signal }).catch(() => signal?.throwIfAborted());
     }
     await assertUsable(page);
-    log(`mercari listing page: no word on it, at ${new URL(page.url()).pathname.replace(/m\d+/, 'm...')}`);
     return null;
   }
 
@@ -368,6 +390,58 @@ export class MercariAdapter implements BrowserAdapter {
     const seconds = minSeconds + Math.random() * (maxSeconds - minSeconds);
     await sleep(seconds * 1000 * this.pace, undefined, { signal }).catch(() => signal?.throwIfAborted());
   }
+}
+
+/** Mercari's word for where a listing stands. Runs inside Mercari's page, so it stands alone. */
+function statusInPage(id: string): string | null {
+  type Kept = Record<string, Record<string, unknown>>;
+  const cache = (window as unknown as { __APOLLO_CLIENT__?: { cache?: { extract?: () => Kept } } }).__APOLLO_CLIENT__?.cache?.extract?.();
+  const kept = cache?.ROOT_QUERY?.[`item(${JSON.stringify({ id })})`] as { __ref?: string } | undefined;
+  const item = (kept?.__ref ? cache?.[kept.__ref] : kept) as Record<string, unknown> | undefined;
+  return item?.id === id && typeof item.status === 'string' ? item.status : null;
+}
+
+/**
+ * What a listing's own page says beyond the list. Runs inside Mercari's page, so it stands alone: nothing
+ * from this file is there. It names what it takes, and takes nothing about people.
+ */
+function detailsInPage(id: string): Omit<ListingDetailsInput, 'externalId'> | null {
+  type Kept = Record<string, Record<string, unknown>>;
+  const cache = (window as unknown as { __APOLLO_CLIENT__?: { cache?: { extract?: () => Kept } } }).__APOLLO_CLIENT__?.cache?.extract?.();
+  const kept = cache?.ROOT_QUERY?.[`item(${JSON.stringify({ id })})`] as { __ref?: string } | undefined;
+  const item = (kept?.__ref ? cache?.[kept.__ref] : kept) as Record<string, unknown> | undefined;
+  if (!cache || item?.id !== id) return null;
+  const of = (v: unknown): Record<string, unknown> | undefined => {
+    const ref = (v as { __ref?: string } | null)?.__ref;
+    return (ref ? cache[ref] : v && typeof v === 'object' ? v : undefined) as Record<string, unknown> | undefined;
+  };
+  const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
+  const name = (v: unknown, max = 200) => text(of(v)?.name, max);
+  if (typeof item.description !== 'string') return null;
+  const category = of(item.itemCategory);
+  const path = [...(Array.isArray(item.itemCategoryHierarchy) ? item.itemCategoryHierarchy : []), item.itemCategory].map((c) => name(c)).filter((c): c is string => !!c);
+  const photos = (Array.isArray(item.photos) ? item.photos : [])
+    .map((p) => (typeof p === 'string' ? p : (of(p)?.imageUrl ?? of(p)?.thumbnail)))
+    .filter((u): u is string => typeof u === 'string' && /^https:\/\//.test(u))
+    .map((u) => u.split('?')[0]!);
+  const brand = name(item.brand);
+  const attributes = Object.fromEntries(
+    Object.entries({ 'Shipping paid by': name(item.shippingPayer), 'Shipping weight': name(item.shippingClass), Color: name(item.color) }).filter((e): e is [string, string] => !!e[1]),
+  );
+  const created = typeof item.created === 'number' && item.created > 0 ? new Date(item.created * 1000).toISOString() : undefined;
+  const out: Omit<ListingDetailsInput, 'externalId'> = { photoUrls: [...new Set(photos)].slice(0, 50) };
+  const description = text(item.description, 100_000);
+  const condition = name(item.itemCondition);
+  const size = name(item.itemSize, 100);
+  if (description) out.description = description;
+  if (condition) out.condition = condition;
+  if (brand && !/^no brand/i.test(brand)) out.brand = brand;
+  if (size) out.size = size;
+  if (path.length) out.category = [...new Set(path)].join(' > ').slice(0, 500);
+  if (category?.id !== undefined && category.id !== null) out.categoryId = String(category.id).slice(0, 100);
+  if (created) out.listedAt = created;
+  if (Object.keys(attributes).length) out.attributes = attributes;
+  return out;
 }
 
 /** A listing can move to the next page while the list is read. */

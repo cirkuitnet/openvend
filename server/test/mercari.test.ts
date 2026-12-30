@@ -15,7 +15,7 @@ let facebookId: string;
 const user = { authorization: 'Bearer ovs_user' };
 const worker = { authorization: 'Bearer ovw_worker' };
 const CAN = [
-  { marketplace: 'mercari', jobTypes: ['import_listings', 'check_sales', 'delist'] },
+  { marketplace: 'mercari', jobTypes: ['import_listings', 'check_sales', 'delist', 'read_details'] },
   { marketplace: 'facebook', jobTypes: ['delist'] },
 ];
 
@@ -57,7 +57,7 @@ async function lamp() {
 
 it('shows up as a marketplace that reads, and offers nothing it can not do', async () => {
   const all = (await app.inject({ url: '/api/marketplaces', headers: user })).json() as { id: string }[];
-  expect(all.find((m) => m.id === 'mercari')).toMatchObject({ name: 'Mercari', executor: 'worker', auth: 'browser_session', jobTypes: ['import_listings', 'check_sales', 'delist'], canRenew: false });
+  expect(all.find((m) => m.id === 'mercari')).toMatchObject({ name: 'Mercari', executor: 'worker', auth: 'browser_session', jobTypes: ['import_listings', 'check_sales', 'delist', 'read_details'], canRenew: false });
   const [account] = ((await app.inject({ url: '/api/accounts', headers: user })).json() as { id: string; posting: { canList: boolean }; canTakeDown?: boolean }[]).filter((a) => a.id === mercariId);
   expect(account!.posting.canList).toBe(false);
 });
@@ -158,6 +158,24 @@ it('asks a person to take it down when that is switched off, and says that it hi
   await s.inventory.recordManualSale(item.id, {});
   expect(await t.db.selectFrom('alert').select(['kind', 'account_id']).where('account_id', '=', mercariId).execute()).toEqual([{ kind: 'manual_delist', account_id: mercariId }]);
   expect(await t.db.selectFrom('job').select('id').where('account_id', '=', mercariId).where('type', '=', 'delist').execute()).toEqual([]);
+});
+
+it('opens each listing once and fills in what the item lacks', async () => {
+  const item = await lamp();
+  await t.db.updateTable('marketplace_account').set({ last_import_at: new Date() }).where('id', '=', mercariId).execute();
+  await claim();
+  await t.db.deleteFrom('job').execute();
+  expect(await s.details.visitNext(await t.db.selectFrom('marketplace_account').selectAll().where('id', '=', mercariId).executeTakeFirstOrThrow())).toBe(true);
+  const job = (await claim()).body;
+  expect(job).toMatchObject({ marketplace: 'mercari', type: 'read_details', payload: { externalIds: ['m1'] } });
+  const details = [{ externalId: 'm1', description: 'Solid brass, rewired.', condition: 'Good', brand: 'Stiffel', category: 'Home > Lighting > Lamps', categoryId: '77', photoUrls: [], attributes: { 'Shipping weight': '5 lb' } }];
+  expect((await post(`/worker/jobs/${job.id}/complete`, { result: { details, unread: [] } })).status).toBe(200);
+  expect(await t.db.selectFrom('item').select(['description', 'brand', 'category']).where('id', '=', item.id).executeTakeFirstOrThrow()).toEqual({
+    description: 'Solid brass, rewired.',
+    brand: 'Stiffel',
+    category: 'Home > Lighting > Lamps',
+  });
+  expect((await listing('m1')).details_read_at).not.toBeNull();
 });
 
 it("doesn't raise an alert for an old order of a listing it never knew", async () => {

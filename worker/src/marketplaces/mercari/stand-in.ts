@@ -18,6 +18,8 @@ export interface FakeItem {
   buyer?: { id: string; name: string };
   /** Its first photo. Absent: one at Mercari's address for them. Null: none. */
   photo?: string | null;
+  /** What its own page says beyond that. Absent: something plain. Null: the page says nothing. */
+  detail?: { description?: string; condition?: string; size?: string; brand?: string } | null;
 }
 
 export interface FakeMercari {
@@ -205,7 +207,19 @@ export async function fakeMercari(port = 0, host = '127.0.0.1'): Promise<FakeMer
     const item = mercari.listings.find((l) => url.pathname === `/us/item/${l.id}/`);
     if (item) {
       // The listing's own page keeps more of it than a list does, its buyer too.
-      const detail = { __typename: 'ItemDetail', id: item.id, name: item.name, price: item.price, status: item.status, updated: item.updated, buyer: item.buyer ?? null, seller: { id: mercari.user } };
+      const more = item.detail === null ? {} : {
+        description: item.detail?.description ?? `${item.name}. Smoke-free home.`,
+        itemCondition: { __typename: 'ItemDetailItemCondition', id: 3, name: item.detail?.condition ?? 'Good' },
+        itemSize: item.detail?.size ? { __typename: 'ItemDetailItemSize', id: 5, name: item.detail.size } : null,
+        itemCategory: { __typename: 'MasterItemCategory', id: 1975, level: 2, name: 'Athletic Skirts' },
+        itemCategoryHierarchy: [{ __typename: 'MasterItemCategory', id: 1, level: 0, name: 'Women' }, { __typename: 'MasterItemCategory', id: 19, level: 1, name: 'Athletic apparel' }],
+        brand: { __typename: 'ItemDetailItemBrand', id: 8081, name: item.detail?.brand ?? 'No brand' },
+        shippingPayer: { __typename: 'MasterShippingPayer', id: 2, name: 'Seller', code: 'seller' },
+        shippingClass: { __typename: 'ItemDetailShippingClass', id: 2550, name: '0.5 lb', fee: 599 },
+        created: item.updated - 86_400,
+        photos: [1, 2].map((n) => ({ __typename: 'Photo', imageUrl: `https://u-mercari-images.mercdn.net/photos/${item.id}_${n}.jpg?width=1200`, thumbnail: PHOTO(item.id) })),
+      };
+      const detail = { __typename: 'ItemDetail', id: item.id, name: item.name, price: item.price, status: item.status, updated: item.updated, buyer: item.buyer ?? null, seller: { id: mercari.user }, ...more };
       return page(
         `${item.name.replace(/[&<>"]/g, '')} | Mercari`,
         `${HEADER}${warning}<h1 id="name"></h1><p>$${(item.price / 100).toFixed(2)}</p><a data-testid="EditListing" href="/sell/edit/${item.id}/">Edit item</a>` +

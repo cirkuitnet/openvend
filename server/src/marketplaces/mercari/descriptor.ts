@@ -2,7 +2,8 @@ import type { MarketplaceDescriptor } from '@openvend/contract';
 
 /**
  * Mercari runs in the browser worker (worker/src/marketplaces/mercari). It reads what is for sale and
- * the orders, and takes a listing down with "Deactivate". Every sale there is a paid order, so a listing
+ * the orders, opens each listing once for what only its own page says, and takes a listing down with
+ * "Deactivate". Every sale there is a paid order, so a listing
  * that sold elsewhere has to come down at once, at night too.
  */
 export const mercariDescriptor = {
@@ -10,7 +11,7 @@ export const mercariDescriptor = {
   name: 'Mercari',
   displayName: 'Mercari',
   executor: 'worker',
-  jobTypes: ['import_listings', 'check_sales', 'delist'],
+  jobTypes: ['import_listings', 'check_sales', 'delist', 'read_details'],
   // Two short pages, most of the time.
   salesPollMinutes: 60,
   importPollMinutes: 1440,
@@ -24,8 +25,8 @@ export const mercariDescriptor = {
     // Its lists come in pages of 20 with a count, so the whole of one is a few minutes.
     listingsPerDay: 0,
     salesCheckListings: 100,
-    detailsPerDay: 0,
-    detailsPerVisit: 0,
+    detailsPerDay: 50,
+    detailsPerVisit: 10,
     photoSeconds: 15,
     delistsPerDay: 20,
     delistMinutes: 2,

@@ -288,6 +288,45 @@ describe('taking a listing down', () => {
   });
 });
 
+describe('copying what a listing says on its own page', () => {
+  const read = (ids: string[], ctx: Partial<PageContext> = {}) => run((c) => adapter.readDetails({ ...c, ...ctx }, { accountId: account, externalIds: ids }));
+
+  it('reads the description, condition, brand, size, category and every photo, and nothing about people', async () => {
+    mercari.listings = [item(1, { detail: { description: 'Light purple tennis skirt.\nWorn twice.', condition: 'Like new', size: 'L (12-14)', brand: 'CRZ YOGA' } }), sold(2, 1)];
+    const { details, unread } = await read(['m1', 'm2']);
+    expect(unread).toEqual([]);
+    expect(details[0]).toEqual({
+      externalId: 'm1',
+      description: 'Light purple tennis skirt.\nWorn twice.',
+      condition: 'Like new',
+      brand: 'CRZ YOGA',
+      size: 'L (12-14)',
+      category: 'Women > Athletic apparel > Athletic Skirts',
+      categoryId: '1975',
+      photoUrls: ['https://u-mercari-images.mercdn.net/photos/m1_1.jpg', 'https://u-mercari-images.mercdn.net/photos/m1_2.jpg'],
+      listedAt: new Date((NOW - 2 * DAY) * 1000).toISOString(),
+      attributes: { 'Shipping paid by': 'Seller', 'Shipping weight': '0.5 lb' },
+    });
+    // "No brand" is no brand, and the buyer of a sold one stays on Mercari's page.
+    expect(details[1]).not.toHaveProperty('brand');
+    expect(JSON.stringify(details)).not.toMatch(/Private Person|92/);
+    expect(mercari.clicked).toEqual([]);
+  });
+
+  it('hands them over one by one, and leaves out a page that says nothing', async () => {
+    mercari.listings = [item(1), item(2, { detail: null }), item(3)];
+    const saved: string[][] = [];
+    const { details, unread } = await read(['m1', 'm2', 'm3'], { reportDetails: async (d, u) => (saved.push([...d.map((x) => x.externalId), ...u.map((x) => `not ${x}`)]), true) });
+    expect(saved).toEqual([['m1'], ['not m2'], ['m3']]);
+    expect([details, unread]).toEqual([[], []]);
+  });
+
+  it("stops when Mercari's pages say nothing at all", async () => {
+    mercari.listings = [1, 2, 3, 4].map((n) => item(n, { detail: null }));
+    await expect(read(['m1', 'm2', 'm3', 'm4'])).rejects.toMatchObject({ code: 'error' });
+  });
+});
+
 describe('when Mercari wants a person', () => {
   const read = () => run((ctx) => adapter.importListings(ctx, { accountId: account, knownExternalIds: [] }));
 
