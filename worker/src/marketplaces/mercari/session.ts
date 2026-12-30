@@ -99,7 +99,8 @@ export function looksSignedIn(page: Page): Promise<boolean> {
     .evaluate(
       () =>
         !!document.querySelector('a[href^="/mypage"]') &&
-        !document.querySelector('a[href*="/login"], a[href*="/signup"]') &&
+        // Its footer offers "Create an account" to everyone.
+        ![...document.querySelectorAll('a[href*="/login"], a[href*="/signup"]')].some((a) => !a.closest('footer')) &&
         // Still being asked for something, wherever that page is.
         !document.querySelector('input[type="password"], input[autocomplete="one-time-code"], input[inputmode="numeric"]'),
     )

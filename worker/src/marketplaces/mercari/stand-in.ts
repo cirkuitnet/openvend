@@ -63,7 +63,7 @@ const PAGE_SCRIPT = `
       cache['Item:' + item.id] = item;
     }
     cache.ROOT_QUERY['userItems(' + JSON.stringify({ input }) + ')'] = { items: list.items.map((i) => ({ __ref: 'Item:' + i.id })), pagination: list.pagination };
-    document.getElementById('list').innerHTML = list.items.map((i) => '<li><a href="/us/item/' + i.id + '/"></a></li>').join('');
+    document.getElementById('list').innerHTML = list.items.map((i) => '<li><a href="/us/item/' + i.id + '/"></a> <input inputmode="decimal" value="' + (i.price / 100).toFixed(2) + '"></li>').join('');
     list.items.forEach((i, n) => (document.querySelectorAll('#list a')[n].textContent = i.name));
     if (!list.items.length) document.getElementById('list').textContent = 'No listings here yet';
   };
@@ -75,7 +75,7 @@ const PAGE_SCRIPT = `
 })();`;
 
 const html = (title: string, body: string) =>
-  `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title><style>body{font:16px sans-serif;margin:0;padding:40px}input,button{font:inherit;display:block;margin:8px 0;padding:8px;width:300px}</style></head><body>${body}</body></html>`;
+  `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title><style>body{font:16px sans-serif;margin:0;padding:40px}input,button{font:inherit;display:block;margin:8px 0;padding:8px;width:300px}</style></head><body>${body}<footer><a href="/signup/">Create an account</a> <a href="/help/">Help</a></footer></body></html>`;
 
 const HEADER = '<header><a href="/">Mercari</a> <a href="/mypage/">My page</a> <a href="/sell/">Sell</a></header>';
 const BANNER = '<div id="cookies">Privacy settings <button>Customize</button><button>Got it</button></div>';

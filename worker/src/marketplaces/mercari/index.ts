@@ -70,7 +70,8 @@ export class MercariAdapter implements BrowserAdapter {
   async signedInUser({ page }: PageContext): Promise<string | null> {
     if (isSignInPage(page.url()) || new URL(page.url()).origin !== this.origin || (await showsCheck(page))) return null;
     const seller = await sellerOn(page);
-    if (seller) return (await looksSignedIn(page)) ? seller : null;
+    // Their own listings only show to them.
+    if (seller) return new URL(page.url()).pathname.startsWith(`${MY_LISTINGS}/`) || (await looksSignedIn(page)) ? seller : null;
     if (!(await looksSignedIn(page))) return null;
     // Already there: give the page time to load them.
     const last = this.sent.get(page) ?? (page.url().startsWith(this.signInUrl) ? Date.now() : 0);

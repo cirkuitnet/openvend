@@ -171,7 +171,7 @@ describe('sales', () => {
   it('reports each order once, with its number and price and nothing about the buyer', async () => {
     mercari.listings = [
       item(1),
-      item(2, { status: 'trading', updated: NOW - 60, order: { orderId: 'order-2', status: 'wait_shipping' }, buyer: { id: '77', name: 'Private Person' } }),
+      item(2, { status: 'trading', updated: NOW - 60, order: { orderId: 'order-2', status: 'wait_shipping' }, buyer: { id: 'B77X', name: 'Private Person' } }),
       sold(3, 1, { price: 2465 }),
       sold(4, 40),
     ];
@@ -181,7 +181,7 @@ describe('sales', () => {
       { externalListingId: 'm3', orderId: 'order-3', lineId: 'order-3', quantity: 1, price: { amountCents: 2465, currency: 'USD' }, soldAt: new Date((NOW - DAY) * 1000).toISOString(), cancelled: false },
     ]);
     expect(result.statusUpdates).toEqual([]);
-    expect(JSON.stringify(result)).not.toMatch(/Private|buyer|77/);
+    expect(JSON.stringify(result)).not.toMatch(/Private|buyer|B77X/);
     expect(mercari.refused).toBe(0);
   });
 
