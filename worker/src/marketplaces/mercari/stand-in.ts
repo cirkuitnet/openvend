@@ -37,6 +37,12 @@ export interface FakeMercari {
   sortSoldBy: 'updated' | 'created';
   /** Leaves this out of what it says about a list. */
   silentOn: ('totalCount' | 'hasNext' | 'activeOrder')[];
+  /** What the form for a new listing was sent, the newest last. */
+  listed: Record<string, string>[];
+  /** Where the form goes once a listing is up: its own page, or the seller's list. */
+  afterList: 'item' | 'list';
+  /** "refuse": the form takes everything and lists nothing. */
+  listing: 'works' | 'refuse' | 'fickle';
   /** After "Deactivate", asks "Are you sure?" first. */
   asksFirst: boolean;
   /** Called when "Deactivate" was clicked, before anything changes. Return false, and nothing does. */
@@ -81,6 +87,102 @@ const PAGE_SCRIPT = `
   const res = await fetch('/v1/api?' + query, { headers: { authorization: 'Bearer ' + token } });
   if (res.ok) keep(boot.input, (await res.json()).data.userItems);
 })();`;
+
+/**
+ * The form for a new listing, with the names Mercari's own page gives its fields. Like there: the
+ * category comes from a window with three levels, the brand from a list that narrows, a size is asked
+ * only for clothing, and a shipping label is suggested once there is a title and a category.
+ */
+const SELL_FORM = `
+<h1>List an item</h1>
+<form method="post" action="/sell/" id="sell">
+  <input type="file" accept="image/*" multiple data-testid="SellPhotoInput" style="display:none"><p id="photos">0/12</p><input type="hidden" name="photos" value="0">
+  <input name="sellName" data-testid="Title" maxlength="80" placeholder="What are you selling?">
+  <textarea name="sellDescription" data-testid="Description" maxlength="1000" placeholder="Describe your item (5+ words)"></textarea>
+  <button type="button" data-testid="SellCategoryFieldButton">Select category</button><input type="hidden" name="category">
+  <input data-testid="Brand" id="sellBrandId" placeholder="Select brand" autocomplete="off"><input type="hidden" name="brand"><ul id="brands" role="listbox"></ul>
+  ${['New', 'LikeNew', 'Good', 'Fair', 'Poor'].map((c) => `<label data-testid="Condition${c}"><input type="radio" name="condition" value="${c.replace('LikeNew', 'Like new')}" style="display:inline;width:auto"> ${c}</label>`).join('')}
+  <div id="sizeBox"></div><input type="hidden" name="size">
+  <p data-testid="ShipsFrom">46000</p>
+  <label data-testid="MercariShipping"><input type="radio" checked form="none" name="deliveryOptions" style="display:inline;width:auto"> Prepaid label</label>
+  <input data-testid="SelectShipping" readonly value="Add title and category to enable shipping">
+  <div data-testid="ShippingPayerOption" id="ShippingPayerOption" tabindex="0" aria-haspopup="listbox">Offer buyers free shipping? <b>Yes (Recommended)</b></div><ul id="payers" hidden>
+    <li data-testid="FreeShippingYesButton" role="option">Yes (Recommended)</li><li data-testid="FreeShippingNoButton" role="option">No</li></ul>
+  <input type="hidden" name="freeShipping" value="yes"><input type="hidden" name="delivery" value="label">
+  <label data-testid="ShipOnYourOwn"><input type="radio" form="none" name="deliveryOptions" style="display:inline;width:auto"> Ship on your own</label>
+  <input name="sellPrice" data-testid="Price" id="Price" inputmode="decimal" placeholder="(min $1/max $2000)"><p data-testid="PriceError" hidden></p>
+  <p data-testid="ItemPrice">$0.00</p>
+  <button type="button" data-testid="SaveDraftButton">Save draft</button><button type="submit" data-testid="ListButton">List</button>
+</form>
+<div role="dialog" data-testid="ListingTemplatesEducationDialog">Listing templates <button type="button" data-testid="ListingTemplatesEducationGotIt">Got it</button></div>
+<div role="dialog" id="categories" hidden><button type="button" aria-label="Close">x</button><button type="button" aria-label="Back">&lt;</button><div data-testid="CategoryDialogBody"></div></div>
+<script>(() => {
+  const TREE = { Women: { 'Athletic apparel': ['Jackets', 'Athletic Skirts', 'All Athletic apparel'], Dresses: ['Midi', 'Maxi', 'All Dresses'] }, Home: { Bedding: ['Quilts', 'Blankets', 'Other', 'All Bedding'], 'Home decor': ['Vases', 'Home Decor Lamps', 'All Home decor'] }, Other: { Other: [] } };
+  const BRANDS = ['Nick Jr.', 'Nike', 'Nikki Rich', 'CRZ YOGA', 'Stiffel', 'Patagonia'];
+  const SIZES = ['XS (0-2)', 'S (4-6)', 'M (8-10)', 'L (12-14)', 'One Size'];
+  const at = (id) => document.querySelector('[data-testid="' + id + '"]');
+  const named = (n) => document.querySelector('[name="' + n + '"]');
+  at('ListingTemplatesEducationGotIt').onclick = (e) => e.target.parentElement.remove();
+  at('SellPhotoInput').onchange = (e) => { named('photos').value = e.target.files.length; document.getElementById('photos').textContent = e.target.files.length + '/12'; };
+
+  const box = document.getElementById('categories'), body = at('CategoryDialogBody');
+  let path = [];
+  const suggest = () => { at('SelectShipping').value = at('Title').value.trim() && named('category').value ? 'USPS Ground Advantage' : 'Add title and category to enable shipping'; };
+  const sizes = () => {
+    const wears = named('category').value.startsWith('Women');
+    document.getElementById('sizeBox').innerHTML = wears ? '<input data-testid="Size" id="itemSizeId" placeholder="Select size" readonly><ul id="sizes" role="listbox" hidden></ul>' : '';
+    named('size').value = '';
+    if (!wears) return;
+    const list = document.getElementById('sizes');
+    for (const s of SIZES) { const li = document.createElement('li'); li.dataset.testid = 'Size-option'; li.textContent = s; li.onclick = () => { at('Size').value = s; named('size').value = s; list.hidden = true; }; list.append(li); }
+    at('Size').onclick = () => (list.hidden = false);
+    at('Size').onkeydown = (e) => e.key === 'Escape' && (list.hidden = true);
+  };
+  const choose = (parts) => { named('category').value = parts.join(' > '); at('SellCategoryFieldButton').textContent = parts.join(' > '); box.hidden = true; sizes(); suggest(); };
+  const show = () => {
+    const level = path.length === 0 ? Object.keys(TREE) : path.length === 1 ? Object.keys(TREE[path[0]]) : TREE[path[0]][path[1]];
+    body.innerHTML = '';
+    for (const name of level) {
+      const row = document.createElement('button'); row.type = 'button'; row.dataset.testid = 'CategoryRow'; row.textContent = name;
+      row.onclick = () => {
+        if (path.length === 2) return choose(name.startsWith('All ') ? path : [...path, name]);
+        path = [...path, name];
+        if (path.length === 2 && !TREE[path[0]][path[1]].length) return choose(path);
+        show();
+      };
+      body.append(row);
+    }
+  };
+  at('SellCategoryFieldButton').onclick = () => { path = []; box.hidden = false; show(); };
+  box.querySelector('[aria-label=Back]').onclick = () => { path = path.slice(0, -1); show(); };
+  box.querySelector('[aria-label=Close]').onclick = () => (box.hidden = true);
+  at('Title').oninput = suggest;
+
+  const brands = document.getElementById('brands');
+  at('Brand').oninput = () => {
+    brands.innerHTML = ''; named('brand').value = '';
+    const typed = at('Brand').value.trim().toLowerCase();
+    for (const b of BRANDS.filter((x) => typed && x.toLowerCase().includes(typed.slice(0, 3)))) {
+      const li = document.createElement('li'); li.dataset.testid = 'Brand-option'; li.setAttribute('role', 'option'); li.textContent = b;
+      li.onmousedown = (e) => { e.preventDefault(); at('Brand').value = b; named('brand').value = b; brands.innerHTML = ''; };
+      brands.append(li);
+    }
+  };
+  // Like Mercari's: what was typed and not picked from the list goes.
+  at('Brand').onblur = () => { if (!named('brand').value) at('Brand').value = ''; brands.innerHTML = ''; };
+
+  const payer = at('ShippingPayerOption'), payers = document.getElementById('payers');
+  payer.onclick = () => (payers.hidden = false);
+  for (const li of payers.children) li.onclick = () => { payer.querySelector('b').textContent = li.textContent; named('freeShipping').value = li.textContent.startsWith('Yes') ? 'yes' : 'no'; payers.hidden = true; };
+  at('ShipOnYourOwn').onclick = () => (named('delivery').value = 'own');
+  at('MercariShipping').onclick = () => (named('delivery').value = 'label');
+  at('Price').oninput = () => { const n = Number(at('Price').value); at('ItemPrice').textContent = '$' + (Number.isFinite(n) ? n.toFixed(2) : '0.00'); };
+  document.getElementById('sell').onsubmit = (e) => {
+    const price = Number(at('Price').value);
+    const missing = !at('Title').value.trim() || !named('category').value || !document.querySelector('[name=condition]:checked') || (at('Size') && !named('size').value) || !(price >= 1 && price <= 2000) || named('photos').value === '0';
+    if (missing) { e.preventDefault(); at('PriceError').hidden = false; at('PriceError').textContent = 'Something is missing.'; }
+  };
+})();</script>`;
 
 const html = (title: string, body: string) =>
   `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title><style>body{font:16px sans-serif;margin:0;padding:40px}input,button{font:inherit;display:block;margin:8px 0;padding:8px;width:300px}</style></head><body>${body}<footer><a href="/signup/">Create an account</a> <a href="/help/">Help</a></footer></body></html>`;
@@ -181,6 +283,25 @@ export async function fakeMercari(port = 0, host = '127.0.0.1'): Promise<FakeMer
       );
     }
     if (url.pathname === '/mypage/listings/') return go('/mypage/listings/active/');
+    if (url.pathname === '/sell/' && req.method === 'POST') {
+      const sent = Object.fromEntries(await form(req));
+      mercari.listed.push(sent);
+      if (mercari.listing === 'refuse') return go('/sell/');
+      const id = `m${Date.now()}${mercari.listings.length}`;
+      mercari.listings.unshift({
+        id,
+        name: sent.sellName ?? '',
+        price: Math.round(Number(sent.sellPrice) * 100),
+        status: 'on_sale',
+        updated: Math.floor(Date.now() / 1000),
+        detail: { description: sent.sellDescription ?? '', condition: sent.condition ?? '', ...(sent.size ? { size: sent.size } : {}), ...(sent.brand ? { brand: sent.brand } : {}) },
+      });
+      mercari.onChange?.();
+      return go(mercari.afterList === 'item' ? `/us/item/${id}/` : '/mypage/listings/active/');
+    }
+    // A form that forgets the condition once a price is typed.
+    const fickle = mercari.listing === 'fickle' ? `<script>document.querySelector('[data-testid=Price]').addEventListener('change', () => { for (const c of document.querySelectorAll('[name=condition]')) c.checked = false; });</script>` : '';
+    if (url.pathname === '/sell/') return page('List an item | Mercari', `${HEADER}${warning}${SELL_FORM}${fickle}`);
     const editing = mercari.listings.find((l) => url.pathname === `/sell/edit/${l.id}/`);
     if (editing) {
       const toggle = editing.status === 'stop' ? 'Activate' : 'Deactivate';
@@ -299,6 +420,9 @@ export async function fakeMercari(port = 0, host = '127.0.0.1'): Promise<FakeMer
     trouble: null,
     sortSoldBy: 'updated',
     silentOn: [],
+    listed: [],
+    afterList: 'item',
+    listing: 'works',
     asksFirst: false,
     onDeactivate: null,
     clicked: [],

@@ -74,7 +74,7 @@ export type ExternalListingInput = z.input<typeof ExternalListing>;
 /** What a marketplace wants to know about an item beyond the item's own fields. All optional: an adapter works out what it can. */
 export const PostingDetails = z.object({
   /** The marketplace's own category. */
-  categoryId: z.string().max(50).optional(),
+  categoryId: z.string().max(100).optional(),
   /** Its name, to show without asking the marketplace. */
   categoryName: z.string().max(500).optional(),
   conditionId: z.string().max(50).optional(),

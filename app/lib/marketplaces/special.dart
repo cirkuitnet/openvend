@@ -6,6 +6,7 @@ import 'details.dart';
 import 'ebay/connect.dart';
 import 'ebay/details.dart';
 import 'ebay/policies.dart';
+import 'mercari/shipping.dart';
 
 /// Settings only one marketplace has. They sit between the others on its settings page and are
 /// saved with them.
@@ -34,4 +35,5 @@ class SpecialMarketplace {
 /// The only place in the app that knows marketplaces by name.
 const specialMarketplaces = {
   'ebay': SpecialMarketplace(connect: showEbayConnect, askDetails: showEbayDetails, settings: EbayPolicySettings.new),
+  'mercari': SpecialMarketplace(settings: MercariShippingSettings.new),
 };

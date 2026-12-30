@@ -17,6 +17,7 @@ export 'accounts/models/posting_new_items.dart';
 export 'accounts/models/update_account_request.dart';
 export 'accounts/models/update_account_request_settings.dart';
 export 'accounts/models/update_account_request_settings_ebay.dart';
+export 'accounts/models/update_account_request_settings_mercari.dart';
 export 'accounts/models/update_account_request_settings_post_hours.dart';
 export 'accounts/models/update_account_request_settings_quiet_hours.dart';
 export 'accounts/models/update_account_request_status.dart';

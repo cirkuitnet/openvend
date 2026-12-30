@@ -66,6 +66,8 @@ export interface RenewRules {
 export interface TextRules {
   /** Characters a title can have. */
   titleMax: number;
+  /** Characters a description can have. A longer one is cut at a sentence or a word. Absent: any length. */
+  descriptionMax?: number;
   /** For the AI that adapts an item's text, if someone switched that on. */
   advice: string;
 }
@@ -76,6 +78,8 @@ export interface PriceRules {
   wholeUnits?: boolean;
   /** The lowest price it takes. */
   minCents?: number;
+  /** The highest. An item that costs more can't go up there. */
+  maxCents?: number;
 }
 
 /** One thing a marketplace asks about an item, beyond what every item has. */

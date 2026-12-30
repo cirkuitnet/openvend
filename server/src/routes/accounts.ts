@@ -30,6 +30,8 @@ const AccountSettings = z.object({
   listItems: z.boolean().optional(),
   /** eBay: how its listings are shipped, paid and returned (business policies), and where items ship from. */
   ebay: EbayPostingSettings.optional(),
+  /** Mercari: how its listings ship. Absent: a label from Mercari that the seller pays for, as its form starts out. */
+  mercari: z.object({ freeShipping: z.boolean().optional(), ownLabel: z.boolean().optional() }).optional(),
   /** Added to the item's price here, in percent. */
   markupPercent: z.number().min(-90).max(500).optional(),
   /** List items without being asked for each: those people add start out switched on here. */

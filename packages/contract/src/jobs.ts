@@ -77,6 +77,8 @@ export const PostListingPayload = z.object({
   category: z.string().optional(),
   /** What a person filled in for this marketplace. */
   details: PostingDetails.optional(),
+  /** What the account's settings say about listing on this marketplace, in its own terms. */
+  settings: z.record(z.string(), z.unknown()).optional(),
   /** Workers: this account's listings with the same title. The new one is none of these. */
   knownExternalIds: z.array(z.string()).optional(),
 });

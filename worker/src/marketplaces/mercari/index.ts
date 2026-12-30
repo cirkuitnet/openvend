@@ -6,6 +6,8 @@ import {
   type DelistPayload,
   type DelistResult,
   type ListingDetailsInput,
+  type PostListingPayload,
+  type PostListingResult,
   type ReadDetailsPayload,
   type ReadDetailsResultInput,
   type ExternalSaleInput,
@@ -13,6 +15,7 @@ import {
   type ImportListingsResultInput,
 } from '@openvend/contract';
 import type { Page } from 'playwright';
+import { MAX_CENTS, MAX_PHOTOS, MIN_CENTS, SELL, SellForm, shippingFrom } from './create.js';
 import { log } from '../../log.js';
 import type { BrowserAdapter, PageContext } from '../adapter.js';
 import { type ListPage, ListReader, type MercariItem, type Tab, isSale, toListing, toSale } from './listings.js';
@@ -38,6 +41,11 @@ const DEACTIVATED: DelistResult = { outcome: 'ended', message: 'Deactivated' };
 const ALREADY_DOWN: DelistResult = { outcome: 'already_ended', message: 'It was already inactive on Mercari' };
 const ALREADY_SOLD: DelistResult = { outcome: 'sold', message: 'It has a buyer on Mercari' };
 
+/** How many of the newest listings to look through for one that was just put up. */
+const RECENT = 40;
+/** How often to look for it. */
+const LOOKS = 3;
+
 /** One of the seller's lists, read to its end or as far as was asked. */
 interface ListRead {
   items: MercariItem[];
@@ -52,11 +60,12 @@ interface ListRead {
 /**
  * Mercari. It opens the seller's own lists page by page and reads what Mercari's page loads for them. The
  * one thing it changes there is to click "Deactivate" on a listing that has to come down, which the seller
- * can undo with "Activate". It never deletes, and it never signs in (a person does, see sign-in.ts).
+ * can undo with "Activate", and to fill in and send the form for a new listing. It never deletes, and it
+ * never signs in (a person does, see sign-in.ts).
  */
 export class MercariAdapter implements BrowserAdapter {
   readonly id = 'mercari';
-  readonly jobTypes = ['import_listings', 'check_sales', 'delist', 'read_details'] as const;
+  readonly jobTypes = ['import_listings', 'check_sales', 'delist', 'read_details', 'post_listing'] as const;
   /** When each page that someone is signing in on was last sent to their listings. */
   private readonly sent = new WeakMap<Page, number>();
 
@@ -242,6 +251,71 @@ export class MercariAdapter implements BrowserAdapter {
     throw new AdapterError('transient', 'Clicked "Deactivate", but Mercari still shows it as active');
   }
 
+  /**
+   * Puts an item up with Mercari's own form for a new listing, and finds it among the seller's listings
+   * afterwards. Anything unexpected ends the visit before the form is sent.
+   */
+  async postListing(ctx: PageContext, post: PostListingPayload): Promise<PostListingResult> {
+    const { page, signal } = ctx;
+    if (!ctx.publishing || !ctx.photo) throw new Error('post_listing needs a server');
+    const cents = post.price.amountCents;
+    if (cents < MIN_CENTS || cents > MAX_CENTS) throw new AdapterError('unsupported', 'Mercari takes prices from $1 to $2,000');
+    if (post.description.trim().split(/\s+/).filter(Boolean).length < 5) {
+      throw new AdapterError('unsupported', 'Mercari wants a description of at least five words');
+    }
+    const photos: Buffer[] = [];
+    for (const id of post.photoIds.slice(0, MAX_PHOTOS)) photos.push(await ctx.photo(id));
+
+    const title = squash(post.title);
+    const forSale = async () => {
+      const reader = new ListReader();
+      const stop = reader.listen(page);
+      try {
+        return unique((await this.readList(ctx, reader, 'active', { enough: (n) => n >= RECENT })).items);
+      } finally {
+        stop();
+      }
+    };
+    const before = await forSale();
+    if (before.some((l) => squash(l.name) === title)) throw new AdapterError('unsupported', 'You already have a Mercari listing with this title. Change the title or take that one down');
+    const known = new Set([...before.map((l) => l.id), ...(post.knownExternalIds ?? [])]);
+
+    const check = () => assertUsable(page, [post.title, post.description]);
+    const pause = (min: number, max: number) => this.pause(min, max, signal);
+    await this.pause(2, 5, signal);
+    await this.open(page, SELL, signal);
+    await this.pause(3, 6, signal);
+    await check();
+    if (new URL(page.url()).pathname.replace(/\/?$/, '/') !== SELL) throw new AdapterError('error', "Couldn't start a new listing: Mercari opened a different page.");
+    const form = new SellForm(page, pause, check, Math.max(20_000 * this.pace, 1500));
+    await form.fillIn(post, photos, shippingFrom(post.settings));
+    const list = await form.toList();
+    await this.pause(2, 5, signal);
+    await check();
+    await form.verify();
+    await ctx.publishing();
+    // From here on it may be up, whatever goes wrong.
+    await list.click({ timeout: 10_000 });
+    // Leaving early could cut it off. Mercari moves on by itself when it's done.
+    await page.waitForURL((url) => !url.pathname.startsWith('/sell'), { timeout: Math.max(60_000 * this.pace, 3000) }).catch(() => {});
+    await this.pause(3, 6);
+    // Still on the form: what it says is why.
+    const refused = new URL(page.url()).pathname.startsWith('/sell') ? await form.complaints() : '';
+    await assertUsable(page, [post.title, post.description]);
+
+    // Where it went may be the new listing's own page: one that wasn't there before, with this title.
+    const there = /\/item\/(m\d+)/.exec(new URL(page.url()).pathname)?.[1];
+    if (there && !known.has(there) && squash(await page.title()).includes(title)) return { externalId: there, url: `${this.linkOrigin}/us/item/${there}/` };
+    for (let look = 1; look <= LOOKS; look++) {
+      const fresh = (await forSale()).filter((l) => squash(l.name) === title && !known.has(l.id));
+      if (fresh.length > 1) throw new AdapterError('error', 'Mercari shows two new listings with this title. Remove the duplicate on Mercari');
+      if (fresh[0]) return { externalId: fresh[0].id, url: `${this.linkOrigin}/us/item/${fresh[0].id}/` };
+      if (look < LOOKS) await this.pause(15, 30);
+    }
+    if (refused) throw new AdapterError('error', `Mercari didn't list it. Its form says: ${refused}`);
+    throw new AdapterError('error', "Clicked List, but couldn't find the listing on Mercari. Check your Mercari listings before trying again");
+  }
+
   /** Opens listings one after the other, at the pace of someone looking through them, and reads what only their own page says. */
   async readDetails(ctx: PageContext, { externalIds }: ReadDetailsPayload): Promise<ReadDetailsResultInput> {
     const result = { details: [] as ListingDetailsInput[], unread: [] as string[] };
@@ -391,6 +465,9 @@ export class MercariAdapter implements BrowserAdapter {
     await sleep(seconds * 1000 * this.pace, undefined, { signal }).catch(() => signal?.throwIfAborted());
   }
 }
+
+/** A title as one would compare it: no odd spaces, any case. */
+const squash = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
 
 /** Mercari's word for where a listing stands. Runs inside Mercari's page, so it stands alone. */
 function statusInPage(id: string): string | null {

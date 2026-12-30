@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import type { Services } from '../src/app.js';
 import { up as writeDownListing } from '../src/db/migrations/0031_listing_default.js';
 import { hashToken } from '../src/lib/crypto.js';
+import { mercariCategoryFor, mercariForm } from '../src/marketplaces/mercari/listing.js';
 import type { Scheduler } from '../src/jobs/scheduler.js';
 import { FetchMock, type TestDb, createTestDb, seedFacebookAccount, testApp, testServices } from './helpers.js';
 
@@ -15,7 +16,7 @@ let facebookId: string;
 const user = { authorization: 'Bearer ovs_user' };
 const worker = { authorization: 'Bearer ovw_worker' };
 const CAN = [
-  { marketplace: 'mercari', jobTypes: ['import_listings', 'check_sales', 'delist', 'read_details'] },
+  { marketplace: 'mercari', jobTypes: ['import_listings', 'check_sales', 'delist', 'read_details', 'post_listing'] },
   { marketplace: 'facebook', jobTypes: ['delist'] },
 ];
 
@@ -57,7 +58,7 @@ async function lamp() {
 
 it('shows up as a marketplace that reads, and offers nothing it can not do', async () => {
   const all = (await app.inject({ url: '/api/marketplaces', headers: user })).json() as { id: string }[];
-  expect(all.find((m) => m.id === 'mercari')).toMatchObject({ name: 'Mercari', executor: 'worker', auth: 'browser_session', jobTypes: ['import_listings', 'check_sales', 'delist', 'read_details'], canRenew: false });
+  expect(all.find((m) => m.id === 'mercari')).toMatchObject({ name: 'Mercari', executor: 'worker', auth: 'browser_session', jobTypes: ['import_listings', 'check_sales', 'delist', 'read_details', 'post_listing'], canRenew: false });
   const [account] = ((await app.inject({ url: '/api/accounts', headers: user })).json() as { id: string; posting: { canList: boolean }; canTakeDown?: boolean }[]).filter((a) => a.id === mercariId);
   expect(account!.posting.canList).toBe(false);
 });
@@ -176,6 +177,42 @@ it('opens each listing once and fills in what the item lacks', async () => {
     category: 'Home > Lighting > Lamps',
   });
   expect((await listing('m1')).details_read_at).not.toBeNull();
+});
+
+it('works out the category, condition, brand and size from the item, and asks for what it can not tell', () => {
+  const skirt = mercariForm({ title: 'CRZ YOGA skirt', category: 'Women > Athletic apparel > Athletic Skirts', condition: 'Used - like new', brand: 'CRZ YOGA', size: 'L' }, {});
+  expect(skirt.details).toEqual({ categoryId: 'Women > Athletic apparel', categoryName: 'Women > Athletic apparel', conditionId: 'Like new', aspects: { Brand: ['CRZ YOGA'], Size: ['L'] } });
+  expect(skirt.fields.map((f) => [f.id, f.options.length, !!f.needs])).toEqual([['category', 297, true], ['condition', 5, true], ['Brand', 0, false], ['Size', 0, false]]);
+  // Words alone, when only one category has them all.
+  expect(mercariCategoryFor({ title: "Women's wool sweater", category: 'Sweaters' })).toBe('Women > Sweaters');
+  expect(mercariCategoryFor({ title: 'Wool sweater', category: 'Sweaters' })).toBeUndefined();
+  expect(mercariCategoryFor({ title: 'Queen quilt', category: 'Bedding' })).toBe('Home > Bedding');
+  expect(mercariCategoryFor({ title: 'Thing', category: 'Miscellaneous' })).toBeUndefined();
+  // Not the vintage or handmade kind unless it says so, and the last part is what it is.
+  for (const category of ['Electronics', 'Electronics > Headphones', 'Consumer Electronics > Cell Phones', 'Pets', 'Music', 'Glass']) {
+    expect(mercariCategoryFor({ title: 'Thing', category }) ?? '').not.toMatch(/Vintage|Handmade/);
+  }
+  const conditionOf = (condition: string) => mercariForm({ title: 'Thing', category: null, brand: null, size: null, condition }, {}).details.conditionId;
+  expect(['New (Other)', 'New - damaged box', 'Never worn', 'NWT'].map(conditionOf)).toEqual(['Like new', 'Good', 'New', 'New']);
+  // What a person chose or emptied stays.
+  const chosen = mercariForm({ title: 'Lamp', brand: 'Stiffel', condition: 'for parts' }, { categoryId: 'Home > Home decor', aspects: { Brand: [] } });
+  expect(chosen.details).toMatchObject({ categoryId: 'Home > Home decor', conditionId: 'Poor', aspects: { Brand: [] } });
+  const prepared = s.registry.prepare('mercari', { title: 'Lamp' }, {});
+  expect(prepared!.missing).toEqual(['a category', 'a condition']);
+});
+
+it('sends an item to the worker with what the form needs, cut to what Mercari takes', async () => {
+  const item = await t.db.insertInto('item').values({ title: 'Brass lamp', description: `${'Solid brass. '.repeat(90)}End`, price_cents: 4500, condition: 'Good', brand: 'Stiffel' }).returning('id').executeTakeFirstOrThrow();
+  await t.db.insertInto('photo').values({ item_id: item.id, storage_key: 'k', issues: [] }).execute();
+  await t.db.updateTable('marketplace_account').set({ import_finished_at: new Date(), settings: JSON.stringify({ quietHours: null, mercari: { freeShipping: false }, postHours: { from: 0, to: 0 } }) }).where('id', '=', mercariId).execute();
+  await claim();
+  await t.db.deleteFrom('job').execute();
+  const account = await t.db.selectFrom('marketplace_account').selectAll().where('id', '=', mercariId).executeTakeFirstOrThrow();
+  await t.db.insertInto('item_marketplace').values({ item_id: item.id, account_id: mercariId, enabled: true, details: JSON.stringify({ categoryId: 'Home > Home decor' }) } as never).execute();
+  const payload = await s.posting.payload(account, item.id);
+  expect(payload).toMatchObject({ title: 'Brass lamp', price: { amountCents: 4500 }, settings: { freeShipping: false }, details: { categoryId: 'Home > Home decor' } });
+  expect(payload!.description.length).toBeLessThanOrEqual(1000);
+  expect(payload!.description.endsWith('Solid brass.')).toBe(true);
 });
 
 it("doesn't raise an alert for an old order of a listing it never knew", async () => {

@@ -70,6 +70,16 @@ export function markedUp(cents: number | null, markupPercent: number): number | 
 }
 
 /** The nearest price a marketplace takes. The app does the same sum. */
+/** A text no longer than a marketplace takes, cut after a sentence where there is one in the last part, or else after a word. */
+export function cutText(text: string, max: number | undefined): string {
+  if (!max || text.length <= max) return text;
+  const head = text.slice(0, max);
+  const sentence = Math.max(head.lastIndexOf('. '), head.lastIndexOf('.\n'), head.lastIndexOf('\n'));
+  if (sentence > max * 0.6) return head.slice(0, sentence + 1).trimEnd();
+  const word = head.lastIndexOf(' ');
+  return (word > max * 0.6 ? head.slice(0, word) : head).trimEnd();
+}
+
 export function fitPrice(cents: number, { wholeUnits, minCents = 0 }: PriceRules = {}): number {
   return Math.max(minCents, wholeUnits ? Math.round(cents / 100) * 100 : cents);
 }
@@ -706,15 +716,18 @@ export class PostingService {
         : null;
     const optional = { sku: item.sku, condition: item.condition, brand: item.brand, size: item.size, category: item.category };
     const title = choice.ownTitle ?? item.title;
+    const descriptor = this.registry.get(account.marketplace);
+    const own = (account.settings as Record<string, unknown>)[account.marketplace];
     return {
       accountId: account.id,
       itemId,
       title,
-      description: choice.ownDescription ?? item.description,
+      description: cutText(choice.ownDescription ?? item.description, descriptor?.text?.descriptionMax),
       price: { amountCents: this.priceOn(choice, account)!, currency: item.currency.trim() },
       quantity: item.quantity,
       photoIds: photos.map((p) => p.id),
       ...(choice.details ? { details: choice.details } : {}),
+      ...(descriptor?.executor === 'worker' && own && typeof own === 'object' ? { settings: own as Record<string, unknown> } : {}),
       ...(listed ? { knownExternalIds: listed.filter((l) => sameTitle(l.title, title)).map((l) => l.external_id) } : {}),
       ...Object.fromEntries(Object.entries(optional).filter(([, v]) => v !== null)),
     };

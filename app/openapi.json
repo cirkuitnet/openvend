@@ -68,7 +68,7 @@
         "properties": {
           "categoryId": {
             "type": "string",
-            "maxLength": 50
+            "maxLength": 100
           },
           "categoryName": {
             "type": "string",
@@ -1116,7 +1116,7 @@
         "properties": {
           "categoryId": {
             "type": "string",
-            "maxLength": 50
+            "maxLength": 100
           },
           "categoryName": {
             "type": "string",
@@ -6568,6 +6568,17 @@
                           "returnPolicyId",
                           "postalCode"
                         ]
+                      },
+                      "mercari": {
+                        "type": "object",
+                        "properties": {
+                          "freeShipping": {
+                            "type": "boolean"
+                          },
+                          "ownLabel": {
+                            "type": "boolean"
+                          }
+                        }
                       },
                       "markupPercent": {
                         "type": "number",

@@ -38,6 +38,9 @@ beforeEach(() => {
   mercari.asksFirst = false;
   mercari.onDeactivate = null;
   mercari.clicked.length = 0;
+  mercari.listed.length = 0;
+  mercari.afterList = 'item';
+  mercari.listing = 'works';
 });
 
 const item = (n: number, more: Partial<FakeItem> = {}): FakeItem => ({ id: `m${n}`, name: `Thing ${n}`, price: 1000 + n, status: 'on_sale', updated: NOW - n * DAY, ...more });
@@ -325,6 +328,104 @@ describe('copying what a listing says on its own page', () => {
     mercari.listings = [1, 2, 3, 4].map((n) => item(n, { detail: null }));
     await expect(read(['m1', 'm2', 'm3', 'm4'])).rejects.toMatchObject({ code: 'error' });
   });
+});
+
+describe('putting an item up', () => {
+  // The smallest JPEG there is: the form only counts them.
+  const JPEG = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/yQALCAABAAEBAREA/8wABgAQEAX/2gAIAQEAAD8A0s8g/9k=', 'base64');
+  const skirt = (more: object = {}) => ({
+    accountId: account,
+    itemId: randomUUID(),
+    title: 'CRZ YOGA tennis skirt, purple',
+    description: 'Light purple tennis skirt with built-in shorts.\nWorn twice, no flaws.',
+    price: { amountCents: 2450, currency: 'USD' },
+    quantity: 1,
+    photoIds: [randomUUID(), randomUUID()],
+    details: { categoryId: 'Women > Athletic apparel', conditionId: 'Like new', aspects: { Brand: ['crz yoga'], Size: ['L'] } },
+    ...more,
+  });
+  const put = (post: ReturnType<typeof skirt>, said = { publishing: 0 }) =>
+    run((ctx) => adapter.postListing({ ...ctx, photo: async () => JPEG, publishing: async () => void said.publishing++ }, post));
+
+  it('fills in the form as Mercari has it, lists, and says which listing is the new one', async () => {
+    mercari.listings = [item(1), item(2)];
+    const said = { publishing: 0 };
+    const result = await put(skirt(), said);
+    expect(mercari.listed).toEqual([
+      {
+        photos: '2',
+        sellName: 'CRZ YOGA tennis skirt, purple',
+        sellDescription: 'Light purple tennis skirt with built-in shorts.\r\nWorn twice, no flaws.',
+        category: 'Women > Athletic apparel',
+        brand: 'CRZ YOGA',
+        condition: 'Like new',
+        size: 'L (12-14)',
+        freeShipping: 'yes',
+        delivery: 'label',
+        sellPrice: '24.50',
+      },
+    ]);
+    expect(said.publishing).toBe(1);
+    expect(mercari.listings).toHaveLength(3);
+    expect(result).toEqual({ externalId: mercari.listings[0]!.id, url: `https://www.mercari.com/us/item/${mercari.listings[0]!.id}/` });
+  });
+
+  it('finds the new listing among the others when Mercari goes back to the list, and ships as the account says', async () => {
+    mercari.listings = [item(1)];
+    mercari.afterList = 'list';
+    const lamp = skirt({ title: 'Brass lamp', details: { categoryId: 'Home > Home decor', conditionId: 'Good', aspects: { Brand: ['A brand nobody knows'] } }, settings: { freeShipping: false, ownLabel: true } });
+    const result = await put(lamp);
+    expect(mercari.listed[0]).toMatchObject({ sellName: 'Brass lamp', category: 'Home > Home decor', brand: '', size: '', freeShipping: 'yes', delivery: 'own' });
+    expect(result.externalId).toBe(mercari.listings[0]!.id);
+
+    const vase = skirt({ title: 'Blue vase', details: { categoryId: 'Home > Home decor', conditionId: 'Good' }, settings: { freeShipping: false } });
+    await put(vase);
+    expect(mercari.listed[1]).toMatchObject({ sellName: 'Blue vase', freeShipping: 'no', delivery: 'label' });
+  });
+
+  it("doesn't list twice what is already up under that title", async () => {
+    mercari.listings = [item(1, { name: 'crz yoga  Tennis skirt, purple' })];
+    const said = { publishing: 0 };
+    await expect(put(skirt(), said)).rejects.toMatchObject({ code: 'unsupported', message: expect.stringContaining('already') });
+    expect([mercari.listed, said.publishing]).toEqual([[], 0]);
+  });
+
+  it('asks for a size Mercari has, a category, a condition and a price it takes, before anything is sent', async () => {
+    const said = { publishing: 0 };
+    const wrong = (details: object, more: object = {}) => put(skirt({ details, ...more }), said);
+    await expect(wrong({ categoryId: 'Women > Dresses', conditionId: 'Good', aspects: { Size: ['34x30'] } })).rejects.toMatchObject({
+      code: 'unsupported',
+      message: expect.stringContaining('Choose one of: XS (0-2), S (4-6)'),
+    });
+    await expect(wrong({ conditionId: 'Good' })).rejects.toMatchObject({ code: 'unsupported', message: expect.stringContaining('category') });
+    await expect(wrong({ categoryId: 'Home > Bedding' })).rejects.toMatchObject({ code: 'unsupported', message: expect.stringContaining('condition') });
+    await expect(wrong({ categoryId: 'Home > Bedding', conditionId: 'Good' }, { price: { amountCents: 250_000, currency: 'USD' } })).rejects.toMatchObject({ code: 'unsupported' });
+    await expect(wrong({ categoryId: 'Home > Bedding', conditionId: 'Good' }, { description: 'Nice skirt.' })).rejects.toMatchObject({ code: 'unsupported' });
+    await expect(wrong({ categoryId: 'Home > Furniture', conditionId: 'Good' })).rejects.toMatchObject({ code: 'error' });
+    expect([mercari.listed, said.publishing]).toEqual([[], 0]);
+  });
+
+  it('looks at everything once more before the click, and stops when something changed', async () => {
+    mercari.listing = 'fickle';
+    const said = { publishing: 0 };
+    await expect(put(skirt({ title: 'Wool blanket', details: { categoryId: 'Home > Bedding', conditionId: 'Good' } }), said)).rejects.toMatchObject({
+      code: 'error',
+      message: expect.stringContaining('condition'),
+    });
+    expect([mercari.listed, said.publishing]).toEqual([[], 0]);
+  });
+
+  it('leaves out a brand and a size someone emptied', async () => {
+    await put(skirt({ title: 'Plain quilt', brand: 'Nike', details: { categoryId: 'Home > Bedding', conditionId: 'Good', aspects: { Brand: [] } } }));
+    expect(mercari.listed[0]).toMatchObject({ sellName: 'Plain quilt', category: 'Home > Bedding', brand: '' });
+  });
+
+  it("says so when it clicked List and the listing doesn't show up", async () => {
+    mercari.listing = 'refuse';
+    const said = { publishing: 0 };
+    await expect(put(skirt(), said)).rejects.toMatchObject({ code: 'error', message: expect.stringContaining('Clicked List') });
+    expect(said.publishing).toBe(1);
+  }, 120_000);
 });
 
 describe('when Mercari wants a person', () => {
