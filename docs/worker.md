@@ -63,7 +63,8 @@ This has only been tested against a stand-in for Facebook.
 
 ## Listing items
 
-OpenVend can fill in Facebook's form for a new listing and publish it. Switch it on per account:
+OpenVend can fill in Facebook's form for a new listing and publish it. A newly connected account lists
+**Only items I pick**: switch Facebook on for an item and it goes up. Change that per account under
 **Marketplaces → Settings → List items on Facebook**. The setting appears once the account's worker is
 new enough. It has put up one real listing so far, and everything else was tested against a stand-in
 for Facebook. Try it with a throwaway item first. Posting may draw more attention to an account than reading does.

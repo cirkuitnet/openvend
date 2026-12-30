@@ -44,7 +44,6 @@ export const ebayDescriptor = {
   salesPollMinutes: 10,
   importPollMinutes: 360,
   auth: 'oauth',
-  listsByDefault: true,
   listingsUrl: 'https://www.ebay.com/sh/lst/active',
   asks:
     'Category, condition and item specifics like color. If you skip this, OpenVend fills them in from the item ' +

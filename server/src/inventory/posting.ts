@@ -44,16 +44,15 @@ export const DEFAULT_POSTING: Omit<PostingSettings, 'listItems' | 'autoList'> = 
   postHours: { from: 9, to: 21 },
 };
 
-/** What someone chose for an account, or how its marketplace starts out. */
-export function postingSettings(
-  account: Pick<Account, 'settings'>,
-  marketplace: Pick<MarketplaceDescriptor, 'listsByDefault'> | undefined,
-): PostingSettings {
-  const lists = marketplace?.listsByDefault ?? false;
+/**
+ * What someone chose for an account. A new one starts with "Only items I pick" on every marketplace:
+ * nothing goes up there until a person says so for an item.
+ */
+export function postingSettings(account: Pick<Account, 'settings'>): PostingSettings {
   const s = account.settings as Partial<PostingSettings>;
-  const autoList = s.autoList ?? lists;
+  const autoList = s.autoList ?? false;
   return {
-    listItems: s.listItems ?? lists,
+    listItems: s.listItems ?? true,
     markupPercent: s.markupPercent ?? DEFAULT_POSTING.markupPercent,
     autoList,
     listFromOthers: autoList && (s.listFromOthers ?? DEFAULT_POSTING.listFromOthers),
@@ -237,7 +236,7 @@ export class PostingService {
   ) {}
 
   settings(account: Pick<Account, 'marketplace' | 'settings'>): PostingSettings {
-    return postingSettings(account, this.registry.get(account.marketplace));
+    return postingSettings(account);
   }
 
   /** What the item costs on an account: its own price there, or the item's price plus the markup, as the marketplace takes it. */

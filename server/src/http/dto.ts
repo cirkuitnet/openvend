@@ -391,7 +391,7 @@ export const AccountDto = z.object({
   createdAt: date,
 }).meta({ id: 'Account' });
 const toPostingDto = (a: Account, marketplace: MarketplaceDescriptor | undefined, queue: PostingQueue): z.infer<typeof PostingDto> => {
-  const { postHours, ...settings }: PostingSettings = postingSettings(a, marketplace);
+  const { postHours, ...settings }: PostingSettings = postingSettings(a);
   const onForNew = onForNewItems(settings);
   return {
     ...settings,

@@ -23,7 +23,6 @@ const swapshop = {
   auth: 'browser_session',
   text: { titleMax: 20, advice: '' },
   price: { wholeUnits: true, minCents: 500 },
-  listsByDefault: true,
   asks: 'Color and condition.',
 } as const satisfies MarketplaceDescriptor;
 
@@ -86,7 +85,7 @@ it('describes every marketplace to the app, also one this server lacks keys for'
 it('takes a new marketplace from its description to a listing', async () => {
   const account = await call('POST', '/accounts', { marketplace: 'swapshop', label: 'Swapshop: Robin' });
   await t.db.updateTable('marketplace_account').set({ status: 'connected', import_finished_at: new Date(), last_import_at: new Date() }).execute();
-  await call('PATCH', `/accounts/${account.id}`, { settings: { postHours: { from: 0, to: 0 } } });
+  await call('PATCH', `/accounts/${account.id}`, { settings: { autoList: true, postHours: { from: 0, to: 0 } } });
   // Its own default: new items go up there.
   expect((await call('GET', '/accounts'))[0].posting).toMatchObject({ canList: true, listItems: true, onForNewItems: true, hold: 'none' });
 

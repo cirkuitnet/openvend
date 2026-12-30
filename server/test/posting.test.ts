@@ -30,7 +30,6 @@ beforeAll(async () => {
       id: 'ebay',
       name: 'eBay',
       displayName: 'eBay',
-      listsByDefault: true,
       executor: 'server',
       jobTypes: ['import_listings', 'delist', 'post_listing'],
       salesPollMinutes: 0,
@@ -59,7 +58,7 @@ beforeEach(async () => {
   ebay = (await seedEbayAccount(s)).id;
   facebook = (await seedFacebookAccount(s)).id;
   await t.db.updateTable('marketplace_account').set({ import_finished_at: new Date(), last_import_at: new Date(), sales_checked_until: new Date() }).execute();
-  await settings(ebay, { listItems: true, postHours: { from: 0, to: 0 } });
+  await settings(ebay, { listItems: true, autoList: true, postHours: { from: 0, to: 0 } });
   posted = [];
   answer = () => ({ externalId: `E${posted.length}` });
 });

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import type { Services } from '../src/app.js';
+import { up as writeDownListing } from '../src/db/migrations/0031_listing_default.js';
 import { hashToken } from '../src/lib/crypto.js';
 import type { Scheduler } from '../src/jobs/scheduler.js';
 import { FetchMock, type TestDb, createTestDb, seedFacebookAccount, testApp, testServices } from './helpers.js';
@@ -117,4 +118,19 @@ it("doesn't raise an alert for an old order of a listing it never knew", async (
   // One from after it was connected is worth a look.
   await s.inventory.recordSale(t.db, mercariId, { ...sale, orderId: 'new1', lineId: 'new1', soldAt: new Date(Date.now() + 1000).toISOString() }, 'worker');
   expect(await t.db.selectFrom('alert').select('kind').execute()).toEqual([{ kind: 'unmatched_sale' }]);
+});
+
+it('starts every new account with "Only items I pick", and leaves older accounts as they were', async () => {
+  const shown = async () => ((await app.inject({ url: '/api/accounts', headers: user })).json() as { id: string; posting: { listItems: boolean; autoList: boolean; onForNewItems: boolean } }[]);
+  for (const a of await shown()) expect(a.posting).toMatchObject({ listItems: true, autoList: false, onForNewItems: false });
+
+  // What the update writes down for accounts from before: eBay listed by itself, the others not at all.
+  const ebay = (await t.db.insertInto('marketplace_account').values({ marketplace: 'ebay', label: 'eBay: Robin', status: 'connected', settings: JSON.stringify({ markupPercent: 5 }) }).returning('id').executeTakeFirstOrThrow()).id;
+  await t.db.updateTable('marketplace_account').set({ settings: JSON.stringify({ listItems: true }) }).where('id', '=', facebookId).execute();
+  await writeDownListing(t.db as never);
+  const settings = async (id: string) => (await t.db.selectFrom('marketplace_account').select('settings').where('id', '=', id).executeTakeFirstOrThrow()).settings;
+  expect(await settings(ebay)).toEqual({ listItems: true, autoList: true, markupPercent: 5 });
+  expect(await settings(mercariId)).toEqual({ listItems: false, autoList: false, quietHours: null });
+  // A choice someone made stays.
+  expect(await settings(facebookId)).toEqual({ listItems: true, autoList: false });
 });

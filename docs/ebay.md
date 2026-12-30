@@ -166,10 +166,10 @@ SKU in OpenVend and use the same value as the Custom label on eBay.
 
 ## Creating listings
 
-New items go up on eBay unless **List items on eBay** is set to something else in the account's settings
-under **Marketplaces**, or eBay for that one item. Items that were there before, or came in from
-another marketplace, stay off eBay until someone picks them, or agrees to list
-the imported ones too while that is set to **Automatically**. Nothing goes up before these are chosen in
+A newly connected account lists **Only items I pick**: switch eBay on for an item and it goes up. To have
+new items go up by themselves, set **List items on eBay** to **Automatically** in the account's settings
+under **Marketplaces**. Items that were there before, or came in from another marketplace, still stay off
+eBay until someone picks them, or agrees to list the imported ones too. Nothing goes up before these are chosen in
 the same settings:
 
 - a **shipping**, **payment** and **return policy**. These are eBay's business policies. Pick one

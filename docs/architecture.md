@@ -140,9 +140,9 @@ day, how many per visit. `server/src/inventory/renew.ts` does the rest for all o
 
 The rules are in `server/src/inventory/posting.ts`; an adapter only has to implement
 `postListing`. eBay does ([ebay.md](ebay.md#creating-listings)). Each account's settings hold a
-switch for listing at all (`listItems`, on for eBay, elsewhere off unless someone turns it on),
-a markup, a pace, and whether to list items automatically (`autoList`, with the same defaults as
-`listItems`). With `autoList` on, items people add start switched on for the account. Items that are
+switch for listing at all (`listItems`, on unless someone turns it off),
+a markup, a pace, and whether to list items automatically (`autoList`, off unless someone turns it
+on). So a newly connected account lists only the items a person picks. With `autoList` on, items people add start switched on for the account. Items that are
 live on another account, such as an import, are listed there too, but only once a person agreed to it
 (`listFromOthers`), since that can be a whole inventory. The app says how many there are and how long
 it takes when it asks. Switching `autoList` off takes the agreement back. With `autoList` off, someone
@@ -297,7 +297,6 @@ interface MarketplaceDescriptor {
   auth: 'oauth' | 'browser_session';
   text?: TextRules;   // longest title, and what reads well there
   price?: PriceRules; // whole dollars only, lowest price
-  listsByDefault?: boolean;
   renew: RenewRules | null;   // whether old listings can be renewed there, and how. Required
   asks?: string;      // what it wants to know about an item, for a tooltip
   setup?: { until: string; hint: string };   // when an account needs settings before it can list
