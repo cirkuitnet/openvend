@@ -99,6 +99,31 @@ export class SellForm {
     return problem.map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' ').slice(0, 300);
   }
 
+  /**
+   * What the page shows, for the log: where it is, which windows are open with which buttons, what its own
+   * buttons read. The form is the seller's own, so nobody else's data is on it.
+   */
+  async shows(): Promise<string> {
+    const seen = await this.page
+      .evaluate(() => {
+        const visible = (el: Element) => el instanceof HTMLElement && el.offsetParent !== null;
+        const text = (el: Element) => (el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+        const windows = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].filter(visible).map((d) => ({
+          id: d.getAttribute('data-testid') ?? '',
+          says: text(d),
+          buttons: [...d.querySelectorAll('button, [role="button"], a')].filter(visible).slice(0, 8).map((b) => `${b.getAttribute('data-testid') ?? ''}:${text(b)}`),
+        }));
+        const buttons = ['ListButton', 'SaveDraftButton'].map((id) => {
+          const b = document.querySelector(`[data-testid="${id}"]`);
+          return b ? `${id}:${text(b)}${(b as HTMLButtonElement).disabled ? ' (off)' : ''}` : `${id}:none`;
+        });
+        const errors = [...document.querySelectorAll('[data-testid$="Error"], [role="alert"], [aria-invalid="true"]')].filter(visible).slice(0, 8).map((e) => `${e.getAttribute('data-testid') ?? e.getAttribute('name') ?? ''}:${text(e)}`);
+        return { path: location.pathname, windows, buttons, errors };
+      })
+      .catch(() => null);
+    return seen ? JSON.stringify(seen).slice(0, 1500) : 'nothing to read';
+  }
+
   /** A last look at everything, right before the click: one field can change another after it was filled in. */
   async verify(): Promise<void> {
     for (const [name, still] of this.filled) {

@@ -296,11 +296,14 @@ export class MercariAdapter implements BrowserAdapter {
     await ctx.publishing();
     // From here on it may be up, whatever goes wrong.
     await list.click({ timeout: 10_000 });
+    await sleep(Math.max(4000 * this.pace, 300));
+    log(`mercari new listing, after the click: ${await form.shows()}`);
     // Leaving early could cut it off. Mercari moves on by itself when it's done.
     await page.waitForURL((url) => !url.pathname.startsWith('/sell'), { timeout: Math.max(60_000 * this.pace, 3000) }).catch(() => {});
     await this.pause(3, 6);
     // Still on the form: what it says is why.
     const refused = new URL(page.url()).pathname.startsWith('/sell') ? await form.complaints() : '';
+    log(`mercari new listing, a while after: ${await form.shows()}`);
     await assertUsable(page, [post.title, post.description]);
 
     // Where it went may be the new listing's own page: one that wasn't there before, with this title.
