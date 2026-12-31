@@ -1,58 +1,54 @@
 # Privacy
 
-OpenVend is software you run on your own server. The people who run it, not the OpenVend
-project, control the data in it. The project operates no service and receives nothing.
+You run OpenVend on your own server. Whoever runs a server controls its data. The OpenVend project
+operates no service and receives nothing.
 
 ## What a server stores
 
-- **Inventory you enter or import:** items, photos, prices, notes.
-- **Your marketplace listings:** ids, titles, prices, quantities, status, photo URLs and
-  descriptions as the marketplace reports them.
-- **Sales:** order and line ids, item ids, quantities, prices and dates.
-- **Marketplace credentials:** OAuth tokens (eBay), encrypted at rest. Browser-session
-  marketplaces (Facebook, ...) keep their login in the worker's browser profile or your
-  own browser, never on the server. What you type while signing in passes through the server
-  to that browser and is not stored.
-- **AI features, if you turn them on:** which model you use, and its API key and extra headers,
-  encrypted at rest. Suggestions are saved only as part of an item, when you save it.
-- **Checks of your photos:** whether each one is dark or blurry, and a short code that recognises
-  the same picture. Both are worked out on your server.
-- **Notifications, if you turn them on:** the key of your Firebase project, encrypted at rest, and for
-  each phone an id from Firebase and what it wants to hear about. The id goes when the phone logs out.
-- **Users of the server:** email, name, password hash, session tokens.
-- **A log of the last two weeks:** each request with its time, path, network address, user and
-  app version, and errors. Not what was searched for, sent or answered.
+- **Inventory:** items, photos, prices, costs, notes, tags.
+- **Your listings:** what the marketplace reports about them, such as title, price, status, description and photos.
+- **Sales:** order and line ids, item ids, quantities, prices, dates.
+- **eBay sign-in:** OAuth tokens, encrypted.
+- **Facebook and Mercari sign-in:** only in the worker's browser profile, never on the server. What you type
+  while signing in passes through the server and isn't stored.
+- **Photo checks:** whether a photo is dark or blurry, and a code that recognizes the same picture. Worked out on
+  your server.
+- **AI features, if on:** provider, model, encrypted API key and extra headers, and which possible matches the model
+  called different. Suggestions are saved with the item. Some are saved without asking: the answers to eBay's
+  questions when an item goes up.
+- **Notifications, if on:** your Firebase key, encrypted, and for each phone an id and what it wants to hear about.
+  The id goes when the phone logs out.
+- **Users:** email, name, password hash, sessions, and the link to an OpenID account if they use one.
+- **Two weeks of logs:** time, path, network address, user and app version of each request, and errors. Not what was
+  searched for, sent or answered.
 
-## What it does not store
+It stores nothing about buyers or other marketplace users: no names, addresses, messages or contact details.
 
-No data about buyers or other marketplace users: no names, usernames, addresses,
-messages or contact details. Order data is read only for the fields above.
+## What leaves the server
 
-## Sharing
+Your marketplaces get what is needed to do what you ask. Two optional features send data elsewhere, and both are off
+until an admin connects them.
 
-A server sends data only to the marketplaces you connect, to do what you ask (import,
-detect sales, delist, list). Nothing is sent to the OpenVend project or third parties, with
-two exceptions you control: the AI features and notifications.
+**AI features** send to the provider you chose:
 
-The AI features are off until an admin connects OpenAI, Claude or another server. Then that provider gets:
+- **Listing from photos, eBay's questions:** up to four photos, the item's text fields and your tag names. For eBay also
+  what the marketplace an item came from says about it.
+- **Text for each marketplace:** the item's text fields. No photos.
+- **Comparing possible matches:** title, size and first photo of both. Runs by itself.
+- **Search in your own words:** the sentence, your marketplaces and your tag names. Not your items.
 
-- **To suggest a listing:** up to four photos of the item, what you typed in its title,
-  description, brand, size, condition and category, and your tag names. Photos are made smaller
-  and lose their hidden data, such as where they were taken.
-- **To suggest text for each marketplace:** the title, description, brand, size, condition and
-  category of the item, and which marketplaces it is for. No photos.
-- **To search in your own words:** the sentence you type, the names of your marketplaces and your
-  tag names. Never the items.
+Photos are made smaller and lose hidden data such as location. With a model on your own server, nothing
+leaves your network. Details: [docs/ai.md](docs/ai.md#what-is-sent).
 
-What the provider does with it is up to its terms. With a model on your own server, nothing
-leaves your network.
+**Notifications** send their text, such as the item's title, price and marketplace, to Google, and for iPhones to Apple.
+Details: [docs/notifications.md](docs/notifications.md#what-google-and-apple-see).
 
-Notifications are off until an admin connects a Firebase project. Then Google, and Apple for iPhones,
-gets the text of each notification, such as the title of the item, the price and the marketplace, to
-deliver it to the phones that asked for it. The app contacts Firebase only on those phones. See
-[docs/notifications.md](docs/notifications.md).
+If you use an OpenID provider or a Cloudflare Tunnel, those see your sign-ins or your traffic.
 
 ## Deletion
 
-Disconnecting a marketplace account deletes its tokens, listings and jobs from the
-server, and its browser profile from the worker. Deleting an item deletes its photos. Dropping the database deletes everything.
+- Disconnecting a marketplace deletes its tokens, jobs, browser profile and OpenVend's copy of its listings. Your items, sales
+  and the listings on the marketplace stay. A worker that is offline deletes the profile when it is back.
+- Deleting an item deletes its photos.
+- `docker compose down -v` deletes everything on that machine for good: database, photos, logs and signed-in browsers. A
+  worker on another computer has its own volume.
