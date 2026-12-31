@@ -134,6 +134,12 @@ export class SellForm {
     return seen ? JSON.stringify(seen).slice(0, 1500) : 'nothing to read';
   }
 
+  /** What a window over the form says, in Mercari's own words: one OpenVend doesn't know is for a person to read. */
+  async windowSays(): Promise<string> {
+    const texts = await this.page.locator('[role="dialog"]:visible:not([data-testid="ListingTemplatesEducationDialog"]), [role="alertdialog"]:visible').allInnerTexts().catch(() => []);
+    return texts.map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' ').slice(0, 300);
+  }
+
   /** Whether Mercari asks for a card or Instant Pay before it lists: a window only the seller can finish. */
   asksForCard(): Promise<boolean> {
     return this.at('AddCardButton').first().isVisible().catch(() => false);

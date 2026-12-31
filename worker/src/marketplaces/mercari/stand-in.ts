@@ -42,7 +42,7 @@ export interface FakeMercari {
   /** Where the form goes once a listing is up: its own page, or the seller's list. */
   afterList: 'item' | 'list';
   /** "refuse": the form takes everything and lists nothing. */
-  listing: 'works' | 'refuse' | 'fickle' | 'card';
+  listing: 'works' | 'refuse' | 'fickle' | 'card' | 'window';
   /** After "Deactivate", asks "Are you sure?" first. */
   asksFirst: boolean;
   /** Called when "Deactivate" was clicked, before anything changes. Return false, and nothing does. */
@@ -316,7 +316,9 @@ export async function fakeMercari(port = 0, host = '127.0.0.1'): Promise<FakeMer
     const fickle = mercari.listing === 'fickle' ? `<script>document.querySelector('[data-testid=Price]').addEventListener('change', () => { for (const c of document.querySelectorAll('[name=condition]')) c.checked = false; });</script>` : '';
     // An account Mercari wants a card from: the form stays, under a window.
     const card = mercari.listing === 'card' ? `<div role="dialog" data-testid="DialogWrapper" id="card" hidden style="position:fixed;top:40px;left:40px;background:#fff">You're almost done <button type="button">Instant Pay</button><button type="button" data-testid="AddCardButton">Add credit / debit card</button></div><script>document.getElementById('sell').addEventListener('submit', (e) => { if (!e.defaultPrevented) { e.preventDefault(); document.getElementById('card').hidden = false; } });</script>` : '';
-    if (url.pathname === '/sell/') return page('List an item | Mercari', `${HEADER}${warning}${SELL_FORM}${fickle}${card}`);
+    // Something new that Mercari wants, in a window nobody has seen before.
+    const unknown = mercari.listing === 'window' ? `<div role="dialog" id="new" hidden style="position:fixed;top:40px;left:40px;background:#fff">Please confirm your address before listing. <button type="button">Confirm</button></div><script>document.getElementById('sell').addEventListener('submit', (e) => { if (!e.defaultPrevented) { e.preventDefault(); document.getElementById('new').hidden = false; } });</script>` : '';
+    if (url.pathname === '/sell/') return page('List an item | Mercari', `${HEADER}${warning}${SELL_FORM}${fickle}${card}${unknown}`);
     const editing = mercari.listings.find((l) => url.pathname === `/sell/edit/${l.id}/`);
     if (editing) {
       const toggle = editing.status === 'stop' ? 'Activate' : 'Deactivate';

@@ -427,6 +427,12 @@ describe('putting an item up', () => {
     expect(mercari.listed).toEqual([]);
   }, 120_000);
 
+  it("passes on Mercari's own words when a window it doesn't know stops the listing", async () => {
+    mercari.listing = 'window';
+    await expect(put(skirt())).rejects.toMatchObject({ code: 'error', message: expect.stringContaining('It says: Please confirm your address before listing.') });
+    expect(mercari.listed).toEqual([]);
+  }, 180_000);
+
   it("says so when it clicked List and the listing doesn't show up", async () => {
     mercari.listing = 'refuse';
     const said = { publishing: 0 };

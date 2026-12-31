@@ -307,7 +307,8 @@ export class MercariAdapter implements BrowserAdapter {
     await page.waitForURL((url) => !url.pathname.startsWith('/sell'), { timeout: Math.max(60_000 * this.pace, 3000) }).catch(() => {});
     await this.pause(3, 6);
     // Still on the form: what it says is why.
-    const refused = new URL(page.url()).pathname.startsWith('/sell') ? await form.complaints() : '';
+    const stayed = new URL(page.url()).pathname.startsWith('/sell');
+    const refused = stayed ? [await form.complaints(), await form.windowSays()].filter(Boolean).join(' ') : '';
     log(`mercari new listing, a while after: ${await form.shows()}`);
     await assertUsable(page, [post.title, post.description]);
 
@@ -320,7 +321,7 @@ export class MercariAdapter implements BrowserAdapter {
       if (fresh[0]) return { externalId: fresh[0].id, url: `${this.linkOrigin}/us/item/${fresh[0].id}/` };
       if (look < LOOKS) await this.pause(15, 30);
     }
-    if (refused) throw new AdapterError('error', `Mercari didn't list it. Its form says: ${refused}`);
+    if (refused) throw new AdapterError('error', `Mercari didn't list it. It says: ${refused}`, { accountUrl: `${this.linkOrigin}/sell/` });
     throw new AdapterError('error', "Clicked List, but couldn't find the listing on Mercari. Check your Mercari listings before trying again");
   }
 
