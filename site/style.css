@@ -96,9 +96,11 @@ button{font:inherit;cursor:pointer}
 .logo{flex:none;width:36px;height:36px;border-radius:9px;background:#fff;box-shadow:0 0 0 1px light-dark(var(--line),transparent)}
 .demo li,.next li{justify-content:flex-start}
 .demo li>:last-child,.next li>:last-child{margin-left:auto}
+/* Archivo's capitals sit a little high next to a logo. */
+.demo li b,.next li b,.name,.st{position:relative;top:1.5px}
 .demo li+li{border-top:1px solid var(--line)}
-.st{display:inline-flex;align-items:center;gap:9px;font-weight:600}
-.st::before{content:"";width:11px;height:11px;border-radius:50%;background:light-dark(#368944,#63c270)}
+.st{display:inline-flex;align-items:baseline;gap:9px;font-weight:600}
+.st::before{content:"";flex:none;box-sizing:border-box;width:11px;height:11px;border-radius:50%;background:light-dark(#368944,#63c270)}
 .is-sold .st::before{background:var(--red)}
 .is-ended b{text-decoration:line-through;color:var(--soft)}
 .is-ended .st::before{background:none;border:2px solid var(--soft)}
@@ -133,7 +135,7 @@ article p{color:var(--soft)}
 .can .no::before{background:light-dark(#afb4a7,#576356)}
 .can .soon{margin-left:6px}
 .next{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:20px}
-.next li{border:1px solid var(--line);border-radius:20px;padding:18px 20px}
+.next li{border:1px solid var(--line);border-radius:20px;padding:18px 20px 18px 30px}
 
 /* Install */
 .install{background:var(--tint)}
@@ -180,7 +182,7 @@ footer nav a{text-decoration:none}footer nav a:hover{text-decoration:underline}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 
 @media (max-width:860px){
-  .next{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .next{grid-template-columns:minmax(0,1fr)}
   .cards{grid-template-columns:minmax(0,1fr)}
   .install .duo{grid-template-columns:minmax(0,1fr)}
 }
@@ -200,10 +202,10 @@ footer nav a{text-decoration:none}footer nav a:hover{text-decoration:underline}
 }
 @media (max-width:480px){
   .board{grid-template-columns:minmax(0,1fr) auto}
-  .board li{padding:10px;gap:8px}
+  .board li{padding:10px;gap:11px}
   .board .logo{width:26px;height:26px}
-  .demo li b{flex:1 1 0}
+  .next li{padding-left:20px}
+  .demo li b,.next li b{flex:1 1 0}
   .demo .is-ended .st{flex-basis:100%;margin-left:52px}
-  .next{grid-template-columns:minmax(0,1fr)}
   footer nav{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
