@@ -20,19 +20,19 @@ created through it. The default limit of 5,000 Trading calls a day is far more t
 Join the Developers Program at <https://developer.ebay.com>. This account is separate from the seller account OpenVend will
 manage. Activation can take a business day.
 
-## 2. Create keysets
+## 2. Create a keyset
 
-Under [Application Keys](https://developer.ebay.com/my/keys), enter an application title (`OpenVend`) and create a **Sandbox**
-and a **Production** keyset. From each you need:
+Under [Application Keys](https://developer.ebay.com/my/keys), enter an application title (`OpenVend`) and create a **Production**
+keyset. From it you need:
 
 - **App ID** (Client ID) → `EBAY_CLIENT_ID`
 - **Cert ID** (Client Secret) → `EBAY_CLIENT_SECRET`. Treat it like a password.
 
-To try things without real listings, start with Sandbox and skip step 3.
+To try things without real listings, use a [dev instance](dev-mode.md).
 
-## 3. Marketplace Account Deletion (Production only)
+## 3. Marketplace Account Deletion
 
-eBay disables a Production keyset ("Non Compliant") until you subscribe to its account deletion notices.
+eBay disables the keyset ("Non Compliant") until you subscribe to its account deletion notices.
 [Only applications that store no eBay data at all](https://developer.ebay.com/marketplace-account-deletion) are exempt.
 OpenVend stores your listings and orders, though nothing about buyers, so subscribe:
 
@@ -50,7 +50,7 @@ through. OpenVend only acknowledges the notices: there is no buyer data to delet
 
 ## 4. Create a RuName (redirect)
 
-eBay uses a "RuName" instead of a redirect URL. Create one per environment:
+eBay uses a "RuName" instead of a redirect URL:
 
 1. Under **Application Keys → User Tokens**, choose **Get a Token from eBay via Your Application → Add eBay Redirect URL**.
    Confirm the legal address form if asked.
@@ -68,7 +68,7 @@ eBay uses a "RuName" instead of a redirect URL. Create one per environment:
 In `.env`:
 
 ```
-EBAY_ENV=sandbox            # or production; keys and RuName must be from the same one
+EBAY_ENV=production
 EBAY_CLIENT_ID=...
 EBAY_CLIENT_SECRET=...
 EBAY_RUNAME=...
@@ -89,8 +89,7 @@ The seller will be asked for these OAuth scopes. Every keyset has them.
 
 ## 6. Connect the seller account
 
-1. Under **Marketplaces**, choose **Connect** next to eBay, then **Sign in on eBay**. Sign in as the **seller**, or in Sandbox as a
-   sandbox test user.
+1. Under **Marketplaces**, choose **Connect** next to eBay, then **Sign in on eBay**. Sign in as the **seller**.
 2. Accept. With your own callback URL, OpenVend's dialog closes by itself. With eBay's default page, copy the address of the
    page you land on into the dialog and choose **Finish**. The code in it lasts about five minutes.
 
@@ -169,20 +168,12 @@ selling preferences.
 - One eBay site per server (`EBAY_SITE_ID`).
 - Listings that another tool made through the Inventory API may refuse to end. You then get an alert.
 
-## Sandbox notes
-
-- Register two test users in the developer portal, a seller and a buyer. List items on <https://sandbox.ebay.com> as the seller, and
-  buy one as the buyer to try sale detection.
-- The sandbox seller needs business policies too.
-- Its category suggestions are placeholders. Type a category number instead.
-- It is slower than production and sometimes returns old data.
-
 ## Troubleshooting
 
 | Symptom | Cause |
 |---|---|
 | `eBay is not configured` (503) | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` or `EBAY_RUNAME` is missing |
-| Consent page: "invalid redirect_uri" or "unauthorized_client" | RuName from the other environment, or OAuth not enabled on it |
+| Consent page: "invalid redirect_uri" or "unauthorized_client" | `EBAY_ENV` isn't `production`, the RuName is from another keyset, or OAuth isn't enabled on it |
 | `invalid_grant` when connecting | The code expired or was used already. Connect again. |
 | "Non Compliant" | Step 3 isn't done |
 | "Finish your seller sign-up on eBay first" | eBay wants more from the seller, such as a bank account. **Open eBay** leads there. Then choose **Try again**. |

@@ -24,8 +24,7 @@ OpenVend takes it down on the others, so you never sell the same item twice.
 | Renew old listings | Not needed | Yes | No |
 | Setup | [ebay.md](docs/ebay.md) | [worker.md](docs/worker.md) | [mercari.md](docs/mercari.md) |
 
-Facebook and Mercari have worked on real accounts. Creating eBay listings and detecting eBay sales are proven in eBay's
-sandbox only. Poshmark, Vinted and others aren't started.
+All three work on real accounts. Poshmark, Vinted and others aren't started.
 
 Facebook's and Mercari's terms don't allow automation. OpenVend goes slowly and stops when they object, but
 the risk to your account is yours.
