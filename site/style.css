@@ -115,7 +115,7 @@ button{font:inherit;cursor:pointer}
 .web h2,.web p{text-align:center;margin-inline:auto}
 
 /* Marketplaces */
-.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:40px}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:40px}
 article{border:1px solid var(--line);border-radius:20px;padding:30px;background:var(--panel);display:flex;flex-direction:column;align-items:flex-start}
 article .pill{margin-top:auto}
 article p{color:var(--soft)}
@@ -124,7 +124,7 @@ article p{color:var(--soft)}
 .can li::before{content:"";position:absolute;left:0;top:13px;width:20px;height:14px;background:light-dark(#368944,#63c270);clip-path:polygon(30% 0,100% 0,100% 100%,30% 100%,0 50%)}
 .can .no::before{background:light-dark(#afb4a7,#576356)}
 .can .soon{margin-left:6px}
-.next{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px;margin-top:20px}
+.next{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:20px}
 .next li{border:1px solid var(--line);border-radius:20px;padding:18px 20px}
 
 /* Install */
@@ -173,6 +173,7 @@ footer nav a{text-decoration:none}footer nav a:hover{text-decoration:underline}
 
 @media (max-width:860px){
   .next{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .cards{grid-template-columns:minmax(0,1fr)}
   .install .duo{grid-template-columns:minmax(0,1fr)}
 }
 @media (max-width:760px){

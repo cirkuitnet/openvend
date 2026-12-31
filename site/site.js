@@ -3,17 +3,23 @@ const story = document.getElementById('story');
 const price = document.getElementById('price');
 const buttons = document.querySelectorAll('[data-sell]');
 
-// Mirrors what the server does today: it can end an eBay listing, but not a Facebook one.
+// Mirrors what the server does: it ends an eBay listing, marks a Facebook one sold, deactivates a Mercari one.
+const ended = { ebay: ['is-ended', 'Ended by OpenVend'], facebook: ['is-ended', 'Marked sold by OpenVend'], mercari: ['is-ended', 'Deactivated by OpenVend'] };
 const outcomes = {
   facebook: {
-    ebay: ['is-ended', 'Ended by OpenVend'],
+    ...ended,
     facebook: ['is-sold', 'Sold'],
-    story: 'OpenVend sees the sale at its next Facebook check, usually within an hour, and ends the eBay listing itself. If it has already sold on eBay too, you get an alert.',
+    story: 'OpenVend sees the sale at its next Facebook check, usually within an hour, then ends the eBay listing and deactivates the Mercari one. If it has already sold there too, you get an alert.',
   },
   ebay: {
+    ...ended,
     ebay: ['is-sold', 'Sold'],
-    facebook: ['is-you', 'Take this one down yourself'],
-    story: 'OpenVend sees the sale within about 10 minutes. It can’t take Facebook listings down yet, so it puts an alert in the app with a link to the one you need to remove.',
+    story: 'OpenVend sees the sale within about 10 minutes, then marks the Facebook listing sold and deactivates the Mercari one.',
+  },
+  mercari: {
+    ...ended,
+    mercari: ['is-sold', 'Sold'],
+    story: 'OpenVend sees the sale at its next Mercari check, usually within an hour, then ends the eBay listing and marks the Facebook one sold.',
   },
 };
 
