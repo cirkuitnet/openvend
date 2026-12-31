@@ -106,9 +106,17 @@ export class SellForm {
   async shows(): Promise<string> {
     const seen = await this.page
       .evaluate(() => {
-        const visible = (el: Element) => el instanceof HTMLElement && el.offsetParent !== null;
+        // A window that stays put on the screen has no offsetParent, so go by what it takes up.
+        const visible = (el: Element) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
         const text = (el: Element) => (el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
-        const windows = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].filter(visible).map((d) => ({
+        // Also what lies over the page without calling itself a window.
+        const over = [...document.querySelectorAll('body *')].filter((el) => {
+          const style = getComputedStyle(el);
+          const box = el.getBoundingClientRect();
+          return style.position === 'fixed' && Number(style.zIndex) > 0 && box.width > 200 && box.height > 100 && !el.closest('[role="dialog"], [role="alertdialog"], header, nav');
+        });
+        const outer = over.filter((el) => !over.some((o) => o !== el && o.contains(el))).slice(0, 4);
+        const windows = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]'), ...outer].filter(visible).map((d) => ({
           id: d.getAttribute('data-testid') ?? '',
           says: text(d),
           buttons: [...d.querySelectorAll('button, [role="button"], a')].filter(visible).slice(0, 8).map((b) => `${b.getAttribute('data-testid') ?? ''}:${text(b)}`),

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Browsers } from '../src/browsers.js';
 import type { PageContext } from '../src/marketplaces/adapter.js';
 import { MercariAdapter } from '../src/marketplaces/mercari/index.js';
@@ -423,8 +423,12 @@ describe('putting an item up', () => {
   it("says so when it clicked List and the listing doesn't show up", async () => {
     mercari.listing = 'refuse';
     const said = { publishing: 0 };
-    await expect(put(skirt(), said)).rejects.toMatchObject({ code: 'error', message: expect.stringContaining('Clicked List') });
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((line: string) => void lines.push(line));
+    await expect(put(skirt(), said)).rejects.toMatchObject({ code: 'error', message: expect.stringContaining('Clicked List') }).finally(() => spy.mockRestore());
     expect(said.publishing).toBe(1);
+    // What was on the page afterwards is in the log, a window that stays put on the screen too.
+    expect(lines.filter((l) => l.includes('mercari new listing')).at(-1)).toContain('ListingTemplatesEducationDialog');
   }, 120_000);
 });
 

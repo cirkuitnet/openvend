@@ -114,7 +114,7 @@ const SELL_FORM = `
   <p data-testid="ItemPrice">$0.00</p>
   <button type="button" data-testid="SaveDraftButton">Save draft</button><button type="submit" data-testid="ListButton">List</button>
 </form>
-<div role="dialog" data-testid="ListingTemplatesEducationDialog">Listing templates <button type="button" data-testid="ListingTemplatesEducationGotIt">Got it</button></div>
+<div role="dialog" data-testid="ListingTemplatesEducationDialog" style="position:fixed;top:10px;right:10px;background:#fff">Listing templates <button type="button" data-testid="ListingTemplatesEducationGotIt">Got it</button></div>
 <div role="dialog" id="categories" hidden><button type="button" aria-label="Close">x</button><button type="button" aria-label="Back">&lt;</button><div data-testid="CategoryDialogBody"></div></div>
 <script>(() => {
   const TREE = { Women: { 'Athletic apparel': ['Jackets', 'Athletic Skirts', 'All Athletic apparel'], Dresses: ['Midi', 'Maxi', 'All Dresses'] }, Home: { Bedding: ['Quilts', 'Blankets', 'Other', 'All Bedding'], 'Home decor': ['Vases', 'Home Decor Lamps', 'All Home decor'] }, Other: { Other: [] } };
