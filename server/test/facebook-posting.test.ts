@@ -214,6 +214,15 @@ describe('never a second listing', () => {
     expect((await claim()).id).toBe(id);
   });
 
+  it("isn't in doubt when the marketplace itself said that nothing went up", async () => {
+    const item = await add();
+    const { id } = await nextPost();
+    await publish(id);
+    await fail(id, { notUp: true, message: 'It asks for a card first', accountUrl: 'https://example.com/sell/' });
+    expect((await jobRow(id)).error).not.toHaveProperty('acted');
+    expect(await toFix()).toMatchObject([{ id: item, fixes: [{ kind: expect.not.stringMatching('may_be_up') }] }]);
+  });
+
   it('nor when the worker is never heard from again', async () => {
     const item = await add();
     const { id } = await nextPost();

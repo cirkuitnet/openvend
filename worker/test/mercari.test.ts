@@ -423,7 +423,7 @@ describe('putting an item up', () => {
 
   it('says so when Mercari wants a card on the account first', async () => {
     mercari.listing = 'card';
-    await expect(put(skirt())).rejects.toMatchObject({ code: 'error', message: expect.stringContaining('card'), options: { accountUrl: expect.stringContaining('/sell/') } });
+    await expect(put(skirt())).rejects.toMatchObject({ code: 'error', message: expect.stringContaining('card'), options: { accountUrl: expect.stringContaining('/sell/'), notUp: true } });
     expect(mercari.listed).toEqual([]);
   }, 120_000);
 

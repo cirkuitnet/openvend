@@ -301,6 +301,7 @@ export class MercariAdapter implements BrowserAdapter {
     if (await form.asksForCard()) {
       throw new AdapterError('error', 'Mercari asks for a card or Instant Pay on your account before it lists. Start a listing on Mercari to add one, then try again', {
         accountUrl: `${this.linkOrigin}/sell/`,
+        notUp: true,
       });
     }
     // Leaving early could cut it off. Mercari moves on by itself when it's done.

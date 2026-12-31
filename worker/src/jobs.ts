@@ -154,7 +154,8 @@ export class JobLoop {
       // Whatever broke when the visit was cut short, the reason is what cut it.
       const err: unknown = visit.signal.aborted ? visit.signal.reason : thrown;
       if (err instanceof CalledOff) return log(`${job.type} on ${job.marketplace} was called off`);
-      const error: JobError = { ...toJobError(err), ...(acted ? { acted } : {}) };
+      const said = toJobError(err);
+      const error: JobError = { ...said, ...(acted && !said.notUp ? { acted } : {}) };
       const ourDoing = err instanceof AdapterError && err === visit.signal.reason && !(err instanceof PageLost);
       if (job.type === 'import_listings' && error.code === 'transient' && !ourDoing && job.attempt >= IMPORT_TRIES) error.retryable = false;
       log(`${job.type} on ${job.marketplace} failed: ${error.code}: ${error.message}`);

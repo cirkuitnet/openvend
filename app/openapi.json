@@ -7962,6 +7962,9 @@
                       "acted": {
                         "type": "boolean"
                       },
+                      "notUp": {
+                        "type": "boolean"
+                      },
                       "needsDetails": {
                         "type": "boolean"
                       },

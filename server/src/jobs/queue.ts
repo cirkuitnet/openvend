@@ -257,7 +257,8 @@ export class JobQueue {
       .executeTakeFirst();
     if (!current) return null;
     const retryable = error.retryable ?? defaultRetryable(error.code);
-    const stored = mayHaveActed(current) ? { ...error, acted: true } : error;
+    // Unless the marketplace itself said that nothing went up.
+    const stored = error.notUp ? { ...error, acted: undefined } : mayHaveActed(current) ? { ...error, acted: true } : error;
     const final = !retryable || current.attempts >= current.max_attempts || mayBeUp({ ...current, error: stored });
     const delay = error.retryAfterSeconds ?? backoffSeconds(current.attempts);
     const job = await db

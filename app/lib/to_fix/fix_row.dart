@@ -102,6 +102,7 @@ String problemText(Fix fix) => switch (fix.kind) {
   FixKind.title => fix.titleMax == null ? 'Title is too long' : 'Title is over ${fix.titleMax} characters',
   FixKind.description => 'No description',
   FixKind.field => 'No ${fix.fields.first.label.toLowerCase()}',
-  FixKind.mayBeUp => 'May already be up',
+  // With what the marketplace said, when it said something.
+  FixKind.mayBeUp => fix.message == null ? 'May already be up' : 'May already be up. ${fix.message}',
   _ => fix.message ?? "Couldn't be listed",
 };

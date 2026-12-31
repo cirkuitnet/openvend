@@ -244,6 +244,11 @@ export const JobError = z.object({
    * A new listing may be up, so nobody but a person tries that again.
    */
   acted: z.boolean().optional(),
+  /**
+   * The marketplace itself said the new listing didn't go up, although publishing had begun: it asked
+   * for something first. So it isn't "may be up", and it can be tried again once that is settled.
+   */
+  notUp: z.boolean().optional(),
   /** The marketplace needs answers about the item that only a person can give. */
   needsDetails: z.boolean().optional(),
   /** The account itself isn't ready, and this page of the marketplace settles it. Nothing else goes up until someone tries again. */
@@ -260,7 +265,7 @@ export class AdapterError extends Error {
   constructor(
     readonly code: JobErrorCode,
     message: string,
-    readonly options: { retryable?: boolean; retryAfterSeconds?: number; needsDetails?: boolean; accountUrl?: string; cause?: unknown } = {},
+    readonly options: { retryable?: boolean; retryAfterSeconds?: number; needsDetails?: boolean; accountUrl?: string; notUp?: boolean; cause?: unknown } = {},
   ) {
     super(message, { cause: options.cause });
     this.name = 'AdapterError';
@@ -274,6 +279,7 @@ export class AdapterError extends Error {
       ...(this.options.retryAfterSeconds ? { retryAfterSeconds: this.options.retryAfterSeconds } : {}),
       ...(this.options.needsDetails ? { needsDetails: true } : {}),
       ...(this.options.accountUrl ? { accountUrl: this.options.accountUrl } : {}),
+      ...(this.options.notUp ? { notUp: true } : {}),
     };
   }
 }
