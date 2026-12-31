@@ -252,7 +252,7 @@ menus and forms from them.
    listings can't or needn't be renewed.
 3. **Form**, if it asks about items: a `ListingForm` with the fields, and the answers the item already gives.
 4. **For a browser**, also in the descriptor:
-   - `pacing`. Set `urgentTakeDowns` where a second sale is a paid order.
+   - `pacing`. Set `urgentTakeDowns` so that what sold elsewhere comes down at night too.
    - `takeDown`: `any`, or `sold_only` if all it can do is mark a listing sold.
 5. **For a browser**, a stand-in for tests and dev mode. If people can sign in with another site's account, `keepsCookie` in the
    adapter says which cookies to keep.

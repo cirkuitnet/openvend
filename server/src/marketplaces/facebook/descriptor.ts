@@ -40,6 +40,7 @@ export const facebookDescriptor = {
     photoSeconds: 15,
     delistsPerDay: 20,
     delistMinutes: 10,
+    urgentTakeDowns: true,
     quietHours: { from: 23, to: 7 },
   },
 } as const satisfies MarketplaceDescriptor;

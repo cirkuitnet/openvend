@@ -129,14 +129,14 @@ describe('taking listings down', () => {
     expect(await down()).toBe(200);
   });
 
-  it('waits out the quiet hours', async () => {
+  it('does not wait for the quiet hours to end', async () => {
     await caps('delist');
     const h = new Date().getHours();
     await set({ settings: JSON.stringify({ quietHours: { from: h, to: (h + 2) % 24 }, takeDown: true }) });
-    await sell(1);
-    expect(await down()).toBe(204);
-    await set({ settings: JSON.stringify({ quietHours: null, takeDown: true }) });
+    await sell(2);
     expect(await down()).toBe(200);
+    // Still one at a time, some minutes apart.
+    expect(await down()).toBe(204);
   });
 
   it('drops one that came down before its turn, and says where to look when one failed', async () => {
@@ -386,7 +386,7 @@ it('downloads one photo at a time, spaced out, and takes a break when told to sl
   expect(asked()).toBe(3);
 });
 
-describe('where a second sale is a paid order', () => {
+describe('a take-down that can not wait', () => {
   // A made-up marketplace that can hide a listing whatever the reason, and can't wait to.
   const quick = {
     ...facebookDescriptor,
@@ -417,11 +417,14 @@ describe('where a second sale is a paid order', () => {
   it('takes a sold item down in the quiet hours too', async () => {
     await set({ settings: (await t.db.selectFrom('marketplace_account').select('settings').where('id', '=', quickId).executeTakeFirstOrThrow()).settings });
     await s.inventory.recordManualSale(item.id, {});
-    // Facebook's waits for the morning.
-    const job = (await both()).body;
-    expect(job).toMatchObject({ marketplace: 'quicksale', type: 'delist', payload: { externalId: 'Q1', reason: 'sold_elsewhere' } });
-    await post(`/worker/jobs/${job.id}/complete`, { result: { outcome: 'ended' } });
-    expect((await both()).status).toBe(204);
+    const taken: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const job = (await both()).body;
+      expect(job).toMatchObject({ type: 'delist', payload: { reason: 'sold_elsewhere' } });
+      taken.push(job.payload.externalId);
+      await post(`/worker/jobs/${job.id}/complete`, { result: { outcome: 'ended' } });
+    }
+    expect(taken.sort()).toEqual(['F1', 'Q1']);
   });
 
   it('takes an unsold one down too, but that can wait for the morning', async () => {
@@ -451,7 +454,7 @@ describe('where a second sale is a paid order', () => {
 
     // The take-down goes before what that person asked for, and a visit that changes something is left alone.
     const down = (await both()).body;
-    expect(down).toMatchObject({ marketplace: 'quicksale', type: 'delist' });
+    expect(down).toMatchObject({ type: 'delist' });
     expect(await beat(down.id)).toBe(200);
   });
 
@@ -463,8 +466,9 @@ describe('where a second sale is a paid order', () => {
     await post('/worker/jobs/claim', { capabilities: [{ marketplace: 'facebook', jobTypes: ['import_listings'] }] });
     expect(await beat(reading.id)).toBe(200);
     await both();
-    // One just came down, and the next has to wait some minutes anyway.
-    await t.db.insertInto('job').values({ type: 'delist', executor: 'worker', marketplace: 'quicksale', account_id: quickId, status: 'succeeded', attempts: 1, payload: '{}' }).execute();
+    // One just came down on each, and the next has to wait some minutes anyway.
+    const done = { type: 'delist', executor: 'worker', status: 'succeeded', attempts: 1, payload: '{}' } as const;
+    await t.db.insertInto('job').values([{ ...done, marketplace: 'quicksale', account_id: quickId }, { ...done, marketplace: 'facebook', account_id: accountId }]).execute();
     expect(await beat(reading.id)).toBe(200);
     expect(await job(reading.id)).toMatchObject({ status: 'running', attempts: 1 });
   });

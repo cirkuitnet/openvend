@@ -84,7 +84,7 @@ function delistJob(l: Listing, descriptor: MarketplaceDescriptor, reason: Delist
     listingId: l.id,
     payload,
     // Through an API right away. In a browser it waits out the quiet hours, but goes first after,
-    // unless a second sale there costs too much to wait.
+    // unless it sold elsewhere and could sell a second time while it waits.
     ...(descriptor.pacing
       ? { priority: descriptor.pacing.urgentTakeDowns && reason === 'sold_elsewhere' ? URGENT : 1, maxAttempts: 3 }
       : { priority: 10 }),

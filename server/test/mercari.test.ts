@@ -104,8 +104,9 @@ it('counts an order once, and takes the item down where else it is up', async ()
   expect(await t.db.selectFrom('sale_event').select('id').execute()).toHaveLength(1);
 });
 
-it('takes a listing down there when its item sold elsewhere, at night too, and ahead of everything else', async () => {
+it('takes a listing down there when its item sold elsewhere, at night too', async () => {
   const item = await lamp();
+  await t.db.deleteFrom('listing').where('account_id', '=', facebookId).execute(); // It would come down just as soon.
   await claim(); // The worker says what it can do.
   await t.db.deleteFrom('job').execute();
   await t.db.updateTable('marketplace_account').set({ settings: JSON.stringify({ quietHours: { from: 0, to: 24 } }) }).where('id', '=', mercariId).execute();
@@ -119,6 +120,7 @@ it('takes a listing down there when its item sold elsewhere, at night too, and a
 
 it('says two buyers may be waiting when the listing had a buyer there too', async () => {
   const item = await lamp();
+  await t.db.deleteFrom('listing').where('account_id', '=', facebookId).execute(); // It would come down just as soon.
   await claim();
   await t.db.deleteFrom('job').execute();
   await s.inventory.recordManualSale(item.id, {});

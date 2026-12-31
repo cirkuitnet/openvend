@@ -244,7 +244,7 @@ it('tries a take-down again, closes its alert, and remembers that it may have wo
   await call('POST', `/jobs/${job!.id}/retry`);
   expect((await t.db.selectFrom('alert').selectAll().execute())[0]!.resolved_at).not.toBeNull();
   const [again] = await delists();
-  expect(again).toMatchObject({ status: 'queued', attempts: 0, priority: 5, error: { acted: true } });
+  expect(again).toMatchObject({ status: 'queued', attempts: 0, priority: 6, error: { acted: true } });
   await t.db.transaction().execute((trx) => s.inventory.applyDelistResult(trx, l.id, { outcome: 'sold' }, again!));
   expect((await row(l.id)).status).toBe('ended');
   expect(await t.db.selectFrom('alert').select('kind').where('resolved_at', 'is', null).execute()).toEqual([]);

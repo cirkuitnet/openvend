@@ -263,7 +263,7 @@ describe('sales and delisting', () => {
     expect(sale).toMatchObject({ item_id: item.id, source: 'api', external_order_id: 'o1', price_cents: 5000 });
 
     const delist = await t.db.selectFrom('job').selectAll().where('type', '=', 'delist').executeTakeFirstOrThrow();
-    expect(delist).toMatchObject({ executor: 'worker', marketplace: 'facebook', listing_id: fbl.id, priority: 1 });
+    expect(delist).toMatchObject({ executor: 'worker', marketplace: 'facebook', listing_id: fbl.id, priority: 6 });
     expect(delist.payload).toMatchObject({ externalId: 'fb9', reason: 'sold_elsewhere', url: 'https://www.facebook.com/marketplace/item/fb9/' });
 
     // The worker delists it.

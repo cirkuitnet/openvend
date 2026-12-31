@@ -82,7 +82,7 @@ you answer. The account also waits for you after three other failures.
 ## Marking items sold
 
 When an item sells elsewhere, or you mark it sold in OpenVend, the worker opens the listing, clicks **Mark as sold** and checks that
-it worked. At night this waits until the quiet hours end. **Mark as available** on Facebook undoes it.
+it worked. This happens right away, at night too. **Mark as available** on Facebook undoes it.
 
 - A listing that is already sold or gone counts as done.
 - You get an alert when it can't tell or can't confirm. **Try again** is on the alert.
@@ -113,7 +113,7 @@ uses **Relist**, which deletes the listing and posts it again.
 | Marking sold | 20 in 24 hours, 10 minutes apart |
 | Renewing | 50 in 24 hours, 10 per visit |
 | Photo downloads | One every 15 seconds |
-| Quiet hours | 11 PM to 7 AM, in the time zone `TZ` from `.env`. New listings and marking sold wait too. Imports, sales checks and renewals you ask for still run. |
+| Quiet hours | 11 PM to 7 AM, in the time zone `TZ` from `.env`. Only marking sold what sold elsewhere still runs, and imports, sales checks and renewals you ask for. |
 
 Most can be changed in the account's settings.
 

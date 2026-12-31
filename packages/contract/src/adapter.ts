@@ -40,7 +40,7 @@ export interface Pacing {
   delistMinutes: number;
   /**
    * A listing that sold elsewhere comes down right away: in the quiet hours too, and a visit that only
-   * reads is called off for it and starts again later. For marketplaces where a second sale is a paid order someone has to cancel.
+   * reads is called off for it and starts again later. So that it doesn't sell twice.
    */
   urgentTakeDowns?: boolean;
   /** Hours of the day, server time, without visits. Work a person asks for still runs. */
