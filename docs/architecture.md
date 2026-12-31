@@ -86,6 +86,7 @@ The server also has jobs of its own, such as `fetch_photo` and `push`.
 A descriptor with `pacing` gets limits (`server/src/jobs/pacing.ts`):
 
 - **Quiet hours** only hand out jobs with priority 5 or more: a person asked for them, or they are urgent.
+  With `salesChecksAtNight`, sales checks go on too.
 - **Imports** ask for unsold listings only. Until `import_finished_at` is set, they can be split into daily parts
   (`listingsPerDay`). If a worker can't be sure it saw everything, it leaves out `confirmed`, and the account asks a person.
 - **Details** (`server/src/inventory/details.ts`): each listing is opened once, `detailsPerVisit` at a time. Take-downs and

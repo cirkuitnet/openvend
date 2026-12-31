@@ -118,6 +118,28 @@ it('takes a listing down there when its item sold elsewhere, at night too', asyn
   expect(await listing('m1')).toMatchObject({ status: 'ended', delist_requested_at: null });
 });
 
+it('looks for sales at night too, and does nothing else then', async () => {
+  const night = JSON.stringify({ quietHours: { from: 0, to: 24 } });
+  await t.db.updateTable('marketplace_account').set({ settings: night, import_finished_at: new Date() }).execute();
+  await claim();
+  await t.db.deleteFrom('job').execute();
+  for (const id of [facebookId, mercariId]) {
+    await s.jobs.enqueueForAccount(id, 'import_listings', { priority: -1 });
+    await s.jobs.enqueueForAccount(id, 'check_sales');
+  }
+  const job = (await claim()).body;
+  expect(job).toMatchObject({ marketplace: 'mercari', type: 'check_sales' });
+  await t.db.updateTable('job').set({ status: 'succeeded' }).where('id', '=', job.id).execute();
+  // Facebook's checks, and both imports, wait for the morning.
+  expect((await claim()).status).toBe(204);
+
+  // So hours without one at night means that something is wrong there, and not on Facebook.
+  await t.db.updateTable('marketplace_account').set({ sales_checked_until: new Date(Date.now() - 4 * 3600_000) }).execute();
+  const shown = (await app.inject({ url: '/api/accounts', headers: user })).json() as { id: string; salesCheckLate: boolean }[];
+  expect(shown.find((a) => a.id === mercariId)!.salesCheckLate).toBe(true);
+  expect(shown.find((a) => a.id === facebookId)!.salesCheckLate).toBe(false);
+});
+
 it('says two buyers may be waiting when the listing had a buyer there too', async () => {
   const item = await lamp();
   await t.db.deleteFrom('listing').where('account_id', '=', facebookId).execute(); // It would come down just as soon.

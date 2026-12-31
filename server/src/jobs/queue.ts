@@ -31,8 +31,10 @@ export interface ClaimFilter {
   accountIds?: readonly string[] | null;
   /** The claiming worker: skips accounts whose login another worker holds. */
   workerId?: string;
-  /** Accounts in their quiet hours: only jobs a person asked for. */
+  /** Accounts in their quiet hours: only jobs a person asked for, or that can't wait. */
   quietAccountIds?: readonly string[];
+  /** Marketplaces where sales checks go on in the quiet hours. */
+  salesChecksAtNight?: readonly string[];
   /** Marketplaces whose last photo download was too recent for another. */
   photosWaitFor?: readonly string[];
   /** Accounts that took enough listings down for now. */
@@ -156,7 +158,8 @@ export class JobQueue {
           ${filter.types ? sql`AND j.type = ANY(${[...filter.types]}::text[])` : sql``}
           ${filter.accountIds ? sql`AND j.account_id = ANY(${[...filter.accountIds]}::uuid[])` : sql``}
           ${filter.workerId ? sql`AND (a.worker_id IS NULL OR a.worker_id = ${filter.workerId})` : sql``}
-          ${filter.quietAccountIds?.length ? sql`AND (j.priority >= ${ASKED_FOR} OR j.account_id <> ALL(${[...filter.quietAccountIds]}::uuid[]))` : sql``}
+          ${filter.quietAccountIds?.length ? sql`AND (j.priority >= ${ASKED_FOR} OR j.account_id <> ALL(${[...filter.quietAccountIds]}::uuid[])
+            OR (j.type = 'check_sales' AND j.marketplace = ANY(${[...(filter.salesChecksAtNight ?? [])]}::text[])))` : sql``}
           ${filter.photosWaitFor?.length ? sql`AND NOT (j.type = 'fetch_photo' AND j.marketplace IS NOT NULL AND j.marketplace = ANY(${[...filter.photosWaitFor]}::text[]))` : sql``}
           ${filter.delistsWaitFor?.length ? sql`AND NOT (j.type = 'delist' AND j.account_id = ANY(${[...filter.delistsWaitFor]}::uuid[]))` : sql``}
           ${

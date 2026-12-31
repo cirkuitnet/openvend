@@ -59,7 +59,7 @@ export function afterQuiet(quiet: Pacing['quietHours'] | null, at: Date): Date {
  */
 export function salesCheckLate(a: Account, d: MarketplaceDescriptor, now = new Date()): boolean {
   const every = ((a.settings as { salesPollMinutes?: number }).salesPollMinutes ?? d.salesPollMinutes) * 60_000;
-  const quiet = pacingOf(d, a)?.quietHours ?? null;
+  const quiet = d.pacing?.salesChecksAtNight ? null : (pacingOf(d, a)?.quietHours ?? null);
   const next = (from: Date) => afterQuiet(quiet, new Date(from.getTime() + every));
   return now.getTime() > next(next(a.sales_checked_until ?? a.created_at)).getTime() + LATE_GRACE_MS;
 }

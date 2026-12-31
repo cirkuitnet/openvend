@@ -184,6 +184,7 @@ export const workerRoutes =
               accountIds: worker.account_ids,
               workerId: worker.id,
               quietAccountIds: await quietAccounts(),
+              salesChecksAtNight: registry.list().flatMap((d) => (d.pacing?.salesChecksAtNight ? d.id : [])),
               delistsWaitFor: await accountsDoneTakingDown(),
             });
             if (job) {

@@ -43,6 +43,8 @@ export interface Pacing {
    * reads is called off for it and starts again later. So that it doesn't sell twice.
    */
   urgentTakeDowns?: boolean;
+  /** Look for sales in the quiet hours too, so that what sold comes down elsewhere. */
+  salesChecksAtNight?: boolean;
   /** Hours of the day, server time, without visits. Work a person asks for still runs. */
   quietHours: { from: number; to: number };
 }

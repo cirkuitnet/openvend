@@ -25,7 +25,7 @@ If Mercari signs you out, the account shows **Sign in again**. After a security 
 | | |
 |---|---|
 | Import listings | Once a day. Mercari counts its lists, so OpenVend knows when it has seen them all. |
-| Detect sales | Every hour outside the quiet hours, from your orders. Each is counted once. |
+| Detect sales | Every hour, at night too, from your orders. Each is counted once. |
 | Copy details | Opens each listing once for its description, condition, brand, size, category and photos. Fills in only what the item lacks. |
 | Take a listing down | Clicks **Deactivate**, then checks that the listing is inactive. **Activate** on Mercari undoes it. |
 | Create listings | For the items you pick, with Mercari's own form. |
@@ -73,7 +73,7 @@ To do it by hand, set **Take down listings** to **Off** in the settings. You the
 | New listings | 10 a day, between 9 AM and 9 PM |
 | Take-downs | 20 in 24 hours, two minutes apart |
 | Listings opened for details | 50 a day, ten per visit. New listings and take-downs count too. |
-| Quiet hours | 11 PM to 7 AM. Only take-downs of what sold elsewhere still run, and imports and sales checks you ask for. |
+| Quiet hours | 11 PM to 7 AM. Only sales checks and take-downs of what sold elsewhere still run, and imports you ask for. |
 
 OpenVend waits a few seconds between pages, and stops when Mercari shows a security check, a warning or "too many requests".
 

@@ -3,8 +3,8 @@
 The Android and iPhone apps can tell you when something sells, and when something can't wait: a sold item that is
 still up elsewhere, or a marketplace that signed you out.
 
-A sale arrives as soon as OpenVend sees it: within about ten minutes on eBay, and about an hour on Facebook and
-Mercari, not at night.
+A sale arrives as soon as OpenVend sees it: within about ten minutes on eBay, and about an hour on Mercari and
+Facebook. Facebook isn't checked at night.
 
 Phones only take notifications through Google and Apple. Your server sends them through Firebase, Google's free
 service, with a project of your own.

@@ -41,6 +41,7 @@ export const mercariDescriptor = {
     delistsPerDay: 20,
     delistMinutes: 2,
     urgentTakeDowns: true,
+    salesChecksAtNight: true,
     quietHours: { from: 23, to: 7 },
   },
 } as const satisfies MarketplaceDescriptor;
