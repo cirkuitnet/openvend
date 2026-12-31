@@ -363,6 +363,7 @@ describe('putting an item up', () => {
         freeShipping: 'yes',
         delivery: 'label',
         sellPrice: '24.50',
+        smart: 'off',
       },
     ]);
     expect(said.publishing).toBe(1);
@@ -375,7 +376,7 @@ describe('putting an item up', () => {
     mercari.afterList = 'list';
     const lamp = skirt({ title: 'Brass lamp', details: { categoryId: 'Home > Home decor', conditionId: 'Good', aspects: { Brand: ['A brand nobody knows'] } }, settings: { freeShipping: false, ownLabel: true } });
     const result = await put(lamp);
-    expect(mercari.listed[0]).toMatchObject({ sellName: 'Brass lamp', category: 'Home > Home decor', brand: '', size: '', freeShipping: 'yes', delivery: 'own' });
+    expect(mercari.listed[0]).toMatchObject({ sellName: 'Brass lamp', category: 'Home > Home decor', brand: '-1', size: '', smart: 'off', freeShipping: 'yes', delivery: 'own' });
     expect(result.externalId).toBe(mercari.listings[0]!.id);
 
     const vase = skirt({ title: 'Blue vase', details: { categoryId: 'Home > Home decor', conditionId: 'Good' }, settings: { freeShipping: false } });
@@ -417,7 +418,7 @@ describe('putting an item up', () => {
 
   it('leaves out a brand and a size someone emptied', async () => {
     await put(skirt({ title: 'Plain quilt', brand: 'Nike', details: { categoryId: 'Home > Bedding', conditionId: 'Good', aspects: { Brand: [] } } }));
-    expect(mercari.listed[0]).toMatchObject({ sellName: 'Plain quilt', category: 'Home > Bedding', brand: '' });
+    expect(mercari.listed[0]).toMatchObject({ sellName: 'Plain quilt', category: 'Home > Bedding', brand: '-1' });
   });
 
   it("says so when it clicked List and the listing doesn't show up", async () => {

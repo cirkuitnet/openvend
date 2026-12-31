@@ -79,6 +79,8 @@ export class SellForm {
     await this.shipping(shipping);
     await this.pause(1, 3);
     await this.price(post.price.amountCents);
+    await this.pause(1, 3);
+    await this.keepPrice();
     await this.pause(2, 4);
     await this.check();
   }
@@ -95,7 +97,7 @@ export class SellForm {
 
   /** What the form says is wrong, if anything. */
   async complaints(): Promise<string> {
-    const problem = await this.page.locator('[data-testid$="Error"]:visible, [role="alert"]:visible').allInnerTexts().catch(() => []);
+    const problem = await this.page.locator('[data-testid*="Error"]:visible, [role="alert"]:visible').allInnerTexts().catch(() => []);
     return problem.map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' ').slice(0, 300);
   }
 
@@ -208,11 +210,14 @@ export class SellForm {
     this.filled.push(['the category', still]);
   }
 
-  /** Only a brand Mercari knows, under the name it knows it by. Any other stays out: the form empties the field by itself. */
+  /**
+   * Only a brand Mercari knows, under the name it knows it by. Any other is "No brand / Not sure", which
+   * the form wants said: it doesn't list with the brand left open.
+   */
   private async brand(name: string): Promise<void> {
-    if (!name.trim()) return;
     const field = this.at('Brand');
-    if (!(await field.count())) return;
+    await this.appears(field, 'the brand');
+    if (!name.trim()) return this.noBrand();
     await field.click({ timeout: this.patience });
     await field.fill(name.trim(), { timeout: this.patience });
     await this.pause(1, 2);
@@ -227,6 +232,40 @@ export class SellForm {
     }
     await field.fill('', { timeout: this.patience });
     await field.press('Tab');
+    await this.pause(0.5, 1.5);
+    await this.noBrand();
+  }
+
+  private async noBrand(): Promise<void> {
+    const chip = this.at('NoBrandLink');
+    await this.appears(chip, '"No brand"');
+    const box = chip.locator('input[type="checkbox"]');
+    if (!(await box.count())) throw odd('"No brand" isn\'t a box to tick');
+    const label = chip.locator('label');
+    if (!(await box.isChecked())) await ((await label.count()) ? label.first() : chip).click({ timeout: this.patience });
+    const still = () => box.isChecked();
+    if (!(await this.until(still))) throw odd('it didn\'t take "No brand"');
+    this.filled.push(['"No brand"', still]);
+  }
+
+  /**
+   * Mercari's form starts with "Smart pricing" on, which lowers the price by itself down to a floor. The
+   * price is the seller's to set, so it goes off, through the window that asks whether one is sure.
+   */
+  private async keepPrice(): Promise<void> {
+    const toggle = this.at('SmartPricingButton');
+    const on = async () => ((await toggle.count()) ? (await toggle.first().getAttribute('aria-pressed')) === 'true' : false);
+    if (await on()) {
+      await toggle.first().click({ timeout: this.patience });
+      const sure = this.page.locator('[role="dialog"]').filter({ hasText: /smart pricing/i }).getByRole('button', { name: 'Turn off', exact: true });
+      // Asked or not, it has to end up off.
+      if (await this.until(() => sure.isVisible(), Math.min(this.patience, 5000))) {
+        await this.pause(0.5, 1.5);
+        await sure.click({ timeout: this.patience });
+      }
+      if (!(await this.until(async () => !(await on())))) throw odd("it didn't switch Smart pricing off");
+    }
+    this.filled.push(['Smart pricing off', async () => !(await on())]);
   }
 
   private async condition(name: string): Promise<void> {

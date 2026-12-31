@@ -101,6 +101,7 @@ const SELL_FORM = `
   <textarea name="sellDescription" data-testid="Description" maxlength="1000" placeholder="Describe your item (5+ words)"></textarea>
   <button type="button" data-testid="SellCategoryFieldButton">Select category</button><input type="hidden" name="category">
   <input data-testid="Brand" id="sellBrandId" placeholder="Select brand" autocomplete="off"><input type="hidden" name="brand"><ul id="brands" role="listbox"></ul>
+  <div data-testid="NoBrandLink"><input type="checkbox" id="-1" value="-1" form="none" style="display:inline;width:auto"><label for="-1">No brand / Not sure</label></div><p data-testid="BrandErrorText" hidden></p>
   ${['New', 'LikeNew', 'Good', 'Fair', 'Poor'].map((c) => `<label data-testid="Condition${c}"><input type="radio" name="condition" value="${c.replace('LikeNew', 'Like new')}" style="display:inline;width:auto"> ${c}</label>`).join('')}
   <div id="sizeBox"></div><input type="hidden" name="size">
   <p data-testid="ShipsFrom">46000</p>
@@ -111,10 +112,12 @@ const SELL_FORM = `
   <input type="hidden" name="freeShipping" value="yes"><input type="hidden" name="delivery" value="label">
   <label data-testid="ShipOnYourOwn"><input type="radio" form="none" name="deliveryOptions" style="display:inline;width:auto"> Ship on your own</label>
   <input name="sellPrice" data-testid="Price" id="Price" inputmode="decimal" placeholder="(min $1/max $2000)"><p data-testid="PriceError" hidden></p>
+  <button type="button" data-testid="SmartPricingButton" role="button" aria-pressed="true">ON</button><input type="hidden" name="smart" value="on"><p data-testid="ErrorText" hidden></p>
   <p data-testid="ItemPrice">$0.00</p>
   <button type="button" data-testid="SaveDraftButton">Save draft</button><button type="submit" data-testid="ListButton">List</button>
 </form>
 <div role="dialog" data-testid="ListingTemplatesEducationDialog" style="position:fixed;top:10px;right:10px;background:#fff">Listing templates <button type="button" data-testid="ListingTemplatesEducationGotIt">Got it</button></div>
+<div role="dialog" data-testid="DialogWrapper" id="smartSure" hidden>Before you turn off Smart Pricing... <button type="button" id="smartOff">Turn off</button><button type="button" id="smartKeep">Cancel</button></div>
 <div role="dialog" id="categories" hidden><button type="button" aria-label="Close">x</button><button type="button" aria-label="Back">&lt;</button><div data-testid="CategoryDialogBody"></div></div>
 <script>(() => {
   const TREE = { Women: { 'Athletic apparel': ['Jackets', 'Athletic Skirts', 'All Athletic apparel'], Dresses: ['Midi', 'Maxi', 'All Dresses'] }, Home: { Bedding: ['Quilts', 'Blankets', 'Other', 'All Bedding'], 'Home decor': ['Vases', 'Home Decor Lamps', 'All Home decor'] }, Other: { Other: [] } };
@@ -160,7 +163,7 @@ const SELL_FORM = `
 
   const brands = document.getElementById('brands');
   at('Brand').oninput = () => {
-    brands.innerHTML = ''; named('brand').value = '';
+    brands.innerHTML = ''; named('brand').value = ''; document.getElementById('-1').checked = false;
     const typed = at('Brand').value.trim().toLowerCase();
     for (const b of BRANDS.filter((x) => typed && x.toLowerCase().includes(typed.slice(0, 3)))) {
       const li = document.createElement('li'); li.dataset.testid = 'Brand-option'; li.setAttribute('role', 'option'); li.textContent = b;
@@ -171,6 +174,11 @@ const SELL_FORM = `
   // Like Mercari's: what was typed and not picked from the list goes.
   at('Brand').onblur = () => { if (!named('brand').value) at('Brand').value = ''; brands.innerHTML = ''; };
 
+  document.getElementById('-1').onchange = (e) => { at('Brand').value = e.target.checked ? 'No brand / Not sure' : ''; named('brand').value = e.target.checked ? '-1' : ''; };
+  const smart = at('SmartPricingButton');
+  smart.onclick = () => { if (smart.getAttribute('aria-pressed') === 'true') document.getElementById('smartSure').hidden = false; else { smart.setAttribute('aria-pressed', 'true'); smart.textContent = 'ON'; named('smart').value = 'on'; } };
+  document.getElementById('smartOff').onclick = () => { smart.setAttribute('aria-pressed', 'false'); smart.textContent = 'OFF'; named('smart').value = 'off'; document.getElementById('smartSure').hidden = true; };
+  document.getElementById('smartKeep').onclick = () => (document.getElementById('smartSure').hidden = true);
   const payer = at('ShippingPayerOption'), payers = document.getElementById('payers');
   payer.onclick = () => (payers.hidden = false);
   for (const li of payers.children) li.onclick = () => { payer.querySelector('b').textContent = li.textContent; named('freeShipping').value = li.textContent.startsWith('Yes') ? 'yes' : 'no'; payers.hidden = true; };
@@ -180,6 +188,11 @@ const SELL_FORM = `
   document.getElementById('sell').onsubmit = (e) => {
     const price = Number(at('Price').value);
     const missing = !at('Title').value.trim() || !named('category').value || !document.querySelector('[name=condition]:checked') || (at('Size') && !named('size').value) || !(price >= 1 && price <= 2000) || named('photos').value === '0';
+    const say = (id, text) => { at(id).hidden = !text; at(id).textContent = text; };
+    // As Mercari's does: no brand said is an error, and so is a floor too close to a low price.
+    say('BrandErrorText', named('brand').value ? '' : 'Please select a brand.');
+    say('ErrorText', named('smart').value === 'on' ? 'The floor price needs to be more than $9.' : '');
+    if (!named('brand').value || named('smart').value === 'on') e.preventDefault();
     if (missing) { e.preventDefault(); at('PriceError').hidden = false; at('PriceError').textContent = 'Something is missing.'; }
   };
 })();</script>`;

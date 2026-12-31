@@ -38,7 +38,9 @@ A new account starts with **Only items I pick**: nothing goes up until you switc
 - **Category and condition** are needed. OpenVend works them out from the item where it can (a listing
   copied from Mercari keeps its category), and asks under **To fix** where it can't. Categories are
   Mercari's own, two levels deep, like "Home > Bedding".
-- **Brand** goes in when Mercari knows it under that name. Otherwise the listing has no brand.
+- **Brand** goes in when Mercari knows it under that name. Otherwise OpenVend ticks "No brand / Not sure".
+- **Smart pricing** is switched off: Mercari's form starts with it on, and it would lower your price by
+  itself.
 - **Size** is asked by Mercari for clothing and shoes, and has to be one of its own, like "L (12-14)". "L"
   is enough. If the item's size isn't one Mercari has, the item waits under **To fix** with the sizes to
   choose from.
