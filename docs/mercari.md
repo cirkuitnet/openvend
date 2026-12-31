@@ -78,3 +78,9 @@ the real site has them: paged, and loaded by the page with a token that only the
 listing's own page and its edit page with Deactivate, Delete and Update too, and the form for a new listing
 with its category window, brand list, sizes and shipping. A server in
 [dev mode](dev-mode.md) runs that stand-in on port 2293. Its home page can buy a listing.
+
+### A card or Instant Pay first
+
+Mercari may ask for a card or Instant Pay on the account before it puts a listing up ("You're almost
+done"). Only you can do that. OpenVend says so and holds your Mercari listings until you have: start a
+listing on Mercari yourself, finish that window, then choose **Try again** in OpenVend.

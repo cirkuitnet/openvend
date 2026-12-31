@@ -298,6 +298,11 @@ export class MercariAdapter implements BrowserAdapter {
     await list.click({ timeout: 10_000 });
     await sleep(Math.max(4000 * this.pace, 300));
     log(`mercari new listing, after the click: ${await form.shows()}`);
+    if (await form.asksForCard()) {
+      throw new AdapterError('error', 'Mercari asks for a card or Instant Pay on your account before it lists. Start a listing on Mercari to add one, then try again', {
+        accountUrl: `${this.linkOrigin}/sell/`,
+      });
+    }
     // Leaving early could cut it off. Mercari moves on by itself when it's done.
     await page.waitForURL((url) => !url.pathname.startsWith('/sell'), { timeout: Math.max(60_000 * this.pace, 3000) }).catch(() => {});
     await this.pause(3, 6);

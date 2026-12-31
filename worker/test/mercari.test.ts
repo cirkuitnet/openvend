@@ -421,6 +421,12 @@ describe('putting an item up', () => {
     expect(mercari.listed[0]).toMatchObject({ sellName: 'Plain quilt', category: 'Home > Bedding', brand: '-1' });
   });
 
+  it('says so when Mercari wants a card on the account first', async () => {
+    mercari.listing = 'card';
+    await expect(put(skirt())).rejects.toMatchObject({ code: 'error', message: expect.stringContaining('card'), options: { accountUrl: expect.stringContaining('/sell/') } });
+    expect(mercari.listed).toEqual([]);
+  }, 120_000);
+
   it("says so when it clicked List and the listing doesn't show up", async () => {
     mercari.listing = 'refuse';
     const said = { publishing: 0 };

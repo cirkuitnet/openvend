@@ -134,6 +134,11 @@ export class SellForm {
     return seen ? JSON.stringify(seen).slice(0, 1500) : 'nothing to read';
   }
 
+  /** Whether Mercari asks for a card or Instant Pay before it lists: a window only the seller can finish. */
+  asksForCard(): Promise<boolean> {
+    return this.at('AddCardButton').first().isVisible().catch(() => false);
+  }
+
   /** A last look at everything, right before the click: one field can change another after it was filled in. */
   async verify(): Promise<void> {
     for (const [name, still] of this.filled) {
