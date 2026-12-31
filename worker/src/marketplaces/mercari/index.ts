@@ -305,16 +305,20 @@ export class MercariAdapter implements BrowserAdapter {
       });
     }
     // Leaving early could cut it off. Mercari moves on by itself when it's done.
-    await page.waitForURL((url) => !url.pathname.startsWith('/sell'), { timeout: Math.max(60_000 * this.pace, 3000) }).catch(() => {});
+    await page.waitForURL((url) => !onForm(url), { timeout: Math.max(60_000 * this.pace, 3000) }).catch(() => {});
     await this.pause(3, 6);
     // Still on the form: what it says is why.
-    const stayed = new URL(page.url()).pathname.startsWith('/sell');
+    const stayed = onForm(new URL(page.url()));
     const refused = stayed ? [await form.complaints(), await form.windowSays()].filter(Boolean).join(' ') : '';
     log(`mercari new listing, a while after: ${await form.shows()}`);
     await assertUsable(page, [post.title, post.description]);
 
-    // Where it went may be the new listing's own page: one that wasn't there before, with this title.
-    const there = /\/item\/(m\d+)/.exec(new URL(page.url()).pathname)?.[1];
+    // Mercari goes on to "/sell/confirmation/<id>/", which names the new listing: one that wasn't there before.
+    const path = new URL(page.url()).pathname;
+    const said = CONFIRMED.exec(path)?.[1];
+    if (said && !known.has(said)) return { externalId: said, url: `${this.linkOrigin}/us/item/${said}/` };
+    // Or it is on a listing's own page, with this title.
+    const there = /\/item\/(m\d+)/.exec(path)?.[1];
     if (there && !known.has(there) && squash(await page.title()).includes(title)) return { externalId: there, url: `${this.linkOrigin}/us/item/${there}/` };
     for (let look = 1; look <= LOOKS; look++) {
       const fresh = (await forSale()).filter((l) => squash(l.name) === title && !known.has(l.id));
@@ -479,6 +483,11 @@ export class MercariAdapter implements BrowserAdapter {
 }
 
 /** A title as one would compare it: no odd spaces, any case. */
+/** Where Mercari goes once a new listing is up. */
+const CONFIRMED = /^\/sell\/confirmation\/(m\d+)\/?$/;
+/** Still on the form for a new listing, not on what follows it. */
+const onForm = (url: URL) => url.pathname.startsWith('/sell') && !CONFIRMED.test(url.pathname);
+
 const squash = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
 
 /** Mercari's word for where a listing stands. Runs inside Mercari's page, so it stands alone. */

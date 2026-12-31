@@ -40,7 +40,7 @@ export interface FakeMercari {
   /** What the form for a new listing was sent, the newest last. */
   listed: Record<string, string>[];
   /** Where the form goes once a listing is up: its own page, or the seller's list. */
-  afterList: 'item' | 'list';
+  afterList: 'confirmation' | 'item' | 'list';
   /** "refuse": the form takes everything and lists nothing. */
   listing: 'works' | 'refuse' | 'fickle' | 'card' | 'window';
   /** After "Deactivate", asks "Are you sure?" first. */
@@ -296,6 +296,7 @@ export async function fakeMercari(port = 0, host = '127.0.0.1'): Promise<FakeMer
       );
     }
     if (url.pathname === '/mypage/listings/') return go('/mypage/listings/active/');
+    if (/^\/sell\/confirmation\/m\d+\/$/.test(url.pathname)) return page('Your Go-to Marketplace | Mercari', `${HEADER}<h1>Your listing is live</h1>`);
     if (url.pathname === '/sell/' && req.method === 'POST') {
       const sent = Object.fromEntries(await form(req));
       mercari.listed.push(sent);
@@ -310,7 +311,7 @@ export async function fakeMercari(port = 0, host = '127.0.0.1'): Promise<FakeMer
         detail: { description: sent.sellDescription ?? '', condition: sent.condition ?? '', ...(sent.size ? { size: sent.size } : {}), ...(sent.brand ? { brand: sent.brand } : {}) },
       });
       mercari.onChange?.();
-      return go(mercari.afterList === 'item' ? `/us/item/${id}/` : '/mypage/listings/active/');
+      return go(mercari.afterList === 'confirmation' ? `/sell/confirmation/${id}/` : mercari.afterList === 'item' ? `/us/item/${id}/` : '/mypage/listings/active/');
     }
     // A form that forgets the condition once a price is typed.
     const fickle = mercari.listing === 'fickle' ? `<script>document.querySelector('[data-testid=Price]').addEventListener('change', () => { for (const c of document.querySelectorAll('[name=condition]')) c.checked = false; });</script>` : '';
@@ -438,7 +439,7 @@ export async function fakeMercari(port = 0, host = '127.0.0.1'): Promise<FakeMer
     sortSoldBy: 'updated',
     silentOn: [],
     listed: [],
-    afterList: 'item',
+    afterList: 'confirmation',
     listing: 'works',
     asksFirst: false,
     onDeactivate: null,

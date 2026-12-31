@@ -39,7 +39,7 @@ beforeEach(() => {
   mercari.onDeactivate = null;
   mercari.clicked.length = 0;
   mercari.listed.length = 0;
-  mercari.afterList = 'item';
+  mercari.afterList = 'confirmation';
   mercari.listing = 'works';
 });
 
@@ -425,6 +425,12 @@ describe('putting an item up', () => {
     mercari.listing = 'card';
     await expect(put(skirt())).rejects.toMatchObject({ code: 'error', message: expect.stringContaining('card'), options: { accountUrl: expect.stringContaining('/sell/'), notUp: true } });
     expect(mercari.listed).toEqual([]);
+  }, 120_000);
+
+  it("knows the new listing from its own page too, when that is where Mercari goes", async () => {
+    mercari.afterList = 'item';
+    const result = await put(skirt({ title: 'Green vase', details: { categoryId: 'Home > Home decor', conditionId: 'Good' } }));
+    expect(result.externalId).toBe(mercari.listings[0]!.id);
   }, 120_000);
 
   it("passes on Mercari's own words when a window it doesn't know stops the listing", async () => {
