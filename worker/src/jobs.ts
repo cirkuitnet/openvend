@@ -282,5 +282,8 @@ function toJobError(err: unknown): JobError {
   // Playwright has no class for these.
   const gone = err instanceof Error && /Target (page, context or browser has been )?(closed|crashed)/.test(err.message);
   if (gone) return { code: 'transient', message: 'The browser closed unexpectedly.', retryAfterSeconds: 300 };
-  return { code: err instanceof errors.TimeoutError ? 'transient' : 'error', message: errorText(err).slice(0, 1000) };
+  // What the browser says is for the log. A person gets words that say what it means for them.
+  log(`unexpected: ${errorText(err).slice(0, 1000)}`);
+  if (err instanceof errors.TimeoutError) return { code: 'transient', message: "The marketplace's page didn't respond the way it usually does. Try again later." };
+  return { code: 'error', message: "Something unexpected happened on the marketplace's page, so this was stopped. Try again later." };
 }

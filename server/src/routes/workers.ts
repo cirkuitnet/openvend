@@ -10,6 +10,7 @@ import { hashToken, newToken } from '../lib/crypto.js';
 import { raiseAlert } from '../inventory/alerts.js';
 import { NotFoundError } from '../inventory/service.js';
 import { photoForListing } from '../inventory/photos.js';
+import { readable } from '../jobs/queue.js';
 import { isQuiet, pacingOf } from '../jobs/pacing.js';
 import { InvalidResultError } from '../jobs/service.js';
 
@@ -354,7 +355,7 @@ export const workerRoutes =
         },
         async (req) => {
           const job = await ownedRunningJob(req.params.id, req.worker!.id);
-          const failed = await jobs.fail(job, owner(req.worker!.id), req.body.error);
+          const failed = await jobs.fail(job, owner(req.worker!.id), readable(req.body.error));
           if (!failed) throw new HttpError(409, 'Lease lost');
           return { ok: true as const };
         },

@@ -93,7 +93,7 @@ it('drops a job the server took back, and hands one back when a sign-in needs th
   expect(posts).toEqual([
     [`${calledOff}/progress`, { listings: [], scanned: 1 }],
     // It may have changed something before it failed; the next one didn't.
-    [`${clicked}/fail`, { error: { code: 'error', message: 'Lost the page', acted: true } }],
+    [`${clicked}/fail`, { error: { code: 'error', message: "Something unexpected happened on the marketplace's page, so this was stopped. Try again later.", acted: true } }],
     [`${interrupted}/progress`, { listings: [], scanned: 3 }],
     [`${interrupted}/fail`, { error: { code: 'transient', message: 'Interrupted by a sign-in.', retryable: true, retryAfterSeconds: 600 } }],
   ]);
@@ -157,6 +157,6 @@ it('publishes only after a yes, and keeps trying to say what came of it', async 
     ask(unreachable),
     [`${unreachable}/fail`, { error: { code: 'transient', message: "Couldn't ask the OpenVend server before publishing.", retryable: true } }],
     ask(lost),
-    [`${lost}/fail`, { error: { code: 'error', message: 'Lost the page', acted: true } }],
+    [`${lost}/fail`, { error: { code: 'error', message: "Something unexpected happened on the marketplace's page, so this was stopped. Try again later.", acted: true } }],
   ]);
 });

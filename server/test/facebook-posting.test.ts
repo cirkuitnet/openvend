@@ -214,6 +214,15 @@ describe('never a second listing', () => {
     expect((await claim()).id).toBe(id);
   });
 
+  it("puts a browser's own words into ones a person can read", async () => {
+    const item = await add();
+    const { id } = await nextPost();
+    await fail(id, { message: 'locator.click: Timeout 20000ms exceeded.' });
+    expect((await jobRow(id)).error).toMatchObject({ message: expect.stringContaining("didn't respond") });
+    expect(JSON.stringify(await toFix())).not.toContain('locator');
+    expect(item).toBeTruthy();
+  });
+
   it("isn't in doubt when the marketplace itself said that nothing went up", async () => {
     const item = await add();
     const { id } = await nextPost();

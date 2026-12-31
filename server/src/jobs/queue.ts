@@ -41,6 +41,16 @@ export interface ClaimFilter {
   delistsWaitFor?: readonly string[];
 }
 
+/** What a browser says when a page doesn't do as told: "locator.click: Timeout 20000ms exceeded." */
+export const BROWSER_WORDS = /^(locator|page|frame|elementHandle|browser|browserContext|keyboard|mouse)\.\w+: |Timeout \d+ ?ms exceeded/;
+/** What a person reads in its place. */
+export const PAGE_DIDNT_RESPOND = "The marketplace's page didn't respond the way it usually does. Try again later.";
+
+/** A worker's error as a person may read it: never the browser's own words, which say nothing to them. */
+export function readable<E extends { message: string }>(error: E): E {
+  return BROWSER_WORDS.test(error.message) ? { ...error, message: PAGE_DIDNT_RESPOND } : error;
+}
+
 /** Why a take-down was dropped before a visit: the listing had sold or ended by itself. */
 export const ALREADY_DOWN = 'No longer up';
 
