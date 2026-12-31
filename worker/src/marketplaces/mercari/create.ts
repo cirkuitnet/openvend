@@ -1,5 +1,6 @@
 import { AdapterError, type PostListingPayload } from '@openvend/contract';
 import type { Locator, Page } from 'playwright';
+import { errorText, log } from '../../log.js';
 
 export const SELL = '/sell/';
 /** As many as the form takes. */
@@ -57,32 +58,43 @@ export class SellForm {
       await note.click({ timeout: this.patience });
       await this.pause(0.5, 1.5);
     }
-    await this.addPhotos(photos.slice(0, MAX_PHOTOS));
+    await this.step('the photos', () => this.addPhotos(photos.slice(0, MAX_PHOTOS)));
     await this.pause(2, 5);
-    await this.type('Title', post.title, 'title');
+    await this.step('the title', () => this.type('Title', post.title, 'title'));
     await this.pause(1, 3);
-    await this.type('Description', post.description.replace(/\r\n/g, '\n').trim(), 'description');
+    await this.step('the description', () => this.type('Description', post.description.replace(/\r\n/g, '\n').trim(), 'description'));
     await this.pause(1, 3);
-    await this.category(post.details?.categoryId ?? '');
+    await this.step('the category', () => this.category(post.details?.categoryId ?? ''));
     await this.pause(1, 3);
     // Emptied by a person stays empty.
     const said = (name: 'Brand' | 'Size', own?: string) => {
       const chosen = post.details?.aspects?.[name];
       return (chosen ? chosen[0] : own) ?? '';
     };
-    await this.brand(said('Brand', post.brand));
+    await this.step('the brand', () => this.brand(said('Brand', post.brand)));
     await this.pause(1, 2);
-    await this.condition(post.details?.conditionId ?? '');
+    await this.step('the condition', () => this.condition(post.details?.conditionId ?? ''));
     await this.pause(1, 2);
-    await this.size(said('Size', post.size));
+    await this.step('the size', () => this.size(said('Size', post.size)));
     await this.pause(1, 3);
-    await this.shipping(shipping);
+    await this.step('the shipping', () => this.shipping(shipping));
     await this.pause(1, 3);
-    await this.price(post.price.amountCents);
+    await this.step('the price', () => this.price(post.price.amountCents));
     await this.pause(1, 3);
-    await this.keepPrice();
+    await this.step('Smart pricing', () => this.keepPrice());
     await this.pause(2, 4);
     await this.check();
+  }
+
+  /** One part of the form. When something in it doesn't go through, the error says which part, and the log what the page showed. */
+  private async step(name: string, fill: () => Promise<void>): Promise<void> {
+    try {
+      await fill();
+    } catch (err) {
+      if (err instanceof AdapterError || (err instanceof Error && err.name === 'AbortError')) throw err;
+      log(`mercari new listing, stuck at ${name}: ${errorText(err)}; ${blocker(err)} ${await this.shows()}`);
+      throw odd(`${name} didn't go through`);
+    }
   }
 
   /** The button that puts the listing up, ready to click. */
@@ -242,7 +254,12 @@ export class SellForm {
       return;
     }
     await field.fill('', { timeout: this.patience });
-    await field.press('Tab');
+    // Its list of brands stays open over what is below it until it is put away.
+    await field.press('Escape');
+    if (!(await this.until(async () => !(await this.at('Brand-option').first().isVisible()), Math.min(this.patience, 5000)))) {
+      await field.evaluate((el) => (el as HTMLElement).blur());
+      await this.until(async () => !(await this.at('Brand-option').first().isVisible()), Math.min(this.patience, 5000));
+    }
     await this.pause(0.5, 1.5);
     await this.noBrand();
   }
@@ -378,4 +395,10 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function centsOf(text: string): number {
   const digits = text.replace(/[^\d.,]/g, '').replace(/,(?=\d{3}(\D|$))/g, '');
   return /^\d+(\.\d{1,2})?$/.test(digits) ? Math.round(Number(digits) * 100) : NaN;
+}
+
+/** What lay over the thing to click, as Playwright says it, for the log. */
+function blocker(err: unknown): string {
+  const over = /(<[^>]{0,120}>)…?<\/\w+> intercepts pointer events/.exec(err instanceof Error ? err.message : '')?.[1];
+  return over ? `${over} was in the way;` : '';
 }

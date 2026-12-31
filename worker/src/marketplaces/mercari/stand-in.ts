@@ -100,7 +100,7 @@ const SELL_FORM = `
   <input name="sellName" data-testid="Title" maxlength="80" placeholder="What are you selling?">
   <textarea name="sellDescription" data-testid="Description" maxlength="1000" placeholder="Describe your item (5+ words)"></textarea>
   <button type="button" data-testid="SellCategoryFieldButton">Select category</button><input type="hidden" name="category">
-  <input data-testid="Brand" id="sellBrandId" placeholder="Select brand" autocomplete="off"><input type="hidden" name="brand"><ul id="brands" role="listbox"></ul>
+  <input data-testid="Brand" id="sellBrandId" placeholder="Select brand" autocomplete="off"><input type="hidden" name="brand"><ul id="brands" role="listbox" style="position:absolute;z-index:2;background:#fff;margin:0;padding:0;list-style:none;width:300px"></ul>
   <div data-testid="NoBrandLink"><input type="checkbox" id="-1" value="-1" form="none" style="display:inline;width:auto"><label for="-1">No brand / Not sure</label></div><p data-testid="BrandErrorText" hidden></p>
   ${['New', 'LikeNew', 'Good', 'Fair', 'Poor'].map((c) => `<label data-testid="Condition${c}"><input type="radio" name="condition" value="${c.replace('LikeNew', 'Like new')}" style="display:inline;width:auto"> ${c}</label>`).join('')}
   <div id="sizeBox"></div><input type="hidden" name="size">
@@ -165,14 +165,16 @@ const SELL_FORM = `
   at('Brand').oninput = () => {
     brands.innerHTML = ''; named('brand').value = ''; document.getElementById('-1').checked = false;
     const typed = at('Brand').value.trim().toLowerCase();
-    for (const b of BRANDS.filter((x) => typed && x.toLowerCase().includes(typed.slice(0, 3)))) {
+    // Emptied, it offers them all, and it stays open over what is below until Escape or a choice.
+    for (const b of BRANDS.filter((x) => !typed || x.toLowerCase().includes(typed.slice(0, 3)))) {
       const li = document.createElement('li'); li.dataset.testid = 'Brand-option'; li.setAttribute('role', 'option'); li.textContent = b;
       li.onmousedown = (e) => { e.preventDefault(); at('Brand').value = b; named('brand').value = b; brands.innerHTML = ''; };
       brands.append(li);
     }
   };
   // Like Mercari's: what was typed and not picked from the list goes.
-  at('Brand').onblur = () => { if (!named('brand').value) at('Brand').value = ''; brands.innerHTML = ''; };
+  at('Brand').onblur = () => { if (!named('brand').value && !document.getElementById('-1').checked) at('Brand').value = ''; };
+  at('Brand').onkeydown = (e) => e.key === 'Escape' && (brands.innerHTML = '');
 
   document.getElementById('-1').onchange = (e) => { at('Brand').value = e.target.checked ? 'No brand / Not sure' : ''; named('brand').value = e.target.checked ? '-1' : ''; };
   const smart = at('SmartPricingButton');
