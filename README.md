@@ -60,4 +60,5 @@ site/                openvend.app
 ## More
 
 [Architecture](docs/architecture.md) · [Privacy](PRIVACY.md) · License: [AGPL-3.0](LICENSE). If you run a modified
-OpenVend for others, share your changes.
+OpenVend for others, share your changes. The marketplaces' names and logos belong to them, and this license doesn't
+cover them.

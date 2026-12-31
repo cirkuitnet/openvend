@@ -36,6 +36,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - images/marketplaces/
   fonts:
     - family: Archivo
       fonts:

@@ -105,7 +105,7 @@ class StatusDot extends StatelessWidget {
         decoration: BoxDecoration(color: color, shape: BoxShape.circle),
       ),
       const SizedBox(width: 6),
-      Text(label, style: context.text.labelLarge),
+      Flexible(child: Text(label, style: context.text.labelLarge)),
     ],
   );
 }

@@ -13,6 +13,7 @@ import '../theme.dart';
 import '../to_fix/check_dialog.dart';
 import '../widgets/buttons.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/market_logo.dart';
 import '../widgets/page.dart';
 import '../widgets/photo_view.dart';
 import '../widgets/photo_viewer.dart';
@@ -502,6 +503,8 @@ class _ListingRow extends ConsumerWidget {
     final account = accounts.where((a) => a.id == listing.accountId).firstOrNull;
     return ListTile(
       contentPadding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+      horizontalTitleGap: 12,
+      leading: MarketLogo(listing.marketplace),
       title: Text(account == null ? name : ref.watch(marketsProvider).fullAccount(account.marketplace, account.label)),
       subtitle: Padding(
         padding: const EdgeInsets.only(top: 4),
@@ -610,6 +613,8 @@ class _PlannedRow extends ConsumerWidget {
     );
     return ListTile(
       contentPadding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+      horizontalTitleGap: 12,
+      leading: MarketLogo(choice.marketplace),
       title: Text(markets.fullAccount(choice.marketplace, choice.label)),
       subtitle: Padding(
         padding: const EdgeInsets.only(top: 4),

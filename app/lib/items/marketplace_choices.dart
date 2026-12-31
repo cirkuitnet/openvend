@@ -12,6 +12,7 @@ import '../theme.dart';
 import '../widgets/buttons.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/info_tip.dart';
+import '../widgets/market_logo.dart';
 import '../widgets/money_field.dart';
 import '../widgets/states.dart';
 import '../widgets/stickers.dart';
@@ -312,6 +313,8 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
     if (c.listed) {
       final live = _choices.item!.listings.where((l) => l.accountId == c.account.id && isLive(l.status)).firstOrNull;
       return ListTile(
+        horizontalTitleGap: 12,
+        leading: MarketLogo(c.account.marketplace),
         title: TipTitle(name, "Changes here don't reach a listing that is already up."),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
@@ -345,6 +348,8 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
       children: [
         MergeSemantics(
           child: ListTile(
+            horizontalTitleGap: 12,
+            leading: MarketLogo(c.account.marketplace),
             title: TipTitle(
               name,
               c.enabled && c.saved?.state == ItemMarketplaceState.wasListed
@@ -377,6 +382,8 @@ class _MarketplaceChoicesCardState extends ConsumerState<MarketplaceChoicesCard>
         ),
         if (c.enabled && asks != null && c.account.posting.canList)
           ListTile(
+            // In line with the name above.
+            contentPadding: const EdgeInsets.only(left: 56, right: 24),
             title: TipTitle('$marketplace details', asks),
             subtitle: switch ((c.answers?.missing, c.details?.categoryName)) {
               (final missing?, _) when missing.isNotEmpty => Text(

@@ -13,6 +13,7 @@ import '../theme.dart';
 import '../widgets/buttons.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/info_tip.dart';
+import '../widgets/market_logo.dart';
 import '../widgets/page.dart';
 import '../widgets/poll.dart';
 import '../widgets/states.dart';
@@ -74,6 +75,7 @@ class _AddRow extends ConsumerWidget {
     final oauth = marketplace.auth == MarketplaceAuth.oauth;
     return ListTile(
       minTileHeight: 72,
+      leading: MarketLogo(marketplace.id),
       title: TipTitle(
         marketplace.displayName,
         oauth
@@ -98,6 +100,7 @@ class _NeedsSetup extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListTile(
     minTileHeight: 72,
+    leading: MarketLogo(marketplace.id),
     title: Text(marketplace.displayName),
     subtitle: Text(marketplace.serverSetup!),
     trailing: marketplace.serverSetupUrl == null
@@ -195,10 +198,18 @@ class _AccountCard extends ConsumerWidget {
           children: [
             Row(
               children: [
+                MarketLogo(account.marketplace),
+                const SizedBox(width: 12),
                 Expanded(
-                  child: Text(markets.fullAccount(account.marketplace, account.label), style: context.text.titleMedium),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 4,
+                    children: [
+                      Text(markets.fullAccount(account.marketplace, account.label), style: context.text.titleMedium),
+                      StatusDot(color: color, label: status),
+                    ],
+                  ),
                 ),
-                StatusDot(color: color, label: status),
                 MenuAnchor(
                   builder: (_, menu, _) => IconButton(
                     tooltip: 'Account options',
@@ -224,7 +235,7 @@ class _AccountCard extends ConsumerWidget {
               ],
             ),
             Padding(
-              padding: const EdgeInsets.only(right: 8),
+              padding: const EdgeInsets.only(top: 6, right: 8),
               child: Text(
                 [
                   if (account.salesCheckedUntil != null) 'Sales checked ${ago(account.salesCheckedUntil!)}',

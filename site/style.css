@@ -92,6 +92,10 @@ button{font:inherit;cursor:pointer}
 .tag{position:absolute;left:18px;bottom:18px;padding:7px 16px 7px 42px;font-size:1.5rem;line-height:1.2;font-weight:700;font-stretch:88%;font-variant-numeric:tabular-nums;background:radial-gradient(circle at 24px 50%,#fff 5px,transparent 5.7px) var(--tag);color:var(--tag-ink);clip-path:polygon(16px 0,100% 0,100% 100%,16px 100%,0 50%)}
 [data-state=sold] .tag{background-color:var(--red);color:#fff}
 .demo li,.next li,.get li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 16px;padding:14px 20px}
+/* White in dark mode too: the logos are drawn for it. */
+.logo{flex:none;width:36px;height:36px;border-radius:9px;background:#fff;box-shadow:0 0 0 1px light-dark(var(--line),transparent)}
+.demo li,.next li{justify-content:flex-start}
+.demo li>:last-child,.next li>:last-child{margin-left:auto}
 .demo li+li{border-top:1px solid var(--line)}
 .st{display:inline-flex;align-items:center;gap:9px;font-weight:600}
 .st::before{content:"";width:11px;height:11px;border-radius:50%;background:light-dark(#368944,#63c270)}
@@ -109,6 +113,10 @@ button{font:inherit;cursor:pointer}
 .tag.sm{position:absolute;bottom:auto;top:14px;left:14px;font-size:1.1rem;padding:5px 12px 5px 34px;background:radial-gradient(circle at 20px 50%,#fff 4px,transparent 4.7px) var(--tag);clip-path:polygon(13px 0,100% 0,100% 100%,13px 100%,0 50%)}
 .board ul{display:grid;gap:10px}
 .board li{position:relative;padding:10px 16px;border:1.5px dashed var(--soft);border-radius:14px;font-weight:600}
+article h3{display:flex;align-items:center;gap:14px}
+article .logo{width:48px;height:48px;border-radius:12px}
+.board li{display:flex;align-items:center;gap:12px}
+.board .logo{width:32px;height:32px}
 .board li::before{content:"";position:absolute;right:100%;top:50%;width:clamp(28px,4vw,56px);border-top:1.5px dashed var(--soft)}
 
 .web .wrap>img{display:block;width:100%;height:auto;margin-top:44px;border:1px solid var(--line);border-radius:20px;box-shadow:0 16px 48px rgb(15 41 19/.14)}
@@ -191,6 +199,11 @@ footer nav a{text-decoration:none}footer nav a:hover{text-decoration:underline}
   .copy{position:static;margin:0 0 8px 8px}
 }
 @media (max-width:480px){
+  .board{grid-template-columns:minmax(0,1fr) auto}
+  .board li{padding:10px;gap:8px}
+  .board .logo{width:26px;height:26px}
+  .demo li b{flex:1 1 0}
+  .demo .is-ended .st{flex-basis:100%;margin-left:52px}
   .next{grid-template-columns:minmax(0,1fr)}
   footer nav{grid-template-columns:repeat(2,minmax(0,1fr))}
 }

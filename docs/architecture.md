@@ -257,6 +257,8 @@ menus and forms from them.
    - `takeDown`: `any`, or `sold_only` if all it can do is mark a listing sold.
 5. **For a browser**, a stand-in for tests and dev mode. If people can sign in with another site's account, `keepsCookie` in the
    adapter says which cookies to keep.
+6. **Logo**: `app/images/marketplaces/<id>.png`, square, 128 pixels. Without one the app shows a small shop. The website's
+   are in `site/img/logos/`.
 
 What doesn't fit, like OAuth, gets its own widget in `app/lib/marketplaces/<id>/`, named in `special.dart`.
 
