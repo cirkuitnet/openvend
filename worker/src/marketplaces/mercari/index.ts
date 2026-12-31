@@ -395,8 +395,10 @@ export class MercariAdapter implements BrowserAdapter {
       } catch (cause) {
         signal?.throwIfAborted();
         // After a click Mercari's page may be on its own way somewhere: let it arrive first.
-        if (tries > 0 || !/interrupted by another navigation/.test(String(cause))) throw new AdapterError('transient', "Couldn't open Mercari.", { cause });
-        await page.waitForLoadState('domcontentloaded', { timeout: 30_000 }).catch(() => {});
+        // It can take more than one step to get there, so more than once.
+        if (tries >= 3 || !/interrupted by another navigation/.test(String(cause))) throw new AdapterError('transient', "Couldn't open Mercari.", { cause });
+        await page.waitForLoadState('load', { timeout: 30_000 }).catch(() => {});
+        await sleep(500);
       }
     }
   }
