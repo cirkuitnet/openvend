@@ -105,12 +105,12 @@ const SELL_FORM = `
   ${['New', 'LikeNew', 'Good', 'Fair', 'Poor'].map((c) => `<label data-testid="Condition${c}"><input type="radio" name="condition" value="${c.replace('LikeNew', 'Like new')}" style="display:inline;width:auto"> ${c}</label>`).join('')}
   <div id="sizeBox"></div><input type="hidden" name="size">
   <p data-testid="ShipsFrom">46000</p>
-  <label data-testid="MercariShipping"><input type="radio" checked form="none" name="deliveryOptions" style="display:inline;width:auto"> Prepaid label</label>
-  <input data-testid="SelectShipping" readonly value="Add title and category to enable shipping">
+  <label for="MERCARI" data-testid="RadioLabel"><input id="MERCARI" type="radio" form="none" name="deliveryOptions" value="MERCARI" style="display:inline;width:auto"></label><button type="button" data-testid="MercariShipping">Prepaid label</button>
+  <div id="labelBox" hidden><input data-testid="SelectShipping" readonly value="Add title and category to enable shipping">
   <div data-testid="ShippingPayerOption" id="ShippingPayerOption" tabindex="0" aria-haspopup="listbox">Offer buyers free shipping? <b>Yes (Recommended)</b></div><ul id="payers" hidden>
     <li data-testid="FreeShippingYesButton" role="option">Yes (Recommended)</li><li data-testid="FreeShippingNoButton" role="option">No</li></ul>
-  <input type="hidden" name="freeShipping" value="yes"><input type="hidden" name="delivery" value="label">
-  <label data-testid="ShipOnYourOwn"><input type="radio" form="none" name="deliveryOptions" style="display:inline;width:auto"> Ship on your own</label>
+  </div><input type="hidden" name="freeShipping" value="yes"><input type="hidden" name="delivery" value="">
+  <label for="SOYO" data-testid="RadioLabel"><input id="SOYO" type="radio" form="none" name="deliveryOptions" value="SOYO" style="display:inline;width:auto"></label><button type="button" data-testid="ShipOnYourOwn">Ship on your own</button>
   <input name="sellPrice" data-testid="Price" id="Price" inputmode="decimal" placeholder="(min $1/max $2000)"><p data-testid="PriceError" hidden></p>
   <button type="button" data-testid="SmartPricingButton" role="button" aria-pressed="true">ON</button><input type="hidden" name="smart" value="on"><p data-testid="ErrorText" hidden></p>
   <p data-testid="ItemPrice">$0.00</p>
@@ -141,7 +141,9 @@ const SELL_FORM = `
     at('Size').onclick = () => (list.hidden = false);
     at('Size').onkeydown = (e) => e.key === 'Escape' && (list.hidden = true);
   };
-  const choose = (parts) => { named('category').value = parts.join(' > '); at('SellCategoryFieldButton').textContent = parts.join(' > '); box.hidden = true; sizes(); suggest(); };
+  // How it ships is chosen for you only where Mercari is sure of a label: here, for what is worn.
+  const ship = (how) => { document.getElementById('MERCARI').checked = how === 'label'; document.getElementById('SOYO').checked = how === 'own'; named('delivery').value = how; document.getElementById('labelBox').hidden = how !== 'label'; };
+  const choose = (parts) => { named('category').value = parts.join(' > '); at('SellCategoryFieldButton').textContent = parts.join(' > '); box.hidden = true; sizes(); suggest(); if (parts[0] === 'Women' && !named('delivery').value) ship('label'); };
   const show = () => {
     const level = path.length === 0 ? Object.keys(TREE) : path.length === 1 ? Object.keys(TREE[path[0]]) : TREE[path[0]][path[1]];
     body.innerHTML = '';
@@ -184,12 +186,12 @@ const SELL_FORM = `
   const payer = at('ShippingPayerOption'), payers = document.getElementById('payers');
   payer.onclick = () => (payers.hidden = false);
   for (const li of payers.children) li.onclick = () => { payer.querySelector('b').textContent = li.textContent; named('freeShipping').value = li.textContent.startsWith('Yes') ? 'yes' : 'no'; payers.hidden = true; };
-  at('ShipOnYourOwn').onclick = () => (named('delivery').value = 'own');
-  at('MercariShipping').onclick = () => (named('delivery').value = 'label');
+  at('ShipOnYourOwn').onclick = () => ship('own');
+  at('MercariShipping').onclick = () => ship('label');
   at('Price').oninput = () => { const n = Number(at('Price').value); at('ItemPrice').textContent = '$' + (Number.isFinite(n) ? n.toFixed(2) : '0.00'); };
   document.getElementById('sell').onsubmit = (e) => {
     const price = Number(at('Price').value);
-    const missing = !at('Title').value.trim() || !named('category').value || !document.querySelector('[name=condition]:checked') || (at('Size') && !named('size').value) || !(price >= 1 && price <= 2000) || named('photos').value === '0';
+    const missing = !named('delivery').value || !at('Title').value.trim() || !named('category').value || !document.querySelector('[name=condition]:checked') || (at('Size') && !named('size').value) || !(price >= 1 && price <= 2000) || named('photos').value === '0';
     const say = (id, text) => { at(id).hidden = !text; at(id).textContent = text; };
     // As Mercari's does: no brand said is an error, and so is a floor too close to a low price.
     say('BrandErrorText', named('brand').value ? '' : 'Please select a brand.');

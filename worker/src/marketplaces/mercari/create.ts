@@ -91,7 +91,12 @@ export class SellForm {
     try {
       await fill();
     } catch (err) {
-      if (err instanceof AdapterError || (err instanceof Error && err.name === 'AbortError')) throw err;
+      // Something for a person to settle isn't the page's doing. Anything else: keep what the page showed.
+      if (err instanceof AdapterError && err.code !== 'error') throw err;
+      if (err instanceof AdapterError) {
+        log(`mercari new listing, stopped at ${name}: ${err.message}; ${await this.shows()}`);
+        throw err;
+      }
       log(`mercari new listing, stuck at ${name}: ${errorText(err)}; ${blocker(err)} ${await this.shows()}`);
       throw odd(`${name} didn't go through`);
     }
@@ -326,11 +331,19 @@ export class SellForm {
   }
 
   private async shipping({ freeShipping, ownLabel }: Shipping): Promise<void> {
-    if (ownLabel) {
-      await this.tick(this.at('ShipOnYourOwn'), '"Ship on your own"');
-      await this.pause(1, 2);
-      return;
+    // Where Mercari isn't sure of a label, neither way to ship is chosen yet. Its two round marks say which is.
+    const mark = this.page.locator(`input[name="deliveryOptions"]#${ownLabel ? 'SOYO' : 'MERCARI'}`);
+    const choice = this.at(ownLabel ? 'ShipOnYourOwn' : 'MercariShipping');
+    const name = ownLabel ? '"Ship on your own"' : '"Prepaid label"';
+    await this.appears(choice, name);
+    if (!(await mark.count())) throw odd(`it doesn't say whether ${name} is chosen`);
+    if (!(await mark.isChecked())) {
+      await choice.click({ timeout: this.patience });
+      if (!(await this.until(() => mark.isChecked()))) throw odd(`it didn't take ${name}`);
     }
+    this.filled.push([name, () => mark.isChecked()]);
+    if (ownLabel) return;
+    await this.pause(1, 2);
     // Mercari suggests a label by itself once it knows what the item is.
     const label = this.at('SelectShipping');
     await this.appears(label, 'the shipping label');
