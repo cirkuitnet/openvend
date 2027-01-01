@@ -1,4 +1,5 @@
 import { type ListingField, sizeAmong } from '@openvend/contract';
+import { SAID_SO, whoFor } from '../../inventory/proof.js';
 import type { ItemFacts, ListingForm } from '../registry.js';
 import { MERCARI_CATEGORIES, MERCARI_CATEGORY_PATHS, MERCARI_CONDITIONS, SEPARATOR } from './categories.js';
 
@@ -33,16 +34,13 @@ const isPeople = (word: string) => /^(wom[ae]n|m[ae]n|girl|boy|kid)('|'s)?$/.tes
 
 const BY_PLAIN = new Map(MERCARI_CATEGORY_PATHS.map((path) => [plain(path), path]));
 
-/** Groups that say how something came to be, not what it is. */
-const SAID_SO: Record<string, RegExp> = { 'Vintage & collectibles': /\b(vintage|antique|collectibles?)\b/, Handmade: /\b(handmade|hand made|hand crafted|handcrafted)\b/ };
-
-/** Who something is for, when the words say so: Mercari sorts clothing that way first. */
-function groupFor(text: string): string | undefined {
-  if (/\b(baby|babies|toddlers?|infants?|newborn|kids?|kid's|children'?s?|girls'?|boys'?)\b/.test(text)) return 'Kids';
-  if (/\b(women|womens|women's|ladies|maternity)\b/.test(text)) return 'Women';
-  if (/\b(men|mens|men's)\b/.test(text)) return 'Men';
-  return undefined;
-}
+/** What can be picked from words alone, with the words it takes. */
+const NAMED = Object.entries(MERCARI_CATEGORIES).flatMap(([top, second]) =>
+  second
+    .filter((name) => !/^others?$/i.test(name))
+    .map((name) => ({ top, name, need: words(name).filter((w) => !isPeople(w)) }))
+    .filter(({ need }) => need.length > 0),
+);
 
 /**
  * Mercari's category for what an item says it is. Its own words win: a listing copied from Mercari says
@@ -64,17 +62,12 @@ export function mercariCategoryFor(facts: Pick<ItemFacts, 'title' | 'category'>)
   // A name for several kinds of things only says which one it is when all of it is a category.
   const several = /,|\/|\band\b/.test(last);
   const everything = `${said} ${plain(facts.title)}`;
-  const group = groupFor(everything);
-  const fits = Object.entries(MERCARI_CATEGORIES)
-    .filter(([top]) => !SAID_SO[top] || SAID_SO[top].test(everything))
-    .flatMap(([top, second]) =>
-    second
-      .filter((name) => !/^others?$/i.test(name))
-      .filter((name) => {
-        const need = words(name).filter((w) => !isPeople(w));
-        return need.length > 0 && need.every((w) => have.has(w)) && (!(several || need.join() === stem('accessories')) || [...have].every((w) => isPeople(w) || need.includes(w)));
-      })
-      .map((name) => ({ top, name })),
+  const group = whoFor(everything);
+  const fits = NAMED.filter(
+    ({ top, need }) =>
+      (!SAID_SO[top] || SAID_SO[top].test(everything)) &&
+      need.every((w) => have.has(w)) &&
+      (!(several || need.join() === stem('accessories')) || [...have].every((w) => isPeople(w) || need.includes(w))),
   );
   const mine = group ? fits.filter((f) => f.top === group) : fits;
   return mine.length === 1 ? `${mine[0]!.top}${SEPARATOR}${mine[0]!.name}` : undefined;

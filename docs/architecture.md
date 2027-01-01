@@ -139,7 +139,8 @@ Before that, a failed post is safe to repeat. After that it never is, unless the
 
 **Answers.** `answering.ts` has the AI answer what marketplaces ask about every item ahead of time. `withAnswers` in `answers.ts` is the
 one place that puts its answers and a person's together, and `apart` takes them apart again when a form is saved. First counts what a
-person chose, then the item's own fields, then the AI, then word rules. Names in `check` hold the item back until a person agreed.
+person chose, then the item's own fields, then the AI, then word rules. Names in `check` hold the item back until a person agreed: what the item
+doesn't say itself (`proof.ts`), or answers from before its text changed (`answersNow`).
 
 **To fix** (`server/src/inventory/to-fix.ts`) shows what keeps items back: something missing, or a post that failed.
 

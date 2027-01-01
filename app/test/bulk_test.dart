@@ -26,6 +26,10 @@ void main() {
       'canList': true,
       'hold': 'none',
       'toList': items,
+      'ready': items,
+      'toFix': 0,
+      'toReview': 0,
+      'unchecked': 0,
       'alreadyUp': 0,
       'endedBefore': 0,
       'notForSale': 0,
@@ -69,7 +73,7 @@ void main() {
         );
       }
       ..on('POST /api/items/bulk/summary', summary())
-      ..on('POST /api/items/bulk/list', {'listings': 3, 'skipped': 1});
+      ..on('POST /api/items/bulk/list', {'listings': 3, 'toFix': 1, 'skipped': 1});
   });
 
   Finder card(int i) =>
@@ -108,13 +112,16 @@ void main() {
   });
 
   testWidgets('lists on the marketplaces that stay ticked', (t) async {
-    server.on('POST /api/items/bulk/summary', summary(onFacebook: {'toList': 1, 'alreadyUp': 1}));
+    server.on(
+      'POST /api/items/bulk/summary',
+      summary(onFacebook: {'toList': 1, 'ready': 0, 'toFix': 1, 'alreadyUp': 1}),
+    );
     await t.pumpApp(server);
     await select(t, [0, 1]);
     await t.tap(find.widgetWithText(FilledButton, 'List'));
     await t.pumpAndSettle();
-    expect(find.text('2 items'), findsOneWidget);
-    expect(find.text('1 item, 1 already up'), findsOneWidget);
+    expect(find.text('2 ready'), findsOneWidget);
+    expect(find.text('1\u00a0to\u00a0fix, 1\u00a0already\u00a0up'), findsOneWidget);
     await t.tap(find.text('eBay'));
     await t.pumpAndSettle();
     await t.tap(find.widgetWithText(FilledButton, 'List').last);
@@ -125,7 +132,7 @@ void main() {
       },
       'accountIds': [facebook],
     });
-    expect(find.text('3 listings in line. 1 left out.'), findsOneWidget);
+    expect(find.text('3 listings in line. 1 item to fix. 1 left out.'), findsOneWidget);
     expect(find.textContaining('selected'), findsNothing);
   });
 

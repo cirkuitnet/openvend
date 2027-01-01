@@ -2858,6 +2858,26 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "ready": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "toFix": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "toReview": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "unchecked": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
           "alreadyUp": {
             "type": "integer",
             "minimum": -9007199254740991,
@@ -2915,6 +2935,10 @@
           "canList",
           "hold",
           "toList",
+          "ready",
+          "toFix",
+          "toReview",
+          "unchecked",
           "alreadyUp",
           "endedBefore",
           "notForSale",
@@ -4300,6 +4324,11 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "toFix": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
           "skipped": {
             "type": "integer",
             "minimum": -9007199254740991,
@@ -4308,6 +4337,7 @@
         },
         "required": [
           "listings",
+          "toFix",
           "skipped"
         ]
       },
@@ -9053,7 +9083,7 @@
         "tags": [
           "bulk"
         ],
-        "description": "Put items in line on these accounts. They go up at the pace and in the hours of the account, never at once. What is up already, was up before, or may be up stays as it is.",
+        "description": "Put items in line on these accounts. They go up at the pace and in the hours of the account, never at once. What is up already, was up before, or may be up stays as it is. `listings`: how many go up. `toFix`: how many items wait under \"To fix\" first.",
         "requestBody": {
           "required": true,
           "content": {

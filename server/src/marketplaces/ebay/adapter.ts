@@ -19,7 +19,7 @@ import type { AiService } from '../../ai/service.js';
 import type { EbayConfig } from '../../config.js';
 import { type Database, json } from '../../db/index.js';
 import type { Account } from '../../db/schema.js';
-import { answersFor, saveAnswers, withAnswers } from '../../inventory/answers.js';
+import { aboutNow, answersFor, saveAnswers, withAnswers } from '../../inventory/answers.js';
 import { type PhotoStore, photoForListing } from '../../inventory/photos.js';
 import type { Sealer } from '../../lib/crypto.js';
 import type { ServerAdapter } from '../registry.js';
@@ -298,8 +298,8 @@ export class EbayAdapter implements ServerAdapter<EbayContext> {
     if (chosen.aiFilled || !(await this.filler.isOn())) return prepared;
     try {
       const filled = await this.filler.fill(facts, chosen, payload.photoIds, JOB_WAITS_MS);
-      const kept = await keepable(filled, payload.title, this.catalog);
-      await saveAnswers(this.deps.db, payload.itemId, 'ebay', kept);
+      const kept = await keepable(filled, facts, this.catalog);
+      await saveAnswers(this.deps.db, payload.itemId, 'ebay', { ...kept, askedAbout: await aboutNow(this.deps.db, payload.itemId, { id: payload.accountId, marketplace: 'ebay' }) });
       return { ...filled, details: { ...filled.details, check: kept.details.check } };
     } catch (err) {
       if (!(err instanceof AiError)) throw err;

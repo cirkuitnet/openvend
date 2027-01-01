@@ -5,7 +5,7 @@ import type { Account, Item, Job } from '../db/schema.js';
 import { ASKED_FOR, afterQuiet, pacingOf } from '../jobs/pacing.js';
 import { type JobQueue, MAY_BE_UP } from '../jobs/queue.js';
 import { type ItemFacts, type MarketplaceRegistry, isAnswered } from '../marketplaces/registry.js';
-import { apart, saveAnswers, withAnswers } from './answers.js';
+import { aboutNow, answersNow, apart, saveAnswers, withAnswers } from './answers.js';
 import { raiseAlert, resolveAlerts } from './alerts.js';
 import { type DetailsService, MAX_TRIES } from './details.js';
 import type { Matches } from './matches.js';
@@ -247,6 +247,13 @@ export interface ChoiceInput {
   details?: PostingDetails | null | undefined;
 }
 
+interface Which {
+  only?: readonly string[];
+  asIfOn?: boolean;
+  retried?: readonly string[];
+  fresh?: boolean;
+}
+
 /** Which items go up on which account, at what price, and when. */
 export class PostingService {
   constructor(
@@ -273,9 +280,9 @@ export class PostingService {
     account: Pick<Account, 'id' | 'marketplace' | 'settings'>,
     /**
      * `only`: just these items. `asIfOn`: how they would stand if they were all meant for this account.
-     * `fresh`: something goes up because of it, so nothing in it may be a few seconds old.
+     * `retried`: as if nothing had failed for these. `fresh`: something goes up because of it, so nothing in it may be a few seconds old.
      */
-    { only, asIfOn = false, fresh = false }: { only?: readonly string[]; asIfOn?: boolean; fresh?: boolean } = {},
+    { only, asIfOn = false, retried = [], fresh = false }: Which = {},
   ): Promise<RawBuilder<Choice & { chosen: boolean; offered: boolean; created_at: Date }>> {
     const [copying, undecided] = await Promise.all([this.details.copying(), this.matches.samePhoto({ fresh })]);
     const auto = this.settings(account).listFromOthers;
@@ -288,7 +295,7 @@ export class PostingService {
         -- Would go up here if someone agreed to list what is live elsewhere.
         NOT e.enabled AND m.item_id IS NULL AND elsewhere.item_id IS NOT NULL AND here.item_id IS NULL
           AND i.status = 'active' AND i.quantity > 0 AS offered,
-        i.price_cents AS "itemPriceCents", m.price_cents AS "ownPriceCents", m.title AS "ownTitle", m.description AS "ownDescription", m.details, a.details AS answers, m.post_error AS "postError", m.asked_at AS "askedAt",
+        i.price_cents AS "itemPriceCents", m.price_cents AS "ownPriceCents", m.title AS "ownTitle", m.description AS "ownDescription", m.details, ${answersNow(account.marketplace, this.registry.hasForm(account.marketplace))} AS answers, m.post_error AS "postError", m.asked_at AS "askedAt",
         CASE
           WHEN here.live THEN 'listed'
           WHEN NOT e.enabled THEN 'off'
@@ -297,12 +304,12 @@ export class PostingService {
           WHEN review.item_id IS NOT NULL OR i.id = ANY(${maybeTwice}::uuid[]) THEN 'in_review'
           -- Someone who wrote a description doesn't have to wait for the original.
           WHEN pending.item_id IS NOT NULL AND (m.item_id IS NULL OR COALESCE(m.description, i.description) = '') THEN 'copying'
-          WHEN m.post_error IS NOT NULL THEN 'failed'
+          WHEN m.post_error IS NOT NULL AND NOT i.id = ANY(${retried}::uuid[]) THEN 'failed'
           WHEN COALESCE(m.price_cents, i.price_cents) IS NULL THEN 'needs_price'
           -- The list it was imported from has only a small copy of its cover.
           WHEN photo.item_id IS NULL THEN CASE WHEN pending.item_id IS NOT NULL THEN 'copying' ELSE 'needs_photo' END
           WHEN char_length(COALESCE(m.title, i.title)) > ${titleMax}::integer THEN 'needs_title'
-          WHEN (m.item_id IS NULL OR m.needs_description) AND COALESCE(m.description, i.description) = '' THEN 'needs_description'
+          WHEN (m.item_id IS NULL OR m.needs_description OR (${asIfOn}::boolean AND NOT m.enabled)) AND COALESCE(m.description, i.description) = '' THEN 'needs_description'
           ELSE 'waiting'
         END AS state
       FROM item i
@@ -351,7 +358,7 @@ export class PostingService {
     const { rows } = await (await this.states(account, { only: [itemId] })).execute(this.db);
     let choice = rows[0];
     if (!choice) return null;
-    const missing = choice.state === 'waiting' ? ((await this.unanswered(account, [itemId])).get(itemId) ?? []) : [];
+    const missing = choice.state === 'waiting' ? ((await this.unanswered(account, { only: [itemId] })).get(itemId) ?? []) : [];
     if (missing.length) choice = { ...choice, state: 'needs_details' };
     const failure = choice.state === 'listed' ? undefined : (await this.failures(account)).get(itemId);
     return {
@@ -367,12 +374,15 @@ export class PostingService {
     };
   }
 
-  /** The questions of the marketplace that items in line leave open. Without `only`: all of them. */
-  async unanswered(account: Account, only?: readonly string[], fresh = false): Promise<Map<string, Question[]>> {
+  /** The questions of the marketplace that items in line leave open. The options are those of `states`. */
+  async unanswered(
+    account: Account,
+    which: Which = {},
+  ): Promise<Map<string, Question[]>> {
     const open = new Map<string, Question[]>();
     const { rows } = await sql<ItemFacts & { id: string; details: PostingDetails | null; answers: PostingDetails | null; asked: ListingField[] | null }>`
       SELECT i.id, COALESCE(s."ownTitle", i.title) AS title, i.brand, i.size, i.condition, i.category, s.details, s.answers, a.open AS asked
-      FROM (${await this.states(account, { only, fresh })}) s JOIN item i ON i.id = s."itemId"
+      FROM (${await this.states(account, which)}) s JOIN item i ON i.id = s."itemId"
       LEFT JOIN item_answers a ON a.item_id = i.id AND a.marketplace = ${account.marketplace}
       WHERE s.state = 'waiting'
     `.execute(this.db);
@@ -391,14 +401,15 @@ export class PostingService {
   /** Whether a marketplace's questions alone keep an item back there. */
   async asksAbout(itemId: string, accountId: string): Promise<boolean> {
     const account = await this.db.selectFrom('marketplace_account').selectAll().where('id', '=', accountId).executeTakeFirst();
-    return !!account && (await this.unanswered(account, [itemId])).has(itemId);
+    return !!account && (await this.unanswered(account, { only: [itemId] })).has(itemId);
   }
 
   /**
    * The posts that failed on an account and that nobody has settled yet, by item. One that may be up
    * counts whatever happened to the item since: switched off or sold, someone still has to look.
+   * `asIfOn`: also those of items that are switched off by now.
    */
-  async failures(account: Pick<Account, 'id' | 'marketplace'>, db: Database = this.db): Promise<Map<string, Failure>> {
+  async failures(account: Pick<Account, 'id' | 'marketplace'>, db: Database = this.db, asIfOn = false): Promise<Map<string, Failure>> {
     const { rows } = await sql<{ itemId: string; code: string | null; acted: boolean | null; needsDetails: boolean | null; accountUrl: string | null; wanted: boolean }>`
       SELECT m.item_id AS "itemId", j.code, j.acted, j.needs_details AS "needsDetails", j.account_url AS "accountUrl", m.enabled AND i.status = 'active' AS wanted
       FROM item_marketplace m
@@ -422,7 +433,7 @@ export class PostingService {
         const aboutItem = code === 'unsupported';
         // A worker says when it publishes. An API may have gone through although the answer got lost.
         const mayBeUp = d?.executor === 'server' ? !d.safeToRepost && !aboutItem : (acted ?? false);
-        return wanted || mayBeUp ? [[itemId, { aboutItem, mayBeUp, needsDetails: !!needsDetails, accountUrl }]] : [];
+        return wanted || mayBeUp || asIfOn ? [[itemId, { aboutItem, mayBeUp, needsDetails: !!needsDetails, accountUrl }]] : [];
       }),
     );
   }
@@ -522,10 +533,6 @@ export class PostingService {
     for (const c of choices) {
       // A form sends the AI's answers back with their marks. Those stay the AI's.
       const { own, ai } = c.details ? apart(c.details) : { own: c.details, ai: null };
-      if (ai) {
-        const account = await trx.selectFrom('marketplace_account').select('marketplace').where('id', '=', c.accountId).executeTakeFirst();
-        if (account) await saveAnswers(trx, itemId, account.marketplace, { details: ai });
-      }
       const row = {
         enabled: c.enabled,
         ...(c.priceCents !== undefined ? { price_cents: c.priceCents } : {}),
@@ -546,6 +553,9 @@ export class PostingService {
           }),
         )
         .execute();
+      if (!ai) continue;
+      const account = await trx.selectFrom('marketplace_account').select(['id', 'marketplace']).where('id', '=', c.accountId).executeTakeFirst();
+      if (account) await saveAnswers(trx, itemId, account.marketplace, { details: ai, askedAbout: await aboutNow(trx, itemId, account) });
     }
     if (choices.length && !opts.newItem) await this.edited(trx, itemId);
   }
@@ -694,7 +704,7 @@ export class PostingService {
     if (busy) return false;
     // "List now" goes first, then what someone chose, then the newest. Imported items wait for their photos.
     // So does the rest while covers from this account are on their way: one may show an item in line.
-    const unanswered = [...(await this.unanswered(account, undefined, true)).keys()];
+    const unanswered = [...(await this.unanswered(account, { fresh: true })).keys()];
     const { rows } = await sql<Choice>`
       SELECT * FROM (${await this.states(account, { fresh: true })}) s
       WHERE state = 'waiting' AND "itemId" <> ALL(${unanswered}::uuid[]) ${due ? sql`` : sql`AND "askedAt" IS NOT NULL`} AND NOT EXISTS (

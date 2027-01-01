@@ -48,7 +48,7 @@ class BulkClient {
     return models.SelectionSummary.fromJson(response.data as Map<String, Object?>);
   }
 
-  /// Put items in line on these accounts. They go up at the pace and in the hours of the account, never at once. What is up already, was up before, or may be up stays as it is.
+  /// Put items in line on these accounts. They go up at the pace and in the hours of the account, never at once. What is up already, was up before, or may be up stays as it is. `listings`: how many go up. `toFix`: how many items wait under "To fix" first.
   Future<models.BulkListResult> listItemsOn({
     Map<String, Object?> extra = const {},
     CancelToken? cancelToken,

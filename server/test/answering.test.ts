@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Services } from '../src/app.js';
 import { apart, withAnswers } from '../src/inventory/answers.js';
+import { isSureCategory, says } from '../src/inventory/proof.js';
 import { hashToken } from '../src/lib/crypto.js';
 import { FetchMock, type TestDb, createTestDb, json, testApp, testServices } from './helpers.js';
 
@@ -48,7 +49,7 @@ beforeEach(async () => {
 });
 
 async function add(title: string, fields: object = {}, picked = true): Promise<string> {
-  const { id } = await t.db.insertInto('item').values({ title, description: 'Worn once or twice.', price_cents: 2000, condition: 'Good', category: "Women's clothing & shoes", ...fields }).returning('id').executeTakeFirstOrThrow();
+  const { id } = await t.db.insertInto('item').values({ title, description: 'Worn once or twice.', price_cents: 2000, condition: 'Good', category: 'Clothing & shoes', ...fields }).returning('id').executeTakeFirstOrThrow();
   await t.db.insertInto('photo').values({ item_id: id, storage_key: title, issues: [] }).execute();
   if (picked) await t.db.insertInto('item_marketplace').values({ item_id: id, account_id: account, enabled: true }).execute();
   return id;
@@ -71,6 +72,36 @@ it('keeps what a person chose apart from what the AI said, and puts both togethe
   expect(apart(both).own).toEqual({ categoryId: 'a', categoryName: 'A', aspects: { Brand: [] } });
   expect(apart(ai)).toMatchObject({ own: { aspects: {} }, ai: { categoryId: 'a', suggested: ai.suggested } });
   expect(apart({ categoryId: 'b' })).toEqual({ own: { categoryId: 'b' }, ai: null });
+});
+
+it('takes only what an item plainly says about itself', () => {
+  const thing = (title: string, description = '', more: object = {}) => ({ title, description, brand: null, size: null, category: null, ...more });
+  const said: [string, string, string, string?][] = [
+    ['Brand', 'Nike', 'Nike running shoes'], ['Size', 'XL', 'Blue dress XL'], ['Size', '4', 'Blue dress size 4'], ['Size', 'M', 'Blue dress', 'Lovely, size M'],
+    ['Brand', 'Coach', 'Tote', 'Brand: Coach'], ['Material', 'Wool', 'Coat', 'Made of wool'], ['Department', 'Women', "Women's coat"], ['Vintage', 'Yes', 'Vintage coat'],
+  ];
+  for (const [field, value, title, text] of said) expect(says(thing(title, text), field, value), `${title} ${text}: ${value}`).toBe(true);
+  const unsaid: [string, string, string, string?][] = [
+    ['Brand', 'Nike', 'Running shoes, not Nike'], ['Brand', 'Coach', 'Tote, similar to Coach'], ['Brand', 'Coach', 'Coach style tote'], ['Brand', 'Apple', 'Phone case for Apple iPhone'],
+    ['Brand', 'Nike', 'Shoes', 'Runs smaller than my Nike ones'], ['Material', 'Leather', 'Faux leather bag'], ['Size', 'XL', 'Sweater, fits like XL'], ['Size', '4', 'Dress', 'Model wears size 4'],
+    ['Size', '10', 'Jeans', 'Fits size 10'], ['Size', 'Small', 'Dress', 'With a small hole'], ['Size', 'Large', 'Tote with large pockets'], ['Inseam', '32 in', 'Pants', 'Waist 32 in'], ['Vintage', 'Yes', 'Not vintage'],
+  ];
+  for (const [field, value, title, text] of unsaid) expect(says(thing(title, text), field, value), `${title} ${text}: ${value}`).toBe(false);
+  expect(says(thing('Bag', '', { attributes: { Brand: 'Express' } }), 'Brand', 'Express')).toBe(true);
+
+  const sure = (path: string, title: string, category: string | null = null, description = '') => isSureCategory(path, thing(title, description, { category }));
+  expect([sure('Women > Dresses', 'Blue dress', "Women's clothing & shoes"), sure('Kids > Girls dresses', "Girls' dress"), sure('Home > Bedding', 'Bedding set'), sure('Handmade > Jewelry', 'Handmade jewelry')]).toEqual([true, true, true, true]);
+  const unsure = [
+    sure('Women > Dresses', 'Blue dress'), sure('Men > Tops', "Women's top"), sure('Women > Tops', "Top for women and men's"), sure('Kids > Girls coats & jackets', "Boys' coat"), sure('Kids > Girls dresses', 'Dress', null, 'For a baby shower'),
+    sure('Kids > Girls other', "Girls' hat"), sure('Books > Other Books', 'Books'), sure('Other > Books', 'Books'), sure('Electronics > Home Audio', 'Bedding set'), sure('Electronics > Home Audio', "Women's home robe"),
+    sure('Handmade > Jewelry', "Pandora jewelry"), sure('Vintage & collectibles > Clothing', 'Clothing 2024'),
+  ];
+  expect(unsure).toEqual(unsure.map(() => false));
+  // Another marketplace may have settled what it is, or not.
+  const mug = thing('Starbucks tumbler');
+  expect([undefined, true, false].map((e) => isSureCategory('Home > Kitchen', mug, e))).toEqual([false, true, false]);
+  expect(isSureCategory('Women > Underwear', thing("Women's bodysuit"), false)).toBe(false);
+  expect(isSureCategory('Men > Shoes', thing('Sneakers 9c'), true)).toBe(false);
 });
 
 describe('a marketplace with a known form', () => {
@@ -118,6 +149,23 @@ describe('a marketplace with a known form', () => {
     expect(await groups()).toEqual({});
     expect(await call('GET', `/items/${id}`)).toMatchObject({ size: 'Medium-ish', marketplaces: [{ state: 'waiting', details: { aspects: { Size: ['M (8-10)'] } } }] });
     s.registry.learn('mercari', { categoryId: 'Women > Dresses', field: 'Size', options: ['x'] }, new Date(0));
+  });
+
+  it('leaves what the item says itself to nobody', async () => {
+    reply = (text) =>
+      text.includes('Categories:')
+        ? { id: text.includes('mug') ? 'Home > Other' : 'Women > Dresses' }
+        : { answers: [{ field: 'Size', values: ['XL'], from: 'text' }, { field: 'Brand', values: ['Zara'], from: 'photo' }], weightOz: null };
+    const sure = await add("Women's Zara dress, XL");
+    const [men, mug] = [await add("Men's Zara robe, XL"), await add('Zara mug, XL')];
+    await add('Blue dress XL');
+    await s.answering.run();
+    expect(await groups()).toEqual({ 'check:mercari:category:Women > Dresses': 2, 'check:mercari:category:Home > Other': 1, 'check:brand': 1 });
+    const on = async (id: string) => (await call('GET', `/items/${id}`)).marketplaces[0].state;
+    expect([await on(sure), await on(men), await on(mug)]).toEqual(['waiting', 'needs_details', 'needs_details']);
+    // It says something else now, and the AI hasn't looked yet.
+    await t.db.updateTable('item').set({ title: "Women's Mango dress, XXS" }).where('id', '=', sure).execute();
+    expect(await on(sure)).toBe('needs_details');
   });
 
   it('asks nothing twice, and again once the item says something else', async () => {

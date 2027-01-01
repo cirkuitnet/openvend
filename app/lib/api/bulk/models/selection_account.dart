@@ -10,6 +10,10 @@ class SelectionAccount {
     required this.canList,
     required this.hold,
     required this.toList,
+    required this.ready,
+    required this.toFix,
+    required this.toReview,
+    required this.unchecked,
     required this.alreadyUp,
     required this.endedBefore,
     required this.notForSale,
@@ -34,6 +38,10 @@ class SelectionAccount {
       canList: json["canList"] as bool,
       hold: PostingHold.fromJson(json["hold"]),
       toList: json["toList"] as int,
+      ready: json["ready"] as int,
+      toFix: json["toFix"] as int,
+      toReview: json["toReview"] as int,
+      unchecked: json["unchecked"] as int,
       alreadyUp: json["alreadyUp"] as int,
       endedBefore: json["endedBefore"] as int,
       notForSale: json["notForSale"] as int,
@@ -63,6 +71,14 @@ class SelectionAccount {
 
   final int toList;
 
+  final int ready;
+
+  final int toFix;
+
+  final int toReview;
+
+  final int unchecked;
+
   final int alreadyUp;
 
   final int endedBefore;
@@ -90,6 +106,10 @@ class SelectionAccount {
     "canList",
     "hold",
     "toList",
+    "ready",
+    "toFix",
+    "toReview",
+    "unchecked",
     "alreadyUp",
     "endedBefore",
     "notForSale",
@@ -113,6 +133,10 @@ class SelectionAccount {
     "canList": this.canList,
     "hold": this.hold.toJson(),
     "toList": this.toList,
+    "ready": this.ready,
+    "toFix": this.toFix,
+    "toReview": this.toReview,
+    "unchecked": this.unchecked,
     "alreadyUp": this.alreadyUp,
     "endedBefore": this.endedBefore,
     "notForSale": this.notForSale,

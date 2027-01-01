@@ -4,8 +4,9 @@ import { photoForModel } from '../../ai/photo.js';
 import { type AiService, DRAFT_PHOTOS, type FormAnswer } from '../../ai/service.js';
 import type { Database } from '../../db/index.js';
 import type { PhotoStore } from '../../inventory/photos.js';
+import { type Said, says } from '../../inventory/proof.js';
 import type { CategoryForm, EbayAspect, EbayCatalog } from './catalog.js';
-import { type ItemFacts, NO_CONDITION, type PreparedListing, named, plain, prepareListing } from './listing.js';
+import { type ItemFacts, NO_CONDITION, type PreparedListing, prepareListing } from './listing.js';
 
 /** Someone is looking at a spinner, and Cloudflare cuts a request off after 100 seconds. */
 export const PERSON_WAITS_MS = 90_000;
@@ -17,7 +18,7 @@ const NAME = 'eBay';
  * A model reads these wrong, or makes them up, and buyers return items over them. So they only count
  * when the item's own text says the same.
  */
-const PROOF = /brand|model|\bsize\b|\b(mpn|upc|ean|isbn)\b|number|year|\bage\b|antique|vintage|original|signed|autograph|authentic|certif|country|region of|era\b|edition|material|fabric|dimension|length|width|height|diameter|weight|capacity|volume|tested|compatible/i;
+const PROOF = /brand|model|\bsize\b|\b(mpn|upc|ean|isbn)\b|number|year|\bage\b|antique|vintage|original|signed|autograph|authentic|certif|country|region of|era\b|edition|material|fabric|dimension|length|width|height|diameter|weight|capacity|volume|tested|compatible|publisher|author|artist|manufacturer|designer/i;
 /** "Regular" or "Plus" is a kind of size, and nearly always plain. */
 const NO_PROOF = /^size type$/i;
 
@@ -104,13 +105,12 @@ export class EbayFiller {
     const aspects = { ...prepared.details.aspects };
     const open = prepared.form.aspects.filter((a) => !aspects[a.name] && (a.required || !start.aspects?.[a.name]));
     const { answers, weightOz } = await this.ai.fillForm(NAME, item, images, open, signal);
-    const text = [facts.title, facts.description, facts.brand, facts.size, facts.category, ...Object.values(attributes ?? {})].filter(Boolean).join('\n');
     const check = new Set(prepared.details.check);
     for (const aspect of open) {
       const answer = answers.find((a) => a.field === aspect.name);
       const values = answer ? valuesOf(aspect, answer) : [];
       if (values.length) {
-        const sure = isSure(aspect, answer!, values, facts, text);
+        const sure = isSure(aspect, answer!, values, facts);
         if (!sure && !aspect.required) continue;
         if (!sure) check.add(aspect.name);
         aspects[aspect.name] = values;
@@ -163,30 +163,11 @@ function valuesOf(aspect: EbayAspect, { values }: FormAnswer): string[] {
 }
 
 /** Whether an answer may go up without a person having seen it. */
-function isSure(aspect: EbayAspect, answer: FormAnswer, values: string[], facts: ItemFacts, text: string): boolean {
-  if (!PROOF.test(aspect.name) || NO_PROOF.test(aspect.name)) return answer.from !== 'guess' || values.every((v) => says(text, aspect, v));
+function isSure(aspect: EbayAspect, answer: FormAnswer, values: string[], facts: Said): boolean {
+  if (!PROOF.test(aspect.name) || NO_PROOF.test(aspect.name)) return answer.from !== 'guess' || values.every((v) => says(facts, aspect.name, v));
   // Nobody writes that a thing isn't signed or vintage.
-  if (values.every((v) => /^no$/i.test(v))) return answer.from !== 'guess' && !says(text, aspect, 'Yes');
+  if (values.every((v) => /^no$/i.test(v))) return answer.from !== 'guess' && !says(facts, aspect.name, 'Yes');
   // A brand that isn't there can only be seen.
   if (values.every((v) => v === 'Unbranded')) return answer.from !== 'guess' && !facts.brand?.trim();
-  return values.every((v) => says(text, aspect, v));
+  return values.every((v) => says(facts, aspect.name, v));
 }
-
-/** Whether the item's own text gives this answer. */
-function says(text: string, aspect: EbayAspect, value: string): boolean {
-  const words = plain(text);
-  if (/^yes$/i.test(value)) {
-    // "Vintage: Yes" goes by the word vintage, but not by "not vintage".
-    const name = plain(aspect.name).trim();
-    return words.includes(` ${name} `) && !new RegExp(`\\b(not|no|non|never|isn t|without|un)( \\S+){0,2} ${escape(name)}\\b`).test(words);
-  }
-  const said = plain(value).trim();
-  if (!said || !words.includes(` ${said} `)) return false;
-  // "10" and "M" are in many texts that say nothing about a size, unlike "XL". A year stands on its own.
-  const vague = (said.length <= 2 && !/^x[sl]$/.test(said)) || /^[\d.\s]+$/.test(said);
-  if (!vague || (/year/i.test(aspect.name) && /^(1[89]|20)\d\d$/.test(said))) return named({ ...aspect, values: [value] }, text) !== undefined;
-  const about = plain(aspect.name).trim().split(' ').filter((w) => w.length > 3);
-  return about.some((w) => words.includes(` ${w} ${said} `) || words.includes(` ${w} is ${said} `));
-}
-
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

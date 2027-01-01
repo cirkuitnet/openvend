@@ -21,6 +21,14 @@ const SummaryDto = z
           hold: PostingHoldDto,
           /** Items that List puts in line, or leaves there. */
           toList: count(),
+          /** Of those: nothing is missing. */
+          ready: count(),
+          /** Of those: they wait under "To fix" until someone settles something. */
+          toFix: count(),
+          /** Of those: they wait under Review. */
+          toReview: count(),
+          /** Of those: not known yet. */
+          unchecked: count(),
           alreadyUp: count(),
           /** Was live there and ended. List leaves those alone. */
           endedBefore: count(),
@@ -86,9 +94,9 @@ export const bulkRoutes =
           tags: ['bulk'],
           description:
             'Put items in line on these accounts. They go up at the pace and in the hours of the account, never at once. ' +
-            'What is up already, was up before, or may be up stays as it is.',
+            'What is up already, was up before, or may be up stays as it is. `listings`: how many go up. `toFix`: how many items wait under "To fix" first.',
           body: z.object({ selection: ItemSelection, accountIds: z.array(z.uuid()).min(1).max(100) }),
-          response: { 200: z.object({ listings: count(), skipped: count() }).meta({ id: 'BulkListResult' }) },
+          response: { 200: z.object({ listings: count(), toFix: count(), skipped: count() }).meta({ id: 'BulkListResult' }) },
         },
       },
       async (req) => bulk.list(await bulk.resolve(req.body.selection), [...new Set(req.body.accountIds)]),

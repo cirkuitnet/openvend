@@ -314,11 +314,11 @@ describe('never a second listing', () => {
     await fail(id, { acted: true });
     const listAll = () => call('POST', '/items/bulk/list', { selection: { query: {} }, accountIds: [facebook] });
     await t.db.deleteFrom('photo').execute();
-    expect(await listAll()).toEqual({ listings: 0, skipped: 1 });
+    expect(await listAll()).toEqual({ listings: 0, toFix: 0, skipped: 1 });
     await call('PATCH', `/items/${item}`, { marketplaces: [{ accountId: facebook, enabled: false }] });
     expect(await toFix()).toMatchObject([{ id: item, fixes: [{ kind: 'may_be_up' }] }]);
     expect((await call('GET', `/items/${item}`)).marketplaces[0]).toMatchObject({ state: 'off', mayBeUp: true });
-    expect(await listAll()).toEqual({ listings: 0, skipped: 1 });
+    expect(await listAll()).toEqual({ listings: 0, toFix: 0, skipped: 1 });
     expect(await posting()).toMatchObject({ hold: 'check' });
     await call('POST', `/items/${item}/settle`, { accountId: facebook, isUp: false });
     expect(await toFix()).toEqual([]);

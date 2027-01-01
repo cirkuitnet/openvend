@@ -115,7 +115,13 @@ describe('List', () => {
       { accountId: facebook, canList: true, hold: 'none', toList: 3, alreadyUp: 1, endedBefore: 0, notForSale: 1, mayBeUp: 0 },
     ]);
 
-    expect(await bulk('list', selection, { accountIds: [facebook] })).toEqual({ listings: 3, skipped: 2 });
+    // eBay's questions depend on the category, so those are known only once the item was looked at.
+    expect(accounts).toMatchObject([
+      { ready: 0, toFix: 0, toReview: 0, unchecked: 3 },
+      { ready: 2, toFix: 1, toReview: 0, unchecked: 0 },
+    ]);
+
+    expect(await bulk('list', selection, { accountIds: [facebook] })).toEqual({ listings: 2, toFix: 1, skipped: 2 });
     expect((await on(fresh, facebook)).state).toBe('waiting');
     expect((await on(bare, facebook)).state).toBe('needs_details');
     // The one that wasn't ticked, and what was left out, stay as they were.
@@ -130,6 +136,7 @@ describe('List', () => {
     const [bare, other, byHand] = [await add('Mug', { description: '' }), await add('Cup', { description: '' }), await add('Pot', { description: '' })];
     const choose = (id: string, enabled: boolean) => call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: facebook, enabled }] });
     await choose(byHand, true);
+    expect((await bulk('summary', { query: {} })).accounts[1]).toMatchObject({ ready: 1, toFix: 2 });
     await bulk('list', { query: {} }, { accountIds: [facebook] });
     const state = async (id: string) => (await on(id, facebook)).state;
     expect(await state(bare)).toBe('needs_description');
@@ -173,12 +180,23 @@ describe('List', () => {
     expect((await on(half, facebook)).state).toBe('failed');
   });
 
+  it('counts what a failed one still lacks, and leaves what was turned down', async () => {
+    const [bare, refused] = [await add('Bare', { condition: null }), await add('Refused')];
+    for (const [item, code] of [[bare, 'error'], [refused, 'unsupported']] as const) {
+      await t.db.updateTable('item_marketplace').set({ post_error: 'No' }).where('item_id', '=', item).where('account_id', '=', facebook).execute();
+      await t.db.insertInto('job').values({ type: 'post_listing', executor: 'worker', marketplace: 'facebook', account_id: facebook, item_id: item, status: 'failed', payload: '{}', error: JSON.stringify({ code, message: 'No', acted: false }) }).execute();
+    }
+    expect((await bulk('summary', { query: {} })).accounts[1]).toMatchObject({ toList: 2, ready: 0, toFix: 2 });
+    expect(await bulk('list', { query: {} }, { accountIds: [facebook] })).toEqual({ listings: 0, toFix: 2, skipped: 0 });
+    expect([(await on(bare, facebook)).state, (await on(refused, facebook)).state]).toEqual(['needs_details', 'failed']);
+  });
+
   it('does nothing where listing is off or the account is not connected', async () => {
     const id = await add('Hat');
     await call('PATCH', `/accounts/${ebay}`, { settings: { listItems: false } });
     await t.db.updateTable('marketplace_account').set({ status: 'needs_auth' }).where('id', '=', facebook).execute();
     expect((await bulk('summary', { ids: [id] })).accounts).toMatchObject([{ hold: 'off' }, { canList: false }]);
-    expect(await bulk('list', { ids: [id] }, { accountIds: [ebay, facebook] })).toEqual({ listings: 0, skipped: 2 });
+    expect(await bulk('list', { ids: [id] }, { accountIds: [ebay, facebook] })).toEqual({ listings: 0, toFix: 0, skipped: 2 });
     expect((await on(id, ebay)).enabled).toBe(false);
   });
 });

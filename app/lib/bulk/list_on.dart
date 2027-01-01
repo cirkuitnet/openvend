@@ -8,6 +8,7 @@ import '../core/format.dart';
 import '../core/marketplaces.dart';
 import '../theme.dart';
 import '../widgets/buttons.dart';
+import '../widgets/info_tip.dart';
 import '../widgets/round_tick.dart';
 import '../widgets/states.dart';
 import 'selection.dart';
@@ -25,7 +26,11 @@ Future<void> showListOn(BuildContext context) => showModalBottomSheet<void>(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
-            child: Text('List on', style: sheet.text.headlineSmall),
+            child: TipTitle(
+              'List on',
+              'OpenVend puts ready items in line. Items to fix wait under To fix. Those not checked yet are checked first.',
+              style: sheet.text.headlineSmall,
+            ),
           ),
           const Divider(),
           Flexible(child: ListOn(onDone: () => Navigator.pop(sheet))),
@@ -53,6 +58,7 @@ class _ListOnState extends ConsumerState<ListOn> {
     // This is gone once the selection is.
     final container = ProviderScope.containerOf(context);
     final messenger = ScaffoldMessenger.of(context);
+    final query = container.read(itemsQueryProvider.notifier);
     final done = await container
         .read(apiProvider)
         .bulk
@@ -70,11 +76,14 @@ class _ListOnState extends ConsumerState<ListOn> {
         SnackBar(
           content: Text(
             [
-              '${plural(done.listings, 'listing')} in line.',
+              if (done.listings > 0 || done.toFix == 0) '${plural(done.listings, 'listing')} in line.',
+              if (done.toFix > 0) '${plural(done.toFix, 'item')} to fix.',
               if (done.skipped > 0) '${count(done.skipped)} left out.',
             ].join(' '),
           ),
           persist: false,
+          duration: Duration(seconds: done.toFix > 0 ? 10 : 4),
+          action: done.toFix > 0 ? SnackBarAction(label: 'Fix', onPressed: query.showToFix) : null,
         ),
       );
   }
@@ -156,13 +165,16 @@ class _AccountRow extends ConsumerWidget {
       label: a.label,
     );
     final hold = holdReason(a.hold, markets[a.marketplace]);
-    final counts = [
-      if (a.toList > 0) plural(a.toList, 'item'),
+    final others = [
+      if (a.toFix > 0) '${count(a.toFix)} to fix',
+      if (a.toReview > 0) '${count(a.toReview)} to review',
+      if (a.unchecked > 0) '${count(a.unchecked)} not checked yet',
       if (a.alreadyUp > 0) '${count(a.alreadyUp)} already up',
       if (a.endedBefore > 0) '${count(a.endedBefore)} listed before',
       if (a.notForSale > 0) '${count(a.notForSale)} not for sale',
-      if (a.mayBeUp > 0) '${count(a.mayBeUp)} to check',
-    ].join(', ');
+      if (a.mayBeUp > 0) '${count(a.mayBeUp)} may be up',
+      // Lines break between the counts, not within.
+    ].map((text) => text.replaceAll(' ', '\u00a0')).join(', ');
     final quiet = context.text.bodyMedium?.copyWith(color: context.colors.onSurfaceVariant);
     return Semantics(
       container: true,
@@ -184,20 +196,10 @@ class _AccountRow extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      spacing: 12,
-                      children: [
-                        // The counts wrap before a long name does.
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 150),
-                          child: Text(name, style: context.text.bodyLarge?.copyWith(fontWeight: FontWeight.w600)),
-                        ),
-                        Expanded(
-                          child: Text(counts, style: quiet, textAlign: TextAlign.end),
-                        ),
-                      ],
-                    ),
-                    if (hold != null) Text(hold, style: context.text.bodySmall),
+                    Text(name, style: context.text.bodyLarge?.copyWith(fontWeight: FontWeight.w600)),
+                    if (hold != null) Text(hold, style: context.text.bodyMedium),
+                    if (a.ready > 0) Text('${count(a.ready)} ready', style: context.text.bodyMedium),
+                    if (others.isNotEmpty) Text(others, style: quiet),
                   ],
                 ),
               ),

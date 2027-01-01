@@ -1,3 +1,4 @@
+import { keepable } from '../src/marketplaces/ebay/answerer.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -244,7 +245,7 @@ describe('with a connected AI', () => {
     expect(await isGuess('Fits in an L shaped box')).toBe(true);
     expect(await isGuess('Lovely, size L')).toBe(false);
     size = 'XL';
-    expect(await isGuess('Sweater vest XL')).toBe(false);
+    expect(await isGuess('Sweater vest, size XL')).toBe(false);
     expect(await isGuess('Sweater vest')).toBe(true);
   });
 
@@ -265,6 +266,22 @@ describe('with a connected AI', () => {
     await connectAi(({ text }) => (text.includes('Categories:') ? { id: '63862' } : { answers: [], weightOz: null }));
     const form = await call('POST', '/marketplaces/ebay/fill', { title: 'Coat' });
     expect(form.details).toMatchObject({ categoryId: '63862', categoryName: 'Coats', suggested: expect.arrayContaining(['category']) });
+  });
+
+  it('lets a category stand when its own pick is also the first idea of eBay', async () => {
+    const ideas = (...ids: string[]) =>
+      mock.on((r) => r.url.pathname.endsWith('/get_category_suggestions'), () => json({ categorySuggestions: ids.map((id) => ({ category: { categoryId: id, categoryName: `C${id}` } })) }));
+    await connectAi(({ text }) => (text.includes('Categories:') ? { id: '63862' } : { answers: [{ field: 'Size Type', values: ['Plus'], from: 'text' }], weightOz: null }));
+    const facts = { title: 'Coat Plus', description: '', brand: null, size: null, condition: 'Good', category: null };
+    const check = async () => {
+      const catalog = s.ebay!.catalog;
+      return (await keepable(await s.ebay!.filler.fill(facts, {}, []), facts, catalog)).details.check ?? [];
+    };
+    ideas('63862', '1');
+    expect(await check()).not.toContain('category');
+    expect(await check()).not.toContain('Size Type');
+    ideas('1', '63862');
+    expect(await check()).toContain('category');
   });
 
   it('goes on without the AI when it is off, and says so to someone who asks for it', async () => {

@@ -1,4 +1,5 @@
 import type { ListingField, PostingDetails } from '@openvend/contract';
+import { type RawBuilder, sql } from 'kysely';
 import { type Database, json } from '../db/index.js';
 
 const without = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
@@ -55,6 +56,36 @@ export function apart(details: PostingDetails): { own: PostingDetails; ai: Posti
     }),
   };
 }
+
+/**
+ * What a marketplace's questions are about, as a short text that changes with it: of an item `i` with what someone
+ * chose for it, `m`. Brand and size aren't part of it, as those are answers themselves.
+ */
+export const aboutItem = (marketplace: string): RawBuilder<string> => sql`
+  md5(jsonb_build_array(COALESCE(m.title, i.title), COALESCE(m.description, i.description), i.category, i.condition, (
+    SELECT jsonb_agg(l.data->'extra'->'attributes' ORDER BY l.created_at) FROM listing l
+    WHERE l.item_id = i.id AND l.link_state = 'linked' AND l.marketplace <> ${marketplace} AND l.data->'extra' ? 'attributes'
+  ))::text)`;
+
+/** For answers that come with the item as it is now. */
+export async function aboutNow(db: Database, itemId: string, account: { id: string; marketplace: string }): Promise<string | null> {
+  const { rows } = await sql<{ about: string }>`
+    SELECT ${aboutItem(account.marketplace)} AS about
+    FROM item i LEFT JOIN item_marketplace m ON m.item_id = i.id AND m.account_id = ${account.id} WHERE i.id = ${itemId}
+  `.execute(db);
+  return rows[0]?.about ?? null;
+}
+
+/**
+ * The answers in `a`, as they count now. Once the item says something else, what it needed waits for a person,
+ * or for the AI to look again.
+ */
+export const answersNow = (marketplace: string, hasForm: boolean): RawBuilder<PostingDetails | null> => sql`
+  CASE WHEN a.item_id IS NULL OR a.asked_about = ${aboutItem(marketplace)} THEN a.details
+  ELSE a.details || jsonb_build_object('check', (
+    SELECT COALESCE(jsonb_agg(name), '[]') FROM jsonb_array_elements_text(COALESCE(a.details->'suggested', '[]')) name
+    WHERE ${hasForm}::boolean OR a.details->'check' ? name OR a.open @> jsonb_build_array(jsonb_build_object('id', name))
+  )) END`;
 
 export interface Answered {
   details: PostingDetails;

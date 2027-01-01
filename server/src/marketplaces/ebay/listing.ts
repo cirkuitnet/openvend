@@ -1,4 +1,5 @@
 import type { PostingDetails } from '@openvend/contract';
+import { plain } from '../../inventory/proof.js';
 import { z } from 'zod';
 import type { Account } from '../../db/schema.js';
 import { sha256Hex } from '../../lib/crypto.js';
@@ -60,18 +61,6 @@ function conditionFor(text: string | null | undefined, form: CategoryForm): stri
   if (same) return same.id;
   const ids = CONDITIONS.find(([re]) => re.test(said))?.[1] ?? [];
   return ids.find((id) => form.conditions.some((c) => c.id === id));
-}
-
-/** Lower case, words only, and "Women's" is "women". */
-export function plain(text: string): string {
-  const words = text
-    .toLowerCase()
-    .replace(/['’]s\b/g, '')
-    .replace(/[^\p{L}\p{N}.]+/gu, ' ')
-    .trim()
-    .replace(/\b(womens|ladies)\b/g, 'women')
-    .replace(/\bmens\b/g, 'men');
-  return ` ${words} `;
 }
 
 /** The one value of an aspect that a text names. Undefined when it names none, or several. */

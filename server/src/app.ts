@@ -133,6 +133,7 @@ export function createServices(
   // Facebook has so few categories that the item's own words do.
   const answerers = new Map<string, Answerer>([[mercariDescriptor.id, formAnswerer(ai, registry, photos, mercariDescriptor.id)]]);
   if (ebay) answerers.set(ebayDescriptor.id, ebayAnswerer(ebay.filler, ebay.catalog));
+  const answering = new AnswerService(db, ai, registry, answerers);
   const signIns = new SignInHub(db, jobs);
   const sales = new Sales(db);
   return {
@@ -151,8 +152,8 @@ export function createServices(
     duplicates,
     matches,
     secondLook: new SecondLook(db, ai, matches, photos),
-    answering: new AnswerService(db, ai, registry, answerers),
-    bulk: new BulkService(db, registry, inventory, posting, renew),
+    answering,
+    bulk: new BulkService(db, registry, inventory, posting, renew, answering),
     toFix: new ToFix(db, registry, posting, matches, renew),
     sales,
     ebay,

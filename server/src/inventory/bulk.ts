@@ -3,7 +3,8 @@ import { z } from 'zod';
 import type { Database } from '../db/index.js';
 import type { Account } from '../db/schema.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
-import type { ChoiceState, PostingHold, PostingService } from './posting.js';
+import type { AnswerService } from './answering.js';
+import type { ChoiceState, Failure, PostingHold, PostingService } from './posting.js';
 import { ItemQuery, matching } from './search.js';
 import { type InventoryService, LIVE } from './service.js';
 import type { RenewService } from './renew.js';
@@ -32,6 +33,14 @@ export interface AccountSummary {
   hold: PostingHold;
   /** Items that List puts in line, or leaves there. */
   toList: number;
+  /** Of those: nothing is missing. */
+  ready: number;
+  /** Of those: they wait under "To fix" until someone settles something. */
+  toFix: number;
+  /** Of those: someone has to say under Review whether it is up already. */
+  toReview: number;
+  /** Of those: nobody knows yet, as their text or answers are still to come. */
+  unchecked: number;
   alreadyUp: number;
   /** Was live there and ended. OpenVend doesn't put those back. */
   endedBefore: number;
@@ -66,6 +75,9 @@ const IN_LINE: readonly ChoiceState[] = [
   'failed',
 ];
 
+/** Trying again changes nothing until someone changes the item. The others failed for another reason, and List tries them again. */
+const aboutItem = (failure?: Failure) => !!(failure?.aboutItem || failure?.needsDetails);
+
 /** One action on many items, in one request. */
 export class BulkService {
   constructor(
@@ -74,6 +86,7 @@ export class BulkService {
     private readonly inventory: InventoryService,
     private readonly posting: PostingService,
     private readonly renewals: RenewService,
+    private readonly answering: Pick<AnswerService, 'answers'>,
   ) {}
 
   /** The ids of the selected items that still exist. */
@@ -99,11 +112,11 @@ export class BulkService {
   }
 
   /** What each account would get or lose, and the tags in use. Changes nothing. */
-  async summary(ids: string[]) {
+  async summary(ids: string[], look = true) {
     const accounts = await this.db.selectFrom('marketplace_account').selectAll().orderBy('created_at').execute();
     return {
       items: ids.length,
-      accounts: await Promise.all(accounts.map((a) => this.summaryOf(a, ids))),
+      accounts: await Promise.all(accounts.map((a) => this.summaryOf(a, ids, look))),
       tags: await this.db
         .selectFrom('item_tag')
         .innerJoin('tag', 'tag.id', 'item_tag.tag_id')
@@ -115,7 +128,7 @@ export class BulkService {
     };
   }
 
-  private async summaryOf(account: Account, ids: string[]): Promise<AccountSummary> {
+  private async summaryOf(account: Account, ids: string[], look: boolean): Promise<AccountSummary> {
     const [targets, called, listings, canEnd, canPost, hold, renewals] = await Promise.all([
       this.targets(account, ids),
       this.inLine(account, ids),
@@ -133,11 +146,16 @@ export class BulkService {
       this.posting.hold(account),
       this.renewals.summary(account, ids),
     ]);
+    const { unchecked, toFix, toReview } = look ? await this.look(account, targets) : { unchecked: 0, toFix: [], toReview: 0 };
     return {
       account,
       canList: canPost && account.status === 'connected',
       hold,
       toList: targets.ids.length,
+      ready: targets.ids.length - toFix.length - toReview - unchecked,
+      toFix: toFix.length,
+      toReview,
+      unchecked,
       alreadyUp: targets.count('listed'),
       endedBefore: targets.count('was_listed'),
       notForSale: targets.count('not_for_sale'),
@@ -156,15 +174,39 @@ export class BulkService {
     const { rows } = await sql<{ itemId: string; state: ChoiceState }>`
       SELECT "itemId", state FROM (${await this.posting.states(account, { only: ids, asIfOn: true })}) s
     `.execute(this.db);
-    const failures = await this.posting.failures(account);
+    const failures = await this.posting.failures(account, this.db, true);
     const meant = rows.filter((r) => IN_LINE.includes(r.state));
     const free = meant.filter((r) => !failures.get(r.itemId)?.mayBeUp);
     return {
       ids: free.map((r) => r.itemId),
-      failed: free.filter((r) => r.state === 'failed').map((r) => r.itemId),
+      failed: free.filter((r) => r.state === 'failed' && !aboutItem(failures.get(r.itemId))).map((r) => r.itemId),
       mayBeUp: meant.length - free.length,
       count: (state: ChoiceState) => rows.filter((r) => r.state === state).length,
     };
+  }
+
+  /** What keeps items back on an account once List has put them in line there. The rest is ready to go up. */
+  private async look(account: Account, { ids, failed }: { ids: string[]; failed: string[] }): Promise<{ unchecked: number; toFix: string[]; toReview: number }> {
+    const which = { only: ids, asIfOn: true, retried: failed };
+    const [states, questions, answers] = await Promise.all([
+      this.posting.states(account, which),
+      this.posting.unanswered(account, which),
+      this.answering.answers(account.marketplace),
+    ]);
+    const { rows } = await sql<{ itemId: string; state: ChoiceState; answered: boolean }>`
+      SELECT "itemId", state, answers IS NOT NULL AS answered FROM (${states}) s
+    `.execute(this.db);
+    const toFix: string[] = [];
+    let [unchecked, toReview] = [0, 0];
+    for (const { itemId, state, answered } of rows) {
+      if (state === 'copying') unchecked++;
+      else if (state === 'in_review') toReview++;
+      else if (state !== 'waiting') toFix.push(itemId);
+      // Without a form, its questions are only known once the item has been looked at.
+      else if (!answered && (this.registry.hasForm(account.marketplace) ? answers && questions.has(itemId) : true)) unchecked++;
+      else if (questions.has(itemId)) toFix.push(itemId);
+    }
+    return { unchecked, toFix, toReview };
   }
 
   /** The items that are meant to go up on an account and aren't yet. */
@@ -177,28 +219,35 @@ export class BulkService {
     return rows.filter((r) => !failures.get(r.itemId)?.mayBeUp).map((r) => r.itemId);
   }
 
-  /** Put items in line on these accounts. They go up at the usual pace, in the usual hours. */
-  async list(ids: string[], accountIds: string[]): Promise<{ listings: number; skipped: number }> {
+  /**
+   * Put items in line on these accounts. They go up at the usual pace, in the usual hours. `toFix`: how many items
+   * wait for someone first, on any of them. `listings` are the others.
+   */
+  async list(ids: string[], accountIds: string[]): Promise<{ listings: number; toFix: number; skipped: number }> {
     const accounts = await this.db
       .selectFrom('marketplace_account')
       .selectAll()
       .where('id', '=', sql<string>`ANY(${accountIds}::uuid[])`)
       .execute();
-    let listings = 0;
+    const toFix = new Set<string>();
+    let [listings, all] = [0, 0];
     for (const account of accounts) {
       if (account.status !== 'connected' || !(await this.posting.canList(account)) || (await this.posting.hold(account)) === 'off') continue;
       const targets = await this.targets(account, ids);
+      const waits = (await this.look(account, targets)).toFix;
+      for (const id of waits) toFix.add(id);
       await this.posting.switchAll(this.db, targets.ids, account.id, true);
       // Only those: another may fail right now, and then someone has to know.
       await this.posting.forgetFailures(targets.failed, account.id);
-      listings += targets.ids.length;
+      listings += targets.ids.length - waits.length;
+      all += targets.ids.length;
     }
-    return { listings, skipped: ids.length * accountIds.length - listings };
+    return { listings, toFix: toFix.size, skipped: ids.length * accountIds.length - all };
   }
 
   /** End the live listings where OpenVend can, and take what is still in line out of it. */
   async takeDown(ids: string[]): Promise<{ listings: number; calledOff: number; skipped: number }> {
-    const { accounts } = await this.summary(ids);
+    const { accounts } = await this.summary(ids, false);
     const waiting = new Map<string, string[]>();
     for (const { account } of accounts) waiting.set(account.id, await this.inLine(account, ids));
     const listings = await this.db.transaction().execute(async (trx) => {

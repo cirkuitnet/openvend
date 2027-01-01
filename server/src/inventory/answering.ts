@@ -6,7 +6,8 @@ import { type AiService, DRAFT_PHOTOS } from '../ai/service.js';
 import type { Database } from '../db/index.js';
 import type { Account } from '../db/schema.js';
 import type { ItemFacts, MarketplaceRegistry } from '../marketplaces/registry.js';
-import { saveAnswers } from './answers.js';
+import { aboutItem, saveAnswers } from './answers.js';
+import { isSureCategory, says } from './proof.js';
 import { postingSettings } from './posting.js';
 import type { PhotoStore } from './photos.js';
 
@@ -30,6 +31,8 @@ export interface ToAnswer extends ItemFacts {
   chosen: PostingDetails;
   /** What the AI found for another marketplace: a thing has one brand. */
   known: { Brand?: string[]; Size?: string[] };
+  /** Whether the category it has on another marketplace is beyond doubt. Left out: it has none there. */
+  sureElsewhere?: boolean;
 }
 
 export interface Answers {
@@ -70,6 +73,11 @@ export class AnswerService {
   run(now = Date.now()): Promise<number> {
     this.running ??= this.round(now).finally(() => (this.running = null));
     return this.running;
+  }
+
+  /** Whether it answers a marketplace's questions by itself, as things stand. */
+  async answers(marketplace: string): Promise<boolean> {
+    return this.answerers.has(marketplace) && !!(await this.ai.settings())?.auto_fill && (await this.asksFor()) === null;
   }
 
   /** How many items a paid model would go through once someone agrees. Null: nothing to agree to. */
@@ -127,10 +135,7 @@ export class AnswerService {
       LEFT JOIN item_marketplace m ON m.item_id = i.id AND m.account_id = ${account.id}
       LEFT JOIN item_answers a ON a.item_id = i.id AND a.marketplace = ${account.marketplace}
       CROSS JOIN LATERAL (
-        SELECT md5(jsonb_build_array(COALESCE(m.title, i.title), COALESCE(m.description, i.description), i.category, i.condition, (
-          SELECT jsonb_agg(l.data->'extra'->'attributes' ORDER BY l.created_at) FROM listing l
-          WHERE l.item_id = i.id AND l.link_state = 'linked' AND l.marketplace <> ${account.marketplace} AND l.data->'extra' ? 'attributes'
-        ))::text) AS about
+        SELECT ${aboutItem(account.marketplace)} AS about
       ) q
       WHERE i.status = 'active' AND i.quantity > 0
         AND (a.asked_about IS DISTINCT FROM q.about OR (m.details ? 'categoryId' AND m.details->>'categoryId' IS DISTINCT FROM a.details->>'categoryId'))
@@ -168,6 +173,7 @@ export class AnswerService {
       this.db.selectFrom('photo').select('id').where('item_id', '=', itemId).where('storage_key', 'is not', null).orderBy('position').limit(DRAFT_PHOTOS).execute(),
     ]);
     const found = (name: 'Brand' | 'Size') => others.map((o) => o.details.aspects?.[name]).find((values) => values?.length);
+    const placed = others.filter((o) => o.details.categoryId);
     const [Brand, Size] = [found('Brand'), found('Size')];
     return {
       id: itemId,
@@ -181,6 +187,7 @@ export class AnswerService {
       photoIds: photos.map((p) => p.id),
       chosen: choice?.details ?? {},
       known: { ...(Brand ? { Brand } : {}), ...(Size ? { Size } : {}) },
+      ...(placed.length ? { sureElsewhere: placed.every((o) => !o.details.check?.includes('category')) } : {}),
     };
   }
 }
@@ -195,16 +202,17 @@ export async function photosForModel(ai: AiService, photos: Pick<PhotoStore, 're
 
 /**
  * For marketplaces whose form is known beforehand (ListingForm). It picks the category, and reads a brand and a
- * size. The condition is a person's to say. Everything it finds waits for a person.
+ * size. The condition is a person's to say. What the item doesn't say itself waits for a person.
  */
 export function formAnswerer(ai: AiService, registry: MarketplaceRegistry, photos: Pick<PhotoStore, 'read'>, marketplace: string): Answerer {
   const name = registry.get(marketplace)!.displayName;
   const same = (text: string | null | undefined) => (text ?? '').toLowerCase().replaceAll('’', "'").trim();
   return async (item, signal) => {
     const images = await photosForModel(ai, photos, item.photoIds);
-    const { id: _, attributes, photoIds: __, chosen, known, ...facts } = item;
+    const { id: _, attributes, photoIds: __, chosen, known, sureElsewhere, ...facts } = item;
     const text = Object.fromEntries(Object.entries({ ...facts, ...attributes }).flatMap(([key, value]) => (value?.trim() ? [[key, value]] : [])));
     const suggested: string[] = [];
+    const check: string[] = [];
     let details: PostingDetails = { ...chosen };
 
     const before = registry.prepare(marketplace, facts, chosen)!;
@@ -216,8 +224,11 @@ export function formAnswerer(ai: AiService, registry: MarketplaceRegistry, photo
       const id = await ai.pickCategory(name, text, images.slice(0, 1), categories, signal);
       // Two that agree need nobody.
       if (id && id !== byRule) {
-        details = { ...details, categoryId: id, categoryName: categories.find((c) => c.id === id)!.name };
+        const picked = categories.find((c) => c.id === id)!.name;
+        details = { ...details, categoryId: id, categoryName: picked };
         suggested.push('category');
+        // The words of the item point to another one.
+        if (byRule || !isSureCategory(picked, item, sureElsewhere)) check.push('category');
       }
     }
 
@@ -236,6 +247,7 @@ export function formAnswerer(ai: AiService, registry: MarketplaceRegistry, photo
       if (!taken?.length) continue;
       aspects[field.id] = taken;
       suggested.push(field.id);
+      if (!says(item, field.id, value)) check.push(field.id);
     }
     const categoryId = form.details.categoryId;
     return {
@@ -245,7 +257,7 @@ export function formAnswerer(ai: AiService, registry: MarketplaceRegistry, photo
         ...(categoryId && (chosen.categoryId || suggested.includes('category')) ? { categoryId, categoryName: form.details.categoryName ?? categoryId } : {}),
         aspects,
         suggested,
-        check: suggested,
+        check,
         aiFilled: true,
       },
     };
