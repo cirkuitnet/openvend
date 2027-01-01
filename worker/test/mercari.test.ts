@@ -333,6 +333,7 @@ describe('copying what a listing says on its own page', () => {
 describe('putting an item up', () => {
   // The smallest JPEG there is: the form only counts them.
   const JPEG = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/yQALCAABAAEBAREA/8wABgAQEAX/2gAIAQEAAD8A0s8g/9k=', 'base64');
+  const SIZES = ['XS (0-2)', 'S (4-6)', 'M (8-10)', 'L (12-14)', 'One Size'];
   const skirt = (more: object = {}) => ({
     accountId: account,
     itemId: randomUUID(),
@@ -368,7 +369,11 @@ describe('putting an item up', () => {
     ]);
     expect(said.publishing).toBe(1);
     expect(mercari.listings).toHaveLength(3);
-    expect(result).toEqual({ externalId: mercari.listings[0]!.id, url: `https://www.mercari.com/us/item/${mercari.listings[0]!.id}/` });
+    expect(result).toEqual({
+      externalId: mercari.listings[0]!.id,
+      url: `https://www.mercari.com/us/item/${mercari.listings[0]!.id}/`,
+      offers: { field: 'Size', categoryId: 'Women > Athletic apparel', options: SIZES },
+    });
   });
 
   it('finds the new listing among the others when Mercari goes back to the list, and ships as the account says', async () => {
@@ -377,7 +382,7 @@ describe('putting an item up', () => {
     const lamp = skirt({ title: 'Brass lamp', details: { categoryId: 'Home > Home decor', conditionId: 'Good', aspects: { Brand: ['A brand nobody knows'] } }, settings: { freeShipping: false, ownLabel: true } });
     const result = await put(lamp);
     expect(mercari.listed[0]).toMatchObject({ sellName: 'Brass lamp', category: 'Home > Home decor', brand: '-1', size: '', smart: 'off', freeShipping: 'yes', delivery: 'own' });
-    expect(result.externalId).toBe(mercari.listings[0]!.id);
+    expect(result).toMatchObject({ externalId: mercari.listings[0]!.id, offers: { categoryId: 'Home > Home decor', options: [] } });
 
     const vase = skirt({ title: 'Blue vase', details: { categoryId: 'Home > Home decor', conditionId: 'Good' }, settings: { freeShipping: false } });
     await put(vase);
@@ -397,6 +402,7 @@ describe('putting an item up', () => {
     await expect(wrong({ categoryId: 'Women > Dresses', conditionId: 'Good', aspects: { Size: ['34x30'] } })).rejects.toMatchObject({
       code: 'unsupported',
       message: expect.stringContaining('Choose one of: XS (0-2), S (4-6)'),
+      options: { needsDetails: true, offers: { field: 'Size', categoryId: 'Women > Dresses', options: SIZES } },
     });
     await expect(wrong({ conditionId: 'Good' })).rejects.toMatchObject({ code: 'unsupported', message: expect.stringContaining('category') });
     await expect(wrong({ categoryId: 'Home > Bedding' })).rejects.toMatchObject({ code: 'unsupported', message: expect.stringContaining('condition') });

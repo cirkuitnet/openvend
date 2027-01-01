@@ -117,7 +117,10 @@ inventory.
 
 **When.** One at a time, spread over the posting hours up to the daily amount: what a person chose first, then the newest.
 **List now** goes before everything and doesn't count toward the daily amount. An API then posts at once; a browser still waits
-for the posting and quiet hours.
+for the posting and quiet hours. Every form a browser opened counts toward the daily amount, also when the item stopped there.
+
+**Lists seen only in the form**, like Mercari's sizes, come back from the worker as `offers` and are kept in `field_offer` for two
+weeks. The next item is checked against them before it takes a visit.
 
 **Ready.** The item is for sale and has a price, a photo and a title that fits. Imported ones without a
 description wait until someone looked at them. An imported one first waits for its

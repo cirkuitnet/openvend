@@ -5,6 +5,7 @@ import { createDb, migrateToLatest } from './db/index.js';
 import { checkMode, keepMode } from './db/mode.js';
 import { bundledWorkerHash } from './lib/bundled-worker.js';
 import { setupCode } from './lib/setup-code.js';
+import { loadOffers } from './marketplaces/offers.js';
 
 const config = loadConfig();
 const db = createDb(config.DATABASE_URL);
@@ -19,6 +20,7 @@ const services = createServices(
   fetch,
   config.WORKER_TOKEN_FILE ? await bundledWorkerHash(config.WORKER_TOKEN_FILE) : null,
 );
+await loadOffers(db, services.registry);
 const { app, runner, scheduler } = await buildApp(services);
 
 if (config.dev) app.log.warn('dev mode: only sandboxes, and test data that can be wiped');

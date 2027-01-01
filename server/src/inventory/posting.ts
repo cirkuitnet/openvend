@@ -368,6 +368,12 @@ export class PostingService {
     return open;
   }
 
+  /** Whether a marketplace's questions alone keep an item back there. */
+  async asksAbout(itemId: string, accountId: string): Promise<boolean> {
+    const account = await this.db.selectFrom('marketplace_account').selectAll().where('id', '=', accountId).executeTakeFirst();
+    return !!account && (await this.unanswered(account, [itemId])).has(itemId);
+  }
+
   /**
    * The posts that failed on an account and that nobody has settled yet, by item. One that may be up
    * counts whatever happened to the item since: switched off or sold, someone still has to look.
@@ -623,14 +629,14 @@ export class PostingService {
 
   /**
    * When the account's last post was, and how many there were today. "List now" is outside the pace, so it isn't
-   * counted, and neither is an item that never got as far as the marketplace.
+   * counted, and neither is an item that an API never got to hear of. A browser opened the form for each, whatever came of it.
    */
   private async posts(accountId: string, now: Date): Promise<{ last: Date | null; today: number }> {
     const { rows } = await sql<{ last: Date | null; today: string }>`
       SELECT max(created_at) AS last, count(*) FILTER (WHERE created_at >= ${startOfDay(now)}) AS today
       FROM job
       WHERE account_id = ${accountId} AND type = 'post_listing' AND status <> 'cancelled' AND priority < ${LIST_NOW}
-        AND NOT (status = 'failed' AND COALESCE((error->>'needsDetails')::boolean, error ? 'accountUrl', false))
+        AND NOT (status = 'failed' AND (COALESCE(error ? 'accountUrl', false) OR (executor = 'server' AND COALESCE((error->>'needsDetails')::boolean, false))))
     `.execute(this.db);
     return { last: rows[0]!.last, today: Number(rows[0]!.today) };
   }

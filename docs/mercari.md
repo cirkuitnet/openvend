@@ -45,7 +45,7 @@ Mercari** to **Automatically** in the account's settings.
 | Price | Whole dollars, $1 to $2,000. Smart pricing is switched off, because it lowers your price by itself. |
 | Category, condition | Taken from the item where that is clear. Categories are two levels deep, like "Home > Bedding". |
 | Brand | Only if Mercari knows it by that name. Otherwise "No brand / Not sure". |
-| Size | For clothing and shoes, one of Mercari's own, like "L (12-14)". "L" is enough. |
+| Size | For clothing and shoes, one of Mercari's own, like "L (12-14)". "L" or "Large" is enough. OpenVend remembers the sizes of each category after its first visit, and asks for one before the next. |
 | Shipping | The prepaid label Mercari suggests, paid by you. In the settings you can choose that the buyer pays, or your own label. It ships from the address in your Mercari account. |
 
 What is missing or doesn't fit shows up under **To fix**.

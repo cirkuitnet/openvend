@@ -93,6 +93,45 @@ export const PostingDetails = z.object({
 });
 export type PostingDetails = z.infer<typeof PostingDetails>;
 
+/** What a marketplace's form let choose from for one field, in one category. A form shows some lists only once it is open. */
+export const FieldOffer = z.object({
+  field: z.string().min(1).max(100),
+  categoryId: z.string().min(1).max(100),
+  /** In its words. Empty: it didn't ask for this at all. */
+  options: z.array(z.string().min(1).max(200)).max(500),
+});
+export type FieldOffer = z.infer<typeof FieldOffer>;
+
+/** How people and marketplaces write the sizes that are letters. */
+const LETTER_SIZES: [RegExp, string][] = [
+  [/^(xxs|2xs|(xx|extra extra|double extra|double x)[ -]?small)$/, 'xxs'],
+  [/^(xs|(x|extra)[ -]?small)$/, 'xs'],
+  [/^(s|small)$/, 's'],
+  [/^(m|med|medium)$/, 'm'],
+  [/^(l|large)$/, 'l'],
+  [/^(xl|(x|extra)[ -]?large)$/, 'xl'],
+  [/^(xxl|2xl|(xx|2x|extra extra|double extra|double x)[ -]?large)$/, '2xl'],
+  [/^(xxxl|3xl|(xxx|3x|triple x)[ -]?large)$/, '3xl'],
+];
+const sizeWord = (text: string) => {
+  const word = text.toLowerCase().replace(/\s+/g, ' ').trim().replace(/^size:? /, '');
+  return LETTER_SIZES.find(([re]) => re.test(word))?.[1] ?? word;
+};
+
+/** The size among a marketplace's own that someone means: "L (12-14)" for "L" or "Large". */
+export function sizeAmong(options: readonly string[], said: string): string | undefined {
+  const trimmed = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
+  const bare = (text: string) => trimmed(text.replace(/\s*\(.*$/, ''));
+  const all = [...new Set(options)];
+  // As it is written first: "2X" and "XXL" can be two sizes. When several fit, a person has to say which.
+  for (const as of [trimmed, bare, sizeWord, (text: string) => sizeWord(bare(text))]) {
+    const wanted = (as === trimmed || as === bare ? trimmed : sizeWord)(said);
+    const fits = wanted ? all.filter((o) => as(o) === wanted) : [];
+    if (fits.length) return fits.length === 1 ? fits[0] : undefined;
+  }
+  return undefined;
+}
+
 /**
  * What a listing's own page says beyond the summary in the seller's list. Browser adapters read
  * it once per listing. No status: only the list decides what is up or sold.

@@ -1,4 +1,4 @@
-import { AdapterError, type PostListingPayload } from '@openvend/contract';
+import { AdapterError, type FieldOffer, type PostListingPayload, sizeAmong } from '@openvend/contract';
 import type { Locator, Page } from 'playwright';
 import { errorText, log } from '../../log.js';
 
@@ -46,6 +46,13 @@ export class SellForm {
   /** What the form has to hold when it is sent: each thing filled in, and how to see that it is still there. */
   private readonly filled: [name: string, still: () => Promise<boolean>][] = [];
 
+  private offered: FieldOffer | undefined;
+
+  /** The sizes the form offered for the category. None: it asked for no size. */
+  get offers(): { offers?: FieldOffer } {
+    return this.offered ? { offers: this.offered } : {};
+  }
+
   private at(id: string): Locator {
     return this.page.locator(`[data-testid="${id}"]`);
   }
@@ -75,7 +82,7 @@ export class SellForm {
     await this.pause(1, 2);
     await this.step('the condition', () => this.condition(post.details?.conditionId ?? ''));
     await this.pause(1, 2);
-    await this.step('the size', () => this.size(said('Size', post.size)));
+    await this.step('the size', () => this.size(said('Size', post.size), post.details?.categoryId ?? ''));
     await this.pause(1, 3);
     await this.step('the shipping', () => this.shipping(shipping));
     await this.pause(1, 3);
@@ -308,20 +315,25 @@ export class SellForm {
   }
 
   /** Only what has sizes asks for one, and then it has to be one of Mercari's: "L (12-14)" for "L". */
-  private async size(said: string): Promise<void> {
+  private async size(said: string, categoryId: string): Promise<void> {
     const field = this.at('Size');
+    this.offered = { field: 'Size', categoryId, options: [] };
     if (!(await field.count())) return;
     await field.click({ timeout: this.patience });
     const options = this.at('Size-option');
     await this.appears(options.first(), 'the sizes');
+    // The whole list, not what of it came first.
+    for (let seen = 0, now = await options.count(); now !== seen; now = await options.count()) {
+      seen = now;
+      await this.page.waitForTimeout(500);
+    }
     const offered = (await options.allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean);
-    const wanted = plain(said);
-    const fits = (o: string) => plain(o) === wanted || plain(o).startsWith(`${wanted} (`) || plain(o.replace(/\s*\(.*$/, '')) === wanted;
-    const choice = wanted ? offered.find(fits) : undefined;
+    this.offered.options = [...new Set(offered)].slice(0, 500);
+    const choice = sizeAmong(offered, said);
     if (!choice) {
       await this.page.keyboard.press('Escape');
       const list = offered.slice(0, 20).join(', ');
-      throw new AdapterError('unsupported', `${said ? `Mercari doesn't have size "${said}"` : 'Mercari needs a size here'}. Choose one of: ${list}`, { needsDetails: true });
+      throw new AdapterError('unsupported', `${said ? `Mercari doesn't have size "${said}"` : 'Mercari needs a size here'}. Choose one of: ${list}`, { needsDetails: true, ...this.offers });
     }
     await this.pause(0.5, 1.5);
     await options.filter({ hasText: new RegExp(`^\\s*${escape(choice)}\\s*$`) }).first().click({ timeout: this.patience });

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ExternalListing, ExternalSale, ListingDetails, ListingRenewal, ListingStatus, MarketplaceId, Money, PostingDetails } from './listing.js';
+import { ExternalListing, ExternalSale, FieldOffer, ListingDetails, ListingRenewal, ListingStatus, MarketplaceId, Money, PostingDetails } from './listing.js';
 
 /**
  * Marketplace job types. Every adapter, whether it runs inside the server (API adapters like
@@ -173,6 +173,8 @@ export const PostListingResult = z.object({
   url: z.url().optional(),
   /** Adapter extras to hand back later, like ExternalListing.extra. */
   extra: z.record(z.string(), z.unknown()).optional(),
+  /** What its form offered, so that the next item can be checked before a visit. */
+  offers: FieldOffer.optional(),
 });
 export type PostListingResult = z.infer<typeof PostListingResult>;
 
@@ -251,6 +253,8 @@ export const JobError = z.object({
   notUp: z.boolean().optional(),
   /** The marketplace needs answers about the item that only a person can give. */
   needsDetails: z.boolean().optional(),
+  /** With `needsDetails`: what there is to choose from. */
+  offers: FieldOffer.optional(),
   /** The account itself isn't ready, and this page of the marketplace settles it. Nothing else goes up until someone tries again. */
   accountUrl: z.url().optional(),
 });
@@ -265,7 +269,7 @@ export class AdapterError extends Error {
   constructor(
     readonly code: JobErrorCode,
     message: string,
-    readonly options: { retryable?: boolean; retryAfterSeconds?: number; needsDetails?: boolean; accountUrl?: string; notUp?: boolean; cause?: unknown } = {},
+    readonly options: { retryable?: boolean; retryAfterSeconds?: number; needsDetails?: boolean; offers?: FieldOffer; accountUrl?: string; notUp?: boolean; cause?: unknown } = {},
   ) {
     super(message, { cause: options.cause });
     this.name = 'AdapterError';
@@ -278,6 +282,7 @@ export class AdapterError extends Error {
       retryable: this.options.retryable ?? defaultRetryable(this.code),
       ...(this.options.retryAfterSeconds ? { retryAfterSeconds: this.options.retryAfterSeconds } : {}),
       ...(this.options.needsDetails ? { needsDetails: true } : {}),
+      ...(this.options.offers ? { offers: this.options.offers } : {}),
       ...(this.options.accountUrl ? { accountUrl: this.options.accountUrl } : {}),
       ...(this.options.notUp ? { notUp: true } : {}),
     };

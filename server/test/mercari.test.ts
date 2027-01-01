@@ -1,9 +1,12 @@
+import { sizeAmong } from '@openvend/contract';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import type { Services } from '../src/app.js';
 import { up as writeDownListing } from '../src/db/migrations/0031_listing_default.js';
 import { hashToken } from '../src/lib/crypto.js';
+import { FACEBOOK_CATEGORIES } from '../src/marketplaces/facebook/listing.js';
 import { mercariCategoryFor, mercariForm } from '../src/marketplaces/mercari/listing.js';
+import { loadOffers } from '../src/marketplaces/offers.js';
 import type { Scheduler } from '../src/jobs/scheduler.js';
 import { FetchMock, type TestDb, createTestDb, seedFacebookAccount, testApp, testServices } from './helpers.js';
 
@@ -206,12 +209,20 @@ it('opens each listing once and fills in what the item lacks', async () => {
 it('works out the category, condition, brand and size from the item, and asks for what it can not tell', () => {
   const skirt = mercariForm({ title: 'CRZ YOGA skirt', category: 'Women > Athletic apparel > Athletic Skirts', condition: 'Used - like new', brand: 'CRZ YOGA', size: 'L' }, {});
   expect(skirt.details).toEqual({ categoryId: 'Women > Athletic apparel', categoryName: 'Women > Athletic apparel', conditionId: 'Like new', aspects: { Brand: ['CRZ YOGA'], Size: ['L'] } });
-  expect(skirt.fields.map((f) => [f.id, f.options.length, !!f.needs])).toEqual([['category', 297, true], ['condition', 5, true], ['Brand', 0, false], ['Size', 0, false]]);
+  expect(skirt.fields.map((f) => [f.id, f.options.length, !!f.needs])).toEqual([['category', 297, true], ['condition', 5, true], ['Brand', 0, false], ['Size', 0, true]]);
   // Words alone, when only one category has them all.
   expect(mercariCategoryFor({ title: "Women's wool sweater", category: 'Sweaters' })).toBe('Women > Sweaters');
   expect(mercariCategoryFor({ title: 'Wool sweater', category: 'Sweaters' })).toBeUndefined();
   expect(mercariCategoryFor({ title: 'Queen quilt', category: 'Bedding' })).toBe('Home > Bedding');
   expect(mercariCategoryFor({ title: 'Thing', category: 'Miscellaneous' })).toBeUndefined();
+  // What Facebook calls clothes says nothing about shoes, and video games aren't video.
+  for (const name of FACEBOOK_CATEGORIES) {
+    const of = (title: string) => mercariCategoryFor({ title, category: name });
+    expect([name, of("Women's gold dress"), of('Gold thing')]).toEqual([name, undefined, { Furniture: 'Home > Furniture', 'Musical Instruments': 'Other > Musical instruments' }[name as string]]);
+  }
+  expect(mercariCategoryFor({ title: "Women's parka", category: 'Coats & Jackets' })).toBe('Women > Coats & jackets');
+  expect(mercariCategoryFor({ title: 'Wendy', category: "Women's Shoes" })).toBe('Women > Shoes');
+  expect(mercariCategoryFor({ title: "Women's phone case", category: 'Phone Accessories' })).toBeUndefined();
   // Not the vintage or handmade kind unless it says so, and the last part is what it is.
   for (const category of ['Electronics', 'Electronics > Headphones', 'Consumer Electronics > Cell Phones', 'Pets', 'Music', 'Glass']) {
     expect(mercariCategoryFor({ title: 'Thing', category }) ?? '').not.toMatch(/Vintage|Handmade/);
@@ -223,6 +234,12 @@ it('works out the category, condition, brand and size from the item, and asks fo
   expect(chosen.details).toMatchObject({ categoryId: 'Home > Home decor', conditionId: 'Poor', aspects: { Brand: [] } });
   const prepared = s.registry.prepare('mercari', { title: 'Lamp' }, {});
   expect(prepared!.missing).toEqual(['a category', 'a condition']);
+});
+
+it('takes a size for one of the marketplace\'s own only when it is clear which', () => {
+  const sizes = ['S (4-6)', 'L (12-14)', 'XL (16-18)', 'XXL', '2X', '5 (Toddler)', '5 (Big Kid)'];
+  const found = ['Large', 'l', 'Size: small', 'XXL', '2X', '2XL', '5 (big kid)', '5', '1XL', '34x30', ''].map((said) => sizeAmong(sizes, said));
+  expect(found).toEqual(['L (12-14)', 'L (12-14)', 'S (4-6)', 'XXL', '2X', 'XXL', '5 (Big Kid)', undefined, undefined, undefined, undefined]);
 });
 
 it('sends an item to the worker with what the form needs, cut to what Mercari takes', async () => {
@@ -265,4 +282,51 @@ it('starts every new account with "Only items I pick", and leaves older accounts
   await t.db.updateTable('marketplace_account').set({ settings: '{}' }).where('id', '=', facebookId).execute();
   await writeDownListing(t.db as never);
   expect(await settings(facebookId)).toEqual({ listItems: false, autoList: false });
+});
+
+it('counts every form it opened, remembers the sizes that were offered, and asks for one before the next visit', async () => {
+  const settings = JSON.stringify({ quietHours: null, postHours: { from: 0, to: 0 }, postsPerDay: 10 });
+  await t.db.updateTable('marketplace_account').set({ import_finished_at: new Date(), settings }).where('id', '=', mercariId).execute();
+  await claim();
+  await t.db.deleteFrom('job').execute();
+  const details = JSON.stringify({ categoryId: 'Women > Dresses' });
+  const dress = async (title: string, size: string | null) => {
+    const { id } = await t.db.insertInto('item').values({ title, description: 'A dress, worn once or twice.', price_cents: 2000, condition: 'Good', size }).returning('id').executeTakeFirstOrThrow();
+    await t.db.insertInto('photo').values({ item_id: id, storage_key: title, issues: [] }).execute();
+    await t.db.insertInto('item_marketplace').values({ item_id: id, account_id: mercariId, enabled: true, details } as never).execute();
+    return id;
+  };
+  const account = () => t.db.selectFrom('marketplace_account').selectAll().where('id', '=', mercariId).executeTakeFirstOrThrow();
+  const on = async (id: string) => (await s.posting.choice(id, await account()))!;
+  const none = await dress('Red dress', null);
+  expect(await on(none)).toMatchObject({ state: 'needs_details', missing: ['a size'] });
+  const odd = await dress('Blue dress', '34x30');
+  const large = await dress('Green dress', 'Large');
+  await t.db.updateTable('item_marketplace').set({ asked_at: null, enabled: false }).where('item_id', '=', large).execute();
+
+  expect(await s.posting.postNext(await account(), s.registry.get('mercari')!)).toBe(true);
+  const job = (await claim()).body;
+  expect(job).toMatchObject({ type: 'post_listing', payload: { itemId: odd } });
+  const offers = { field: 'Size', categoryId: 'Women > Dresses', options: ['S (4-6)', 'L (12-14)'] };
+  await post(`/worker/jobs/${job.id}/fail`, { error: { code: 'unsupported', message: 'Mercari doesn\'t have size "34x30"', needsDetails: true, offers } });
+
+  // A question with choices, not a failure.
+  const asked = await app.inject({ url: '/api/items/to-fix', headers: user });
+  const sizes = offers.options.map((name) => ({ id: name, name }));
+  for (const id of [none, odd]) {
+    expect(asked.json().items.find((i: { id: string }) => i.id === id).fixes).toMatchObject([{ kind: 'field', fields: [{ id: 'Size', options: sizes }] }]);
+  }
+  // That visit was one of the day's ten, so the next waits its turn.
+  await t.db.updateTable('item_marketplace').set({ enabled: true }).where('item_id', '=', large).execute();
+  expect(await on(large)).toMatchObject({ state: 'waiting' });
+  expect(await s.posting.postNext(await account(), s.registry.get('mercari')!)).toBe(false);
+  expect(await s.posting.postNext(await account(), s.registry.get('mercari')!, new Date(Date.now() + 3 * 3600_000))).toBe(true);
+  const next = (await claim()).body;
+  expect(next).toMatchObject({ payload: { itemId: large, details: { aspects: { Size: ['L (12-14)'] } } } });
+
+  // Kept over a restart, and a category without sizes asks for none.
+  await post(`/worker/jobs/${next.id}/complete`, { result: { externalId: 'm9', offers: { ...offers, options: [] } } });
+  const again = await testServices(t.db, new FetchMock().fetch);
+  await loadOffers(t.db, again.registry);
+  expect(again.registry.prepare('mercari', { title: 'Dress', condition: 'Good' }, { categoryId: 'Women > Dresses' })!.missing).toEqual([]);
 });

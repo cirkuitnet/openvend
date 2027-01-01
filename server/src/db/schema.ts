@@ -204,6 +204,15 @@ export interface MatchOpinionTable {
   created_at: CreatedAt;
 }
 
+/** See marketplaces/offers.ts. */
+export interface FieldOfferTable {
+  marketplace: string;
+  category_id: string;
+  field: string;
+  options: Json<string[]>;
+  updated_at: UpdatedAt;
+}
+
 export interface ItemMarketplaceTable {
   item_id: string;
   account_id: string;
@@ -392,6 +401,7 @@ export interface DB {
   match_opinion: MatchOpinionTable;
   marketplace_account: MarketplaceAccountTable;
   item_marketplace: ItemMarketplaceTable;
+  field_offer: FieldOfferTable;
   item_distinct: ItemDistinctTable;
   listing: ListingTable;
   sale_event: SaleEventTable;

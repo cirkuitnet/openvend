@@ -22,6 +22,7 @@ import type { Importer } from '../inventory/importer.js';
 import type { PostingService } from '../inventory/posting.js';
 import { NOTHING_TO_RENEW, type RenewService } from '../inventory/renew.js';
 import type { InventoryService } from '../inventory/service.js';
+import { keepOffer } from '../marketplaces/offers.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { ASKED_FOR, nextBatchAt, pacingOf } from './pacing.js';
 import { ALREADY_DOWN, type JobQueue, mayBeUp, mayHaveActed } from './queue.js';
@@ -294,6 +295,7 @@ export class JobService {
         const result = parse(PostListingResult, raw);
         // The payload as it was sent, from the claim.
         const sent = await trx.selectFrom('job').selectAll().where('id', '=', job.id).executeTakeFirstOrThrow();
+        if (result.offers) await keepOffer(trx, this.registry, job.marketplace!, result.offers);
         await this.posting.posted(trx, sent, result);
         return result;
       }
@@ -373,6 +375,11 @@ export class JobService {
     } else if (job.type === 'post_listing') {
       // Not the item's fault: it keeps its place in line.
       if (!mayBeUp(job) && (error.code === 'rate_limited' || error.message === NOT_WANTED)) return;
+      if (error.offers && job.marketplace && job.account_id && job.item_id) {
+        await keepOffer(trx, this.registry, job.marketplace, error.offers);
+        // Now it is a question like any other, with the choices to pick from.
+        if (!mayBeUp(job) && (await this.posting.asksAbout(job.item_id, job.account_id))) return;
+      }
       // It shows up under "To fix" (inventory/to-fix.ts).
       await this.posting.failed(trx, job, error.message);
     } else if (job.type === 'push') {

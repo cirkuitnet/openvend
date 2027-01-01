@@ -1,4 +1,4 @@
-import type { ListingDetails, ListingField, MarketplaceActions, MarketplaceDescriptor, MarketplaceJobType, PostingDetails } from '@openvend/contract';
+import type { FieldOffer, ListingDetails, ListingField, MarketplaceActions, MarketplaceDescriptor, MarketplaceJobType, PostingDetails } from '@openvend/contract';
 import type { Account } from '../db/schema.js';
 
 /** An adapter that runs inside the server, usually against an official API. */
@@ -21,8 +21,11 @@ export interface ItemFacts {
   category?: string | null | undefined;
 }
 
+/** What its form offered for a field in a category the last time. Empty: it didn't ask. Undefined: not seen yet. */
+export type Offered = (categoryId: string, field: string) => readonly string[] | undefined;
+
 /** What a marketplace asks about an item, with what a person answered completed from what the item says. */
-export type ListingForm = (item: ItemFacts, chosen: PostingDetails) => { fields: ListingField[]; details: PostingDetails };
+export type ListingForm = (item: ItemFacts, chosen: PostingDetails, offered?: Offered) => { fields: ListingField[]; details: PostingDetails };
 
 /** Works out fields the marketplace gives only in its own terms. */
 export type DetailsCompleter = (details: ListingDetails) => { category?: string | undefined; size?: string | undefined };
@@ -35,6 +38,10 @@ export interface PreparedForm {
   /** What a person still has to say, as in "a condition". */
   missing: string[];
 }
+
+/** A marketplace changes its lists now and then. After this its form is looked at again. */
+const OFFER_LASTS_MS = 14 * 86_400_000;
+const offerKey = (categoryId: string, field: string) => JSON.stringify([categoryId, field]);
 
 function isAnswered(field: ListingField, details: PostingDetails): boolean {
   if (field.id === 'category') return !!details.categoryId;
@@ -57,6 +64,8 @@ export class MarketplaceRegistry {
   private readonly adapters = new Map<string, ServerAdapter>();
   private readonly forms = new Map<string, ListingForm>();
   private readonly completers = new Map<string, DetailsCompleter>();
+  /** By marketplace, then category and field. See offers.ts. */
+  private readonly offers = new Map<string, Map<string, { options: readonly string[]; seen: Date }>>();
   private readonly unavailable: { descriptor: MarketplaceDescriptor; setup: ServerSetup }[] = [];
 
   registerServerAdapter<Ctx>(adapter: ServerAdapter<Ctx>): this {
@@ -105,13 +114,23 @@ export class MarketplaceRegistry {
     return { ...Object.fromEntries(more), ...details };
   }
 
+  learn(id: string, { categoryId, field, options }: FieldOffer, seen = new Date()): void {
+    const known = this.offers.get(id) ?? new Map<string, { options: readonly string[]; seen: Date }>();
+    this.offers.set(id, known.set(offerKey(categoryId, field), { options, seen }));
+  }
+
+  private offered(id: string, categoryId: string, field: string): readonly string[] | undefined {
+    const known = this.offers.get(id)?.get(offerKey(categoryId, field));
+    return known && Date.now() - known.seen.getTime() < OFFER_LASTS_MS ? known.options : undefined;
+  }
+
   hasForm(id: string): boolean {
     return this.forms.has(id);
   }
 
   /** Null: it asks nothing, or in its own way. */
   prepare(id: string, item: ItemFacts, chosen: PostingDetails): PreparedForm | null {
-    const form = this.forms.get(id)?.(item, chosen);
+    const form = this.forms.get(id)?.(item, chosen, (categoryId, field) => this.offered(id, categoryId, field));
     if (!form) return null;
     const unanswered = form.fields.filter((f) => f.needs && !isAnswered(f, form.details));
     return { ...form, unanswered, missing: unanswered.map((f) => f.needs!) };

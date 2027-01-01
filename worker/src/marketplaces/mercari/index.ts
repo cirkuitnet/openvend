@@ -316,14 +316,14 @@ export class MercariAdapter implements BrowserAdapter {
     // Mercari goes on to "/sell/confirmation/<id>/", which names the new listing: one that wasn't there before.
     const path = new URL(page.url()).pathname;
     const said = CONFIRMED.exec(path)?.[1];
-    if (said && !known.has(said)) return { externalId: said, url: `${this.linkOrigin}/us/item/${said}/` };
+    if (said && !known.has(said)) return { externalId: said, url: `${this.linkOrigin}/us/item/${said}/`, ...form.offers };
     // Or it is on a listing's own page, with this title.
     const there = /\/item\/(m\d+)/.exec(path)?.[1];
-    if (there && !known.has(there) && squash(await page.title()).includes(title)) return { externalId: there, url: `${this.linkOrigin}/us/item/${there}/` };
+    if (there && !known.has(there) && squash(await page.title()).includes(title)) return { externalId: there, url: `${this.linkOrigin}/us/item/${there}/`, ...form.offers };
     for (let look = 1; look <= LOOKS; look++) {
       const fresh = (await forSale()).filter((l) => squash(l.name) === title && !known.has(l.id));
       if (fresh.length > 1) throw new AdapterError('error', 'Mercari shows two new listings with this title. Remove the duplicate on Mercari');
-      if (fresh[0]) return { externalId: fresh[0].id, url: `${this.linkOrigin}/us/item/${fresh[0].id}/` };
+      if (fresh[0]) return { externalId: fresh[0].id, url: `${this.linkOrigin}/us/item/${fresh[0].id}/`, ...form.offers };
       if (look < LOOKS) await this.pause(15, 30);
     }
     if (refused) throw new AdapterError('error', `Mercari didn't list it. It says: ${refused}`, { accountUrl: `${this.linkOrigin}/sell/` });
