@@ -128,7 +128,7 @@ bids or sales. Complex policies, such as those with several shipping services, a
 
 **eBay details** on an item hold its category, condition, item specifics and packed weight. OpenVend fills in what it can from
 the item and eBay's category suggestion. With [AI features](ai.md) on, it also reads the photos and estimates the weight. What eBay requires
-and nobody knows, or the AI only guessed, waits for you under **To fix**.
+and nobody knows, or only the AI said, waits for you under **To fix**.
 
 - **Weight** is needed if your shipping policy charges by weight. Check an estimate before you rely on it.
 - **Size** of clothes and shoes has to be one from eBay's list. Usual spellings are matched: "medium" becomes M.

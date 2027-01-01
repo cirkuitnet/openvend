@@ -1,4 +1,4 @@
-import type { PostingDetails } from '@openvend/contract';
+import type { ListingField, PostingDetails } from '@openvend/contract';
 import type { AppOptions } from '../push/firebase.js';
 import type { ColumnType, Generated, Insertable, Selectable, Updateable } from 'kysely';
 
@@ -62,6 +62,10 @@ export interface AiSettingsTable {
   reads_photos: boolean | null;
   auto_draft: Generated<boolean>;
   smart_search: Generated<boolean>;
+  /** Answer by itself what marketplaces ask about items. */
+  auto_fill: Generated<boolean>;
+  /** Someone agreed to have a paid model go through the whole inventory. */
+  fill_agreed: Generated<boolean>;
   updated_at: UpdatedAt;
 }
 
@@ -229,6 +233,17 @@ export interface ItemMarketplaceTable {
   asked_at: Date | null;
   /** Switched on together with many others, so it waits for a description. One a person switches on goes up without. */
   needs_description: Generated<boolean>;
+  updated_at: UpdatedAt;
+}
+
+/** What the AI answered of a marketplace's questions. See inventory/answers.ts. */
+export interface ItemAnswersTable {
+  item_id: string;
+  marketplace: string;
+  details: Json<PostingDetails>;
+  /** Required questions it left open, for a marketplace whose form takes a request. */
+  open: JsonDefault<ListingField[]>;
+  asked_about: string | null;
   updated_at: UpdatedAt;
 }
 
@@ -402,6 +417,7 @@ export interface DB {
   marketplace_account: MarketplaceAccountTable;
   item_marketplace: ItemMarketplaceTable;
   field_offer: FieldOfferTable;
+  item_answers: ItemAnswersTable;
   item_distinct: ItemDistinctTable;
   listing: ListingTable;
   sale_event: SaleEventTable;

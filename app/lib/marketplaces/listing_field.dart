@@ -12,6 +12,10 @@ String? answerTo(ListingField field, PostingDetailsInput details) => switch (fie
 
 PostingDetailsInput withAnswer(PostingDetailsInput details, ListingField field, String? answer) {
   final json = details.toJson();
+  // It is a person's answer now.
+  for (final marks in ['suggested', 'check']) {
+    if (json[marks] case final List<Object?> names) json[marks] = [...names.where((n) => n != field.id)];
+  }
   void put(String key, Object? value) => value == null ? json.remove(key) : json[key] = value;
   switch (field.id) {
     case 'category':
@@ -40,16 +44,18 @@ class ListingFieldInput extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.dense = false,
+    this.help,
   });
   final ListingField field;
   final String label;
   final String? value;
   final ValueChanged<String?> onChanged;
   final bool dense;
+  final String? help;
 
   @override
   Widget build(BuildContext context) {
-    final decoration = InputDecoration(labelText: label, isDense: dense);
+    final decoration = InputDecoration(labelText: label, isDense: dense, helperText: help);
     if (field.options.isEmpty) {
       return TextFormField(
         initialValue: value,

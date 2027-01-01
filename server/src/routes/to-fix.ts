@@ -6,9 +6,11 @@ import { IdParams, ItemMarketplaceDto, Paging, PostingDetailsDto, toItemMarketpl
 import { coversOf } from '../inventory/photos.js';
 import { ItemQuery, ItemSort } from '../inventory/search.js';
 import { NotFoundError } from '../inventory/service.js';
-import { FIX_KINDS, type Problem } from '../inventory/to-fix.js';
+import { FIX_KINDS, type Problem, groupOf } from '../inventory/to-fix.js';
 import { ASKED_FOR } from '../jobs/pacing.js';
 import { ListingFieldDto } from './marketplaces.js';
+
+const FixKindDto = z.enum(FIX_KINDS).meta({ id: 'FixKind' });
 
 const ProblemDto = z
   .object({
@@ -16,7 +18,7 @@ const ProblemDto = z
      * `photo`: none, or none large enough, see `message`. `title`: longer than `titleMax`. `field`: an answer the marketplace needs, see `field`. `item`: turned down, see
      * `message`. `failed`: anything else, which trying again may solve. `may_be_up`: someone has to look there first.
      */
-    kind: z.enum(FIX_KINDS).meta({ id: 'FixKind' }),
+    kind: FixKindDto,
     accounts: z.array(
       z
         .object({
@@ -32,7 +34,11 @@ const ProblemDto = z
     ),
     /** At most one: the field to fill in. */
     fields: z.array(ListingFieldDto),
+    /** What the AI would answer, for someone to agree with or change. */
+    suggestion: z.object({ value: z.string(), name: z.string() }).meta({ id: 'FixSuggestion' }).optional(),
     titleMax: z.number().int().optional(),
+    /** See `listFixGroups`. */
+    group: z.string(),
     message: z.string().optional(),
     /** For `item`: the marketplace asks something that nobody answered yet. */
     needsDetails: z.boolean().default(false),
@@ -51,7 +57,9 @@ const toProblemDto = (p: Problem): z.infer<typeof ProblemDto> => ({
     ownTitle: title,
   })),
   fields: p.field ? [p.field] : [],
+  suggestion: p.suggestion ? { value: p.suggestion.value, name: p.suggestion.name } : undefined,
   titleMax: p.kind === 'title' ? (p.titleMax ?? undefined) : undefined,
+  group: groupOf(p),
   message: p.message ?? undefined,
   needsDetails: p.needsDetails,
   accountUrl: p.accountUrl ?? undefined,
@@ -60,6 +68,8 @@ const toProblemDto = (p: Problem): z.infer<typeof ProblemDto> => ({
 const ToFixPage = z
   .object({
     total: z.number().int(),
+    /** Send it along with `answerForMany`. */
+    shownAt: z.iso.datetime(),
     /** Items that "Try again" puts back in line, on this page or not. */
     failed: z.number().int(),
     items: z.array(
@@ -91,16 +101,17 @@ export const toFixRoutes =
           description:
             'Items that are meant to go up somewhere but lack something, or failed. Once it is filled in with updateItem or a ' +
             'photo upload, an item is back in line.',
-          querystring: Paging.extend({ ...ItemQuery.shape, sort: ItemSort.optional() }),
+          querystring: Paging.extend({ ...ItemQuery.shape, sort: ItemSort.optional(), group: z.string().max(300).optional().describe('Only items with this problem, see `listFixGroups`.') }),
           response: { 200: ToFixPage },
         },
       },
       async (req) => {
-        const { sort, limit, offset, ...query } = req.query;
-        const { total, failed, items } = await toFix.page(query, sort, limit, offset);
+        const { sort, limit, offset, group, ...query } = req.query;
+        const { total, at, failed, items } = await toFix.page(query, sort, limit, offset, group);
         const covers = await coversOf(db, items.map((i) => i.item.id));
         return {
           total,
+          shownAt: at.toISOString(),
           failed,
           items: items.map(({ item, problems }) => ({
             id: item.id,
@@ -110,6 +121,73 @@ export const toFixRoutes =
             fixes: problems.map(toProblemDto),
           })),
         };
+      },
+    );
+
+    app.get(
+      '/items/to-fix/groups',
+      {
+        schema: {
+          operationId: 'listFixGroups',
+          tags: ['to-fix'],
+          description: 'The problems of the items that need fixing, of those these filters show, the most frequent first. Those of a `field` can be settled for many at once.',
+          querystring: z.object(ItemQuery.shape),
+          response: {
+            200: z.array(
+              z
+                .object({
+                  key: z.string(),
+                  kind: FixKindDto,
+                  /** Missing: the same wherever the item goes. */
+                  marketplace: z.string().optional(),
+                  field: ListingFieldDto.optional(),
+                  /** The AI has an answer for each, and someone has to agree. */
+                  toCheck: z.boolean(),
+                  /** With `toCheck`: what it is, where it is the same for all. */
+                  answer: z.string().optional(),
+                  items: z.number().int(),
+                })
+                .meta({ id: 'FixGroup' }),
+            ),
+          },
+        },
+      },
+      async (req) =>
+        (await toFix.groups(req.query)).map(({ key, problem: p, items }) => {
+          const split = key.split(':');
+          return {
+            key,
+            kind: p.kind,
+            marketplace: split.length > 2 ? split[1] : undefined,
+            field: p.field ?? undefined,
+            toCheck: p.suggestion !== null,
+            answer: p.field?.id === 'category' ? p.suggestion?.name : undefined,
+            items,
+          };
+        }),
+    );
+
+    app.post(
+      '/items/to-fix/answer',
+      {
+        schema: {
+          operationId: 'answerForMany',
+          tags: ['to-fix'],
+          description: 'Answer one question for many items: with `value`, or without it each with what the AI suggests. They go back in line.',
+          body: z.object({
+            group: z.string().min(1).max(300),
+            /** As the list had it. What the AI answered since then is left for another look. */
+            shownAt: z.iso.datetime(),
+            ids: z.array(z.uuid()).min(1).max(20_000),
+            /** The id of an option, or text. */
+            value: z.string().trim().min(1).max(200).optional(),
+          }),
+          response: { 200: z.object({ items: z.number().int() }).meta({ id: 'AnswerResult' }) },
+        },
+      },
+      async (req) => {
+        const { group, shownAt, ids, value } = req.body;
+        return { items: await toFix.answer(group, ids, new Date(shownAt), value) };
       },
     );
 

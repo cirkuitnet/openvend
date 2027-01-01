@@ -12,6 +12,8 @@ class SetAiSettingsRequest {
     required this.model,
     this.autoDraft = true,
     this.smartSearch = true,
+    this.autoFill,
+    this.agreeToFill,
     this.additionalProperties = const {},
   });
 
@@ -25,6 +27,8 @@ class SetAiSettingsRequest {
     model: json["model"] as String,
     autoDraft: json.containsKey("autoDraft") ? json["autoDraft"] as bool : true,
     smartSearch: json.containsKey("smartSearch") ? json["smartSearch"] as bool : true,
+    autoFill: json.containsKey("autoFill") ? json["autoFill"] as bool : null,
+    agreeToFill: json.containsKey("agreeToFill") ? json["agreeToFill"] as bool : null,
     additionalProperties: {
       for (final entry in json.entries)
         if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -45,7 +49,21 @@ class SetAiSettingsRequest {
 
   final bool smartSearch;
 
-  static const _knownKeys = <String>{"provider", "baseUrl", "apiKey", "headers", "model", "autoDraft", "smartSearch"};
+  final bool? autoFill;
+
+  final bool? agreeToFill;
+
+  static const _knownKeys = <String>{
+    "provider",
+    "baseUrl",
+    "apiKey",
+    "headers",
+    "model",
+    "autoDraft",
+    "smartSearch",
+    "autoFill",
+    "agreeToFill",
+  };
 
   final Map<String, Object?> additionalProperties;
 
@@ -59,5 +77,7 @@ class SetAiSettingsRequest {
     "model": this.model,
     "autoDraft": this.autoDraft,
     "smartSearch": this.smartSearch,
+    if (this.autoFill != null) "autoFill": this.autoFill,
+    if (this.agreeToFill != null) "agreeToFill": this.agreeToFill,
   };
 }

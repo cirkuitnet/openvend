@@ -3,13 +3,16 @@
 import '../../marketplaces/models/listing_field.dart';
 import 'fix_account.dart';
 import 'fix_kind.dart';
+import 'fix_suggestion.dart';
 
 class Fix {
   const Fix({
     required this.kind,
     required this.accounts,
     required this.fields,
+    this.suggestion,
     this.titleMax,
+    required this.group,
     this.message,
     required this.needsDetails,
     this.accountUrl,
@@ -24,7 +27,11 @@ class Fix {
     fields: (json["fields"] as List<Object?>)
         .map((item) => ListingField.fromJson(item as Map<String, Object?>))
         .toList(),
+    suggestion: json.containsKey("suggestion")
+        ? FixSuggestion.fromJson(json["suggestion"] as Map<String, Object?>)
+        : null,
     titleMax: json.containsKey("titleMax") ? json["titleMax"] as int : null,
+    group: json["group"] as String,
     message: json.containsKey("message") ? json["message"] as String : null,
     needsDetails: json["needsDetails"] as bool,
     accountUrl: json.containsKey("accountUrl") ? json["accountUrl"] as String : null,
@@ -40,7 +47,11 @@ class Fix {
 
   final List<ListingField> fields;
 
+  final FixSuggestion? suggestion;
+
   final int? titleMax;
+
+  final String group;
 
   final String? message;
 
@@ -48,7 +59,17 @@ class Fix {
 
   final String? accountUrl;
 
-  static const _knownKeys = <String>{"kind", "accounts", "fields", "titleMax", "message", "needsDetails", "accountUrl"};
+  static const _knownKeys = <String>{
+    "kind",
+    "accounts",
+    "fields",
+    "suggestion",
+    "titleMax",
+    "group",
+    "message",
+    "needsDetails",
+    "accountUrl",
+  };
 
   final Map<String, Object?> additionalProperties;
 
@@ -58,7 +79,9 @@ class Fix {
     "kind": this.kind.toJson(),
     "accounts": this.accounts.map((item) => item.toJson()).toList(),
     "fields": this.fields.map((item) => item.toJson()).toList(),
+    if (this.suggestion != null) "suggestion": this.suggestion?.toJson(),
     if (this.titleMax != null) "titleMax": this.titleMax,
+    "group": this.group,
     if (this.message != null) "message": this.message,
     "needsDetails": this.needsDetails,
     if (this.accountUrl != null) "accountUrl": this.accountUrl,

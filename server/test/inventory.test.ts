@@ -534,7 +534,7 @@ describe('sales and delisting', () => {
       await crossListed();
       await record(order);
       expect(await delists()).toEqual(['queued']);
-      const sched = new Scheduler(t.db, s.jobs, s.registry, s.posting, s.inventory, s.details, s.renew, s.secondLook, silentLog);
+      const sched = new Scheduler(t.db, s.jobs, s.registry, s.posting, s.inventory, s.details, s.renew, s.secondLook, s.answering, silentLog);
       await sched.tick();
       expect(await delists()).toEqual(['queued']);
       await settings({ takeDown: false });
@@ -656,7 +656,7 @@ describe('sales and delisting', () => {
 
 describe('scheduler', () => {
   it('queues sale checks and imports per connected account at the marketplace pace, once', async () => {
-    const sched = new Scheduler(t.db, s.jobs, s.registry, s.posting, s.inventory, s.details, s.renew, s.secondLook, silentLog);
+    const sched = new Scheduler(t.db, s.jobs, s.registry, s.posting, s.inventory, s.details, s.renew, s.secondLook, s.answering, silentLog);
     const first = await sched.tick();
     expect(first.enqueued).toBe(4); // eBay + Facebook, sales + import each
     const second = await sched.tick();

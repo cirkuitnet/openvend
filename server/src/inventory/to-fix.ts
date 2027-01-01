@@ -5,7 +5,8 @@ import { Remembered } from '../db/remembered.js';
 import type { Account, Item } from '../db/schema.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import type { Matches } from './matches.js';
-import type { ChoiceState, PostingService } from './posting.js';
+import { withAnswers } from './answers.js';
+import type { ChoiceState, PostingService, Question } from './posting.js';
 import type { RenewService } from './renew.js';
 import { type ItemQuery, type ItemSort, itemOrder, matching } from './search.js';
 
@@ -38,6 +39,10 @@ export interface Problem {
   /** Where. One missing photo can hold an item up on several accounts. */
   accounts: { account: Account; details: PostingDetails; title: string | null }[];
   field: ListingField | null;
+  /** What the AI would answer. */
+  suggestion: Question['suggestion'];
+  /** When the AI last answered here. */
+  answeredAt: Date | null;
   titleMax: number | null;
   message: string | null;
   /** Answering the marketplace's questions settles it. */
@@ -48,7 +53,7 @@ export interface Problem {
 
 /** Items that are meant to go up somewhere and can't until a person does something. */
 export class ToFix {
-  private readonly found: Remembered<Map<string, Problem[]>>;
+  private readonly found: Remembered<{ at: Date; problems: Map<string, Problem[]> }>;
 
   constructor(
     private readonly db: Database,
@@ -60,7 +65,8 @@ export class ToFix {
     this.found = new Remembered(db, () => this.look(), matches.compared);
   }
 
-  private async look(): Promise<Map<string, Problem[]>> {
+  private async look(): Promise<{ at: Date; problems: Map<string, Problem[]> }> {
+    const at = new Date();
     const accounts = await this.db.selectFrom('marketplace_account').selectAll().orderBy('created_at').execute();
     const found = new Map<string, Problem[]>();
     for (const account of accounts) {
@@ -68,16 +74,16 @@ export class ToFix {
       const [unanswered, failures] = [await this.posting.unanswered(account), await this.posting.failures(account)];
       const unclear = [...failures].filter(([, f]) => f.mayBeUp || f.accountUrl).map(([id]) => id);
       const minSide = this.registry.get(account.marketplace)?.minPhotoSide;
-      const { rows } = await sql<{ itemId: string; state: ChoiceState; ownTitle: string | null; details: PostingDetails | null; postError: string | null; hasPhoto: boolean }>`
-        SELECT "itemId", state, "ownTitle", details, "postError",
+      const { rows } = await sql<{ itemId: string; state: ChoiceState; ownTitle: string | null; details: PostingDetails | null; answers: PostingDetails | null; answeredAt: Date | null; postError: string | null; hasPhoto: boolean }>`
+        SELECT "itemId", state, "ownTitle", details, answers, "postError", (SELECT updated_at FROM item_answers a WHERE a.item_id = "itemId" AND a.marketplace = ${account.marketplace}) AS "answeredAt",
           EXISTS (SELECT 1 FROM photo WHERE item_id = "itemId" AND storage_key IS NOT NULL) AS "hasPhoto"
         FROM (${await this.posting.states(account)}) s
         WHERE state = ANY(${[...Object.keys(NEEDS), 'failed']}::text[]) OR "itemId" = ANY(${[...unanswered.keys(), ...unclear]}::uuid[])
       `.execute(this.db);
       for (const row of rows) {
-        const here = { account, details: row.details ?? {}, title: row.ownTitle };
+        const here = { account, details: withAnswers(row.details, row.answers), title: row.ownTitle };
         const add = (kind: FixKind, more: Partial<Problem> = {}) => {
-          const problem: Problem = { kind, accounts: [here], field: null, titleMax: null, message: null, needsDetails: false, accountUrl: null, ...more };
+          const problem: Problem = { kind, accounts: [here], field: null, suggestion: null, answeredAt: row.answeredAt, titleMax: null, message: null, needsDetails: false, accountUrl: null, ...more };
           const known = found.get(row.itemId);
           const same = known?.find((p) => sameProblem(p, problem));
           if (same) same.accounts.push(here);
@@ -100,11 +106,11 @@ export class ToFix {
         } else if (row.state === 'failed') {
           add(failure?.aboutItem || failure?.needsDetails ? 'item' : 'failed', { message: row.postError, needsDetails: failure?.needsDetails ?? false });
         } else {
-          for (const field of unanswered.get(row.itemId) ?? []) add('field', { field });
+          for (const { field, suggestion } of unanswered.get(row.itemId) ?? []) add('field', { field, suggestion });
         }
       }
     }
-    return found;
+    return { at, problems: found };
   }
 
   /** Someone changed something, so the next screen has to show it. */
@@ -113,16 +119,75 @@ export class ToFix {
   }
 
   async count(): Promise<number> {
-    return (await this.found.get()).size;
+    return (await this.found.get()).problems.size;
   }
 
-  async page(query: ItemQuery, sort: ItemSort | undefined, limit: number, offset: number) {
-    const problems = await this.found.get();
+  /** What is open, the most frequent first. */
+  async groups(query: ItemQuery): Promise<{ key: string; problem: Problem; items: number }[]> {
+    const { problems } = await this.found.get();
+    const { items } = await matching({ db: this.db, renew: this.renew }, query, [...problems.keys()]);
+    const ids = (await items.select('item.id').execute()).map((r) => r.id);
+    const groups = new Map<string, { key: string; problem: Problem; items: number }>();
+    for (const id of ids) {
+      const all = problems.get(id)!;
+      for (const [key, problem] of new Map(all.map((p) => [groupOf(p), p]))) {
+        const known = groups.get(key);
+        if (known) known.items++;
+        else groups.set(key, { key, problem, items: 1 });
+      }
+    }
+    return [...groups.values()].sort((a, b) => b.items - a.items || a.key.localeCompare(b.key));
+  }
+
+  /**
+   * Answer one question for many items: with `value`, or else each with what the AI suggests for it. Only as
+   * someone saw it: what the AI answered after `shownAt` is left for another look. Returns how many it settled.
+   */
+  async answer(group: string, ids: string[], shownAt: Date, value?: string): Promise<number> {
+    this.forget();
+    const { problems } = await this.found.get();
+    let settled = 0;
+    for (const id of new Set(ids)) {
+      const questions = (problems.get(id) ?? []).filter(
+        (p) => p.kind === 'field' && groupOf(p) === group && (!p.answeredAt || p.answeredAt <= shownAt) && (value !== undefined || p.suggestion),
+      );
+      if (!questions.length) continue;
+      await this.db.transaction().execute(async (trx) => {
+        for (const p of questions) await this.settle(trx, id, p, value);
+      });
+      settled++;
+    }
+    return settled;
+  }
+
+  private async settle(trx: Database, itemId: string, p: Problem, value?: string): Promise<void> {
+    const field = p.field!;
+    const values = value === undefined ? p.suggestion!.values : [value];
+    const name = field.options.find((o) => o.id === values[0])?.name ?? (value === undefined ? p.suggestion!.name : values[0]!);
+    const own = ofItem(p);
+    // The item says it from now on, for every marketplace. What it says already stays.
+    const item = own && (await trx.selectFrom('item').select(['brand', 'size']).where('id', '=', itemId).executeTakeFirst());
+    const toItem = !!item && !item[own!]?.trim();
+    if (toItem) await trx.updateTable('item').set({ [own!]: values[0]!, updated_at: new Date() }).where('id', '=', itemId).execute();
+    for (const { account } of p.accounts) {
+      // As it is now: another question of the same item may have been answered a moment ago.
+      const row = await trx.selectFrom('item_marketplace').select('details').where('item_id', '=', itemId).where('account_id', '=', account.id).executeTakeFirst();
+      const chosen = row?.details ?? {};
+      if (toItem && !field.options.length && !(field.id in (chosen.aspects ?? {}))) continue;
+      await this.posting.choose(trx, itemId, [{ accountId: account.id, enabled: true, details: withAnswer(chosen, field.id, values, name) }], { newItem: false });
+    }
+    if (toItem) await this.posting.edited(trx, itemId);
+  }
+
+  async page(query: ItemQuery, sort: ItemSort | undefined, limit: number, offset: number, group?: string) {
+    const { at, problems: found } = await this.found.get();
+    const problems = group ? new Map([...found].filter(([, all]) => all.some((p) => groupOf(p) === group))) : found;
     const { items, total } = await matching({ db: this.db, renew: this.renew }, query, [...problems.keys()]);
     const rows: Item[] = await items.selectAll('item').orderBy(itemOrder(sort, query.q)).limit(limit).offset(offset).execute();
     return {
       total,
-      failed: [...problems.values()].filter((all) => all.some((p) => p.kind === 'failed')).length,
+      at,
+      failed: [...found.values()].filter((all) => all.some((p) => p.kind === 'failed')).length,
       items: rows.map((item) => ({ item, problems: problems.get(item.id)! })),
     };
   }
@@ -139,6 +204,27 @@ export class ToFix {
     }
     return again.size;
   }
+}
+
+/** A brand or size belongs to the item, unless a marketplace has its own list of them. */
+const ofItem = (p: Problem): 'brand' | 'size' | null =>
+  p.kind !== 'field' ? null : p.field!.id === 'Brand' ? 'brand' : p.field!.id === 'Size' ? 'size' : null;
+
+/** Problems that can be settled together: the same question, or the same answer to look at. */
+export function groupOf(p: Problem): string {
+  if (p.kind !== 'field') return p.kind;
+  const own = p.field!.options.length ? null : ofItem(p);
+  const where = own ?? `${p.accounts[0]!.account.marketplace}:${p.field!.id}`;
+  if (!p.suggestion) return `field:${where}`;
+  // Brands differ from item to item. Of a category there are many of the same.
+  return p.field!.id === 'category' ? `check:${where}:${p.suggestion.value}` : `check:${where}`;
+}
+
+/** What a person chose, with one answer more. */
+function withAnswer(own: PostingDetails, field: string, values: string[], name: string): PostingDetails {
+  if (field === 'category') return { ...own, categoryId: values[0]!, categoryName: name };
+  if (field === 'condition') return { ...own, conditionId: values[0]! };
+  return { ...own, aspects: { ...own.aspects, [field]: values } };
 }
 
 /** One answer settles both. */

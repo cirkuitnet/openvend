@@ -119,9 +119,10 @@ export class JobService {
       const post = job.item_id ? await this.posting.payload(account, job.item_id) : null;
       if (!post) throw new AdapterError('not_found', NOT_WANTED);
       const prepared = this.registry.prepare(account.marketplace, post, post.details ?? {});
-      if (prepared?.missing.length) {
+      const open = prepared && [...prepared.missing, ...prepared.toCheck.map((f) => `a look at the ${f.label.toLowerCase()}`)];
+      if (open?.length) {
         const name = this.registry.get(account.marketplace)!.displayName;
-        throw new AdapterError('unsupported', `${name} needs ${prepared.missing.join(' and ')}. Add it to the item`);
+        throw new AdapterError('unsupported', `${name} needs ${open.join(' and ')}. Add it to the item`);
       }
       payload = prepared ? { ...post, details: prepared.details } : post;
     } else if (job.type === 'read_details') {

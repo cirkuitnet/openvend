@@ -17,12 +17,17 @@ import '../widgets/dialogs.dart';
 import '../widgets/photo_picker.dart';
 import '../widgets/states.dart';
 import 'check_dialog.dart';
+import 'groups.dart';
 
 /// What settles one problem. Saving it puts the item back in line, there is nothing else to press.
 class FixControl extends ConsumerWidget {
-  const FixControl({super.key, required this.item, required this.fix});
+  const FixControl({super.key, required this.item, required this.fix, required this.shownAt, this.many = false});
   final ItemToFix item;
+
+  /// One button above the list confirms them all.
+  final bool many;
   final Fix fix;
+  final DateTime shownAt;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -49,19 +54,46 @@ class FixControl extends ConsumerWidget {
           },
         ),
       ),
+      FixKind.field when fix.suggestion != null => Wrap(
+        spacing: 4,
+        children: [
+          if (!many)
+            Semantics(
+              label: '${fix.suggestion!.name}, ${item.title}',
+              child: AsyncButton(
+                label: 'Confirm',
+                kind: ButtonKind.outlined,
+                onPressed: () => _answerOne(context, null),
+              ),
+            ),
+          IconButton(
+            tooltip: 'Change ${fix.fields.first.label.toLowerCase()} of ${item.title}',
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) => AnswerDialog(
+                field: fix.fields.first,
+                title: '${fix.fields.first.label} for ${item.title}',
+                value: fix.suggestion!.value,
+                onSave: (value) => _answerOne(context, value),
+              ),
+            ),
+          ),
+        ],
+      ),
       FixKind.field => SizedBox(
         width: inputWidth,
         child: switch (fix.fields.first) {
           final field when field.options.isEmpty => _SaveField(
             label: field.label,
-            onSave: (text) => _answer(context, field, text),
+            onSave: (text) => _answer(context, text),
           ),
           final field => ListingFieldInput(
             field,
             label: field.label,
             value: null,
             dense: true,
-            onChanged: (value) => attempt(context, () => _answer(context, field, value)),
+            onChanged: (value) => attempt(context, () => _answer(context, value)),
           ),
         },
       ),
@@ -139,11 +171,22 @@ class FixControl extends ConsumerWidget {
     ],
   );
 
-  Future<void> _answer(BuildContext context, ListingField field, String? value) => _save(
-    context,
-    item.id,
-    _choices((a) => (title: null, details: withAnswer(PostingDetailsInput.fromJson(a.details.toJson()), field, value))),
-  );
+  Future<void> _answer(BuildContext context, String? value) async {
+    if (value != null) await _answerOne(context, value);
+  }
+
+  /// As someone does for many: a null [value] agrees with what is suggested.
+  Future<void> _answerOne(BuildContext context, String? value) async {
+    final container = ProviderScope.containerOf(context);
+    await container
+        .read(apiProvider)
+        .toFix
+        .answerForMany(
+          body: AnswerForManyRequest(group: fix.group, shownAt: shownAt, ids: [item.id], value: value),
+        );
+    container.read(fixFocusProvider.notifier).settled([item.id]);
+    refreshInventory(container.invalidate);
+  }
 
   Future<void> _addPhotos(BuildContext context) async {
     final container = ProviderScope.containerOf(context);

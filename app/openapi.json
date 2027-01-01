@@ -2192,6 +2192,14 @@
           },
           "smartSearch": {
             "type": "boolean"
+          },
+          "autoFill": {
+            "type": "boolean"
+          },
+          "fillAsksFor": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -2202,7 +2210,8 @@
           "headers",
           "readsPhotos",
           "autoDraft",
-          "smartSearch"
+          "smartSearch",
+          "autoFill"
         ]
       },
       "ListingDraft": {
@@ -3216,6 +3225,21 @@
           "ownTitle"
         ]
       },
+      "FixSuggestion": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "name"
+        ]
+      },
       "Fix": {
         "type": "object",
         "properties": {
@@ -3234,10 +3258,20 @@
               "$ref": "#/components/schemas/ListingField"
             }
           },
+          "suggestion": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FixSuggestion"
+              }
+            ]
+          },
           "titleMax": {
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
+          },
+          "group": {
+            "type": "string"
           },
           "message": {
             "type": "string"
@@ -3254,6 +3288,7 @@
           "kind",
           "accounts",
           "fields",
+          "group",
           "needsDetails"
         ]
       },
@@ -3298,6 +3333,11 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "shownAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
           "failed": {
             "type": "integer",
             "minimum": -9007199254740991,
@@ -3312,6 +3352,7 @@
         },
         "required": [
           "total",
+          "shownAt",
           "failed",
           "items"
         ]
@@ -4309,6 +4350,57 @@
         ]
       },
       "BulkTagResult": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "FixGroup": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/FixKind"
+          },
+          "marketplace": {
+            "type": "string"
+          },
+          "field": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ListingField"
+              }
+            ]
+          },
+          "toCheck": {
+            "type": "boolean"
+          },
+          "answer": {
+            "type": "string"
+          },
+          "items": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "key",
+          "kind",
+          "toCheck",
+          "items"
+        ]
+      },
+      "AnswerResult": {
         "type": "object",
         "properties": {
           "items": {
@@ -8127,6 +8219,12 @@
                   "smartSearch": {
                     "default": true,
                     "type": "boolean"
+                  },
+                  "autoFill": {
+                    "type": "boolean"
+                  },
+                  "agreeToFill": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -9300,6 +9398,16 @@
             "in": "query",
             "name": "sort",
             "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "in": "query",
+            "name": "group",
+            "required": false,
+            "description": "Only items with this problem, see `listFixGroups`."
           }
         ],
         "responses": {
@@ -9309,6 +9417,209 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ToFixPage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/items/to-fix/groups": {
+      "get": {
+        "operationId": "listFixGroups",
+        "tags": [
+          "to-fix"
+        ],
+        "description": "The problems of the items that need fixing, of those these filters show, the most frequent first. Those of a `field` can be settled for many at once.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "description": "Every word has to match, in any form: \"boots\" finds \"boot\". Alternatives: \"dress|gown\"."
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "minPriceCents",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "maxPriceCents",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 50
+            },
+            "in": "query",
+            "name": "marketplace",
+            "required": false,
+            "description": "Only items live there, or sold there. \"none\": not live anywhere."
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "minDays",
+            "required": false,
+            "description": "For sale at least this many days."
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "maxDays",
+            "required": false,
+            "description": "For sale at most this many days."
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ItemMissing"
+                }
+              ]
+            },
+            "in": "query",
+            "name": "missing",
+            "required": false
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ItemStatus"
+                }
+              ]
+            },
+            "in": "query",
+            "name": "status",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 50
+            },
+            "in": "query",
+            "name": "tag",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "pending",
+            "required": false,
+            "description": "Only items with a listing that is marked pending."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "renewable",
+            "required": false,
+            "description": "Only items with a listing that can be renewed now and neither waits for that nor renews by itself."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FixGroup"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/items/to-fix/answer": {
+      "post": {
+        "operationId": "answerForMany",
+        "tags": [
+          "to-fix"
+        ],
+        "description": "Answer one question for many items: with `value`, or without it each with what the AI suggests. They go back in line.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "group": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  },
+                  "shownAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  "ids": {
+                    "minItems": 1,
+                    "maxItems": 20000,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  },
+                  "value": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "group",
+                  "shownAt",
+                  "ids"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnswerResult"
                 }
               }
             }

@@ -37,13 +37,15 @@ export interface PreparedForm {
   unanswered: ListingField[];
   /** What a person still has to say, as in "a condition". */
   missing: string[];
+  /** Answered by the AI only, and nobody has looked at it. */
+  toCheck: ListingField[];
 }
 
 /** A marketplace changes its lists now and then. After this its form is looked at again. */
 const OFFER_LASTS_MS = 14 * 86_400_000;
 const offerKey = (categoryId: string, field: string) => JSON.stringify([categoryId, field]);
 
-function isAnswered(field: ListingField, details: PostingDetails): boolean {
+export function isAnswered(field: ListingField, details: PostingDetails): boolean {
   if (field.id === 'category') return !!details.categoryId;
   if (field.id === 'condition') return !!details.conditionId;
   return !!details.aspects?.[field.id]?.length;
@@ -133,7 +135,7 @@ export class MarketplaceRegistry {
     const form = this.forms.get(id)?.(item, chosen, (categoryId, field) => this.offered(id, categoryId, field));
     if (!form) return null;
     const unanswered = form.fields.filter((f) => f.needs && !isAnswered(f, form.details));
-    return { ...form, unanswered, missing: unanswered.map((f) => f.needs!) };
+    return { ...form, unanswered, missing: unanswered.map((f) => f.needs!), toCheck: form.fields.filter((f) => form.details.check?.includes(f.id) && isAnswered(f, form.details)) };
   }
 
   supports(id: string, jobType: MarketplaceJobType): boolean {

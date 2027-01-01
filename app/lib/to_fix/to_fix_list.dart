@@ -9,6 +9,7 @@ import '../theme.dart';
 import '../widgets/buttons.dart';
 import '../widgets/states.dart';
 import 'fix_row.dart';
+import 'groups.dart';
 
 /// Everything that can't go up until someone does something about it.
 class ToFixList extends ConsumerWidget {
@@ -18,9 +19,18 @@ class ToFixList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.listen(fixFocusProvider, (old, now) {
+      if (old?.group?.key != now.group?.key) ref.invalidate(toFixProvider(query));
+    });
+    ref.listen(toFixProvider(query), (_, now) {
+      // The last one is settled: back to everything else.
+      if (now.isLoading || now.value?.total != 0 || ref.read(fixFocusProvider).group == null) return;
+      ref.read(fixFocusProvider.notifier).show(null);
+    });
+    final focus = ref.watch(fixFocusProvider);
     final page = ref.watch(toFixProvider(query));
     return switch (page) {
-      AsyncValue(:final value?) when value.items.isEmpty => SliverToBoxAdapter(
+      AsyncValue(:final value?) when value.items.isEmpty && focus.group == null => SliverToBoxAdapter(
         child: query.text.isEmpty && query.tag == null && query.filters == noFilters
             ? const EmptyState(
                 icon: Icons.check,
@@ -33,7 +43,13 @@ class ToFixList extends ConsumerWidget {
         padding: EdgeInsets.symmetric(horizontal: padding),
         sliver: SliverMainAxisGroup(
           slivers: [
-            if (value.failed > 0) SliverToBoxAdapter(child: _TryAgain(value.failed)),
+            if (value.failed > 0 && (focus.group == null || focus.group!.kind == FixKind.failed))
+              SliverToBoxAdapter(child: _TryAgain(value.failed)),
+            SliverToBoxAdapter(child: FixGroups(query: query)),
+            if (focus.group?.kind == FixKind.field)
+              PinnedHeaderSliver(
+                child: FixForMany(page: value, loading: page.isLoading),
+              ),
             DecoratedSliver(
               decoration: BoxDecoration(
                 color: context.colors.surfaceContainerLowest,
@@ -43,7 +59,8 @@ class ToFixList extends ConsumerWidget {
               sliver: SliverList.separated(
                 itemCount: value.items.length,
                 separatorBuilder: (_, _) => const Divider(),
-                itemBuilder: (_, i) => FixRow(key: ValueKey(value.items[i].id), item: value.items[i]),
+                itemBuilder: (_, i) =>
+                    FixRow(key: ValueKey(value.items[i].id), item: value.items[i], shownAt: value.shownAt),
               ),
             ),
           ],

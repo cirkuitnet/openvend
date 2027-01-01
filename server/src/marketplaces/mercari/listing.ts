@@ -104,13 +104,20 @@ const FIELDS: ListingField[] = [
 ];
 
 export const mercariForm: ListingForm = (item, chosen, offered) => {
-  const category = MERCARI_CATEGORY_PATHS.find((c) => c === chosen.categoryId) ?? mercariCategoryFor(item);
+  const same = MERCARI_CATEGORY_PATHS.find((c) => c === chosen.categoryId);
+  const category = same ?? mercariCategoryFor(item);
   const condition = MERCARI_CONDITIONS.find((c) => c === chosen.conditionId) ?? conditionFor(item.condition);
   // What a person typed stays, also when they emptied it. Otherwise the item's own.
+  const known = new Set<string>();
   const aspects = { ...chosen.aspects };
   for (const [name, own] of [['Brand', item.brand], ['Size', item.size]] as const) {
-    if (!(name in aspects) && own?.trim()) aspects[name] = [own.trim().slice(0, 200)];
+    // What the item says itself goes before what the AI found when it said nothing.
+    if (!own?.trim() || (name in aspects && !chosen.suggested?.includes(name))) continue;
+    aspects[name] = [own.trim().slice(0, 200)];
+    known.add(name);
   }
+  if (!same) known.add('category');
+  const still = (names?: string[]) => names?.filter((name) => !known.has(name));
   const sizes = category ? offered?.(category, 'Size') : undefined;
   const sized = sizes ? sizes.length > 0 : !!category && HAS_SIZES.has(category);
   if (sizes?.length && aspects.Size) {
@@ -122,6 +129,8 @@ export const mercariForm: ListingForm = (item, chosen, offered) => {
     fields: sizes && !sized ? FIELDS : [...FIELDS, { ...SIZE, options: options(sizes ?? []), ...(sized ? { needs: 'a size' } : {}) }],
     details: {
       ...chosen,
+      ...(chosen.suggested ? { suggested: still(chosen.suggested) } : {}),
+      ...(chosen.check ? { check: still(chosen.check) } : {}),
       ...(category ? { categoryId: category, categoryName: category } : {}),
       ...(condition ? { conditionId: condition } : {}),
       ...(Object.keys(aspects).length ? { aspects } : {}),

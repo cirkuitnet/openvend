@@ -4,7 +4,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api.dart';
 import '../core/data.dart';
+import '../core/format.dart';
 import '../theme.dart';
+import '../widgets/buttons.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/info_tip.dart';
 import '../widgets/page.dart';
@@ -34,7 +36,7 @@ class _Sent extends StatelessWidget {
     return TipTitle(
       'Item photos and what you type about them go to $who.',
       'For a listing: up to four photos, what you typed in the title, description and details, and your tag names. '
-          'Photos are made smaller first, and lose hidden data such as where they were taken. For the details eBay asks: the same, and what the '
+          'Photos are made smaller first, and lose hidden data such as where they were taken. For the details marketplaces ask: the same, and what the '
           'item was copied with. For the text of each marketplace: the same details, without photos. For a search: the '
           'sentence, and the names of your marketplaces and tags. Never prices, costs, notes, sales or buyers.',
       style: context.text.bodyMedium,
@@ -118,22 +120,30 @@ class _On extends ConsumerWidget {
   const _On(this.settings);
   final AiSettings settings;
 
-  Future<void> _set(BuildContext context, WidgetRef ref, {bool? autoDraft, bool? smartSearch}) =>
-      attempt(context, () async {
-        await ref
-            .read(apiProvider)
-            .ai
-            .setAiSettings(
-              body: SetAiSettingsRequest(
-                provider: settings.provider,
-                baseUrl: settings.baseUrl,
-                model: settings.model,
-                autoDraft: autoDraft ?? settings.autoDraft,
-                smartSearch: smartSearch ?? settings.smartSearch,
-              ),
-            );
-        _refresh(ref);
-      });
+  Future<void> _set(
+    BuildContext context,
+    WidgetRef ref, {
+    bool? autoDraft,
+    bool? smartSearch,
+    bool? autoFill,
+    bool? agreeToFill,
+  }) => attempt(context, () async {
+    await ref
+        .read(apiProvider)
+        .ai
+        .setAiSettings(
+          body: SetAiSettingsRequest(
+            provider: settings.provider,
+            baseUrl: settings.baseUrl,
+            model: settings.model,
+            autoDraft: autoDraft ?? settings.autoDraft,
+            smartSearch: smartSearch ?? settings.smartSearch,
+            autoFill: autoFill ?? settings.autoFill,
+            agreeToFill: agreeToFill,
+          ),
+        );
+    _refresh(ref);
+  });
 
   Future<void> _remove(BuildContext context, WidgetRef ref) async {
     final ok = await confirm(
@@ -186,6 +196,25 @@ class _On extends ConsumerWidget {
               value: settings.smartSearch,
               onChanged: (on) => _set(context, ref, smartSearch: on),
             ),
+            SwitchListTile(
+              title: const TipTitle(
+                'Fill in what marketplaces ask',
+                'Finds the category, brand, size and more for your items by itself, also before you list them. What it '
+                    'finds waits under To fix until you confirm it. It never fills in the condition.',
+              ),
+              value: settings.autoFill,
+              onChanged: (on) => _set(context, ref, autoFill: on),
+            ),
+            if (settings.fillAsksFor case final items?)
+              ListTile(
+                title: Text('Fill in ${plural(items, 'item')} now?'),
+                subtitle: Text('${_providerName(settings.provider)} charges you for it.'),
+                trailing: AsyncButton(
+                  label: 'Start',
+                  kind: ButtonKind.outlined,
+                  onPressed: () => _set(context, ref, agreeToFill: true),
+                ),
+              ),
           ],
         ),
         const SizedBox(height: 14),

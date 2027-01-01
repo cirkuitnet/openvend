@@ -44,6 +44,7 @@ Main tables (`server/src/db/schema.ts`):
 | `item_marketplace` | What a person chose for one item on one account: on or off, own price and text, answers to what it asks, why posting failed. No row: the account's settings decide. |
 | `sale_event` | One sale, unique per order line, so reports can repeat. `applied_quantity` is put back if the sale is cancelled. |
 | `job`, `import_run`, `alert`, `worker` | The queue, statistics of imports, what a person should see, registered workers. |
+| `item_answers` | What the AI answered of a marketplace's questions about an item, apart from what people chose. |
 | `item_distinct`, `match_opinion` | Pairs a person, or the AI, called different. |
 | `ai_settings`, `sku_settings`, `push_settings`, `login_provider` | Settings, at most one row each. Keys are sealed. |
 | `push_device` | Phones that get [notifications](notifications.md). |
@@ -135,6 +136,10 @@ details.
 Right before the step that makes a listing public, a worker reports `publishing`, and the server says yes once per job.
 Before that, a failed post is safe to repeat. After that it never is, unless the marketplace itself said that nothing went up
 (`notUp`). An API whose repeats can't make a second listing says `safeToRepost`.
+
+**Answers.** `answering.ts` has the AI answer what marketplaces ask about every item ahead of time. `withAnswers` in `answers.ts` is the
+one place that puts its answers and a person's together, and `apart` takes them apart again when a form is saved. First counts what a
+person chose, then the item's own fields, then the AI, then word rules. Names in `check` hold the item back until a person agreed.
 
 **To fix** (`server/src/inventory/to-fix.ts`) shows what keeps items back: something missing, or a post that failed.
 

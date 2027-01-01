@@ -176,7 +176,7 @@ export async function prepareListing(catalog: EbayCatalog, facts: ItemFacts, cho
   // Marks for answers that are still the AI's.
   const open = (name: string) => !(name in (chosen.aspects ?? {})) || chosen.aspects?.[name] === aspects[name];
   const suggested = chosen.suggested?.filter(open);
-  const check = chosen.check?.filter((name) => suggested?.includes(name) && aspects[name]);
+  const check = chosen.check?.filter((name) => suggested?.includes(name) && (name === 'category' ? chosen.categoryId : aspects[name]));
   return {
     details: {
       categoryId: category.id,

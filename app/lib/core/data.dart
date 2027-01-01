@@ -311,6 +311,30 @@ class ItemsQueryNotifier extends Notifier<ItemsQuery> {
 
 final itemsQueryProvider = NotifierProvider<ItemsQueryNotifier, ItemsQuery>(ItemsQueryNotifier.new);
 
+/// The problem someone settles for many items at once. What the AI answered starts out ticked, what is
+/// empty doesn't: [flipped] are the items where someone changed that.
+typedef FixFocus = ({FixGroup? group, Set<String> flipped});
+
+extension FixTicks on FixFocus {
+  bool ticked(String itemId) => (group?.toCheck ?? false) != flipped.contains(itemId);
+}
+
+class FixFocusNotifier extends Notifier<FixFocus> {
+  @override
+  FixFocus build() => (group: null, flipped: const {});
+  void show(FixGroup? group) => state = (group: group, flipped: const {});
+  void tick(Iterable<String> itemIds, {required bool on}) {
+    final ids = itemIds.toSet();
+    final usual = state.group?.toCheck ?? false;
+    state = (group: state.group, flipped: on == usual ? state.flipped.difference(ids) : state.flipped.union(ids));
+  }
+
+  void settled(Iterable<String> itemIds) =>
+      state = (group: state.group, flipped: state.flipped.difference(itemIds.toSet()));
+}
+
+final fixFocusProvider = NotifierProvider.autoDispose<FixFocusNotifier, FixFocus>(FixFocusNotifier.new);
+
 /// The items that can't go up until someone does something, loaded page by page.
 class ToFixNotifier extends PagedNotifier<ToFixPage> {
   ToFixNotifier(this.query);
@@ -319,6 +343,7 @@ class ToFixNotifier extends PagedNotifier<ToFixPage> {
   @override
   Future<ToFixPage> fetch(int offset, int limit) {
     final q = query.toRequest();
+    final group = ref.read(fixFocusProvider).group?.key;
     return ref
         .read(apiProvider)
         .toFix
@@ -336,6 +361,7 @@ class ToFixNotifier extends PagedNotifier<ToFixPage> {
           sort: query.sort,
           offset: offset,
           limit: limit,
+          group: group,
         );
   }
 
@@ -349,12 +375,33 @@ class ToFixNotifier extends PagedNotifier<ToFixPage> {
     return ToFixPage(
       items: [...page.items, ...next.items.where((i) => !seen.contains(i.id))],
       total: next.total,
+      // What came first was seen first.
+      shownAt: page.shownAt,
       failed: next.failed,
     );
   }
 }
 
 final toFixProvider = AsyncNotifierProvider.autoDispose.family<ToFixNotifier, ToFixPage, ItemsQuery>(ToFixNotifier.new);
+
+final fixGroupsProvider = FutureProvider.autoDispose.family<List<FixGroup>, ItemsQuery>((ref, query) {
+  final q = query.toRequest();
+  return ref
+      .watch(apiProvider)
+      .toFix
+      .listFixGroups(
+        q: q.q,
+        tag: q.tag,
+        minPriceCents: q.minPriceCents,
+        maxPriceCents: q.maxPriceCents,
+        marketplace: q.marketplace,
+        minDays: q.minDays,
+        maxDays: q.maxDays,
+        missing: q.missing,
+        pending: q.pending,
+        renewable: q.renewable,
+      );
+});
 
 /// What sold and isn't with its buyer yet.
 final toHandOverProvider = FutureProvider.autoDispose<SalesToHandOver>(
@@ -385,6 +432,7 @@ void refreshInventory(void Function(ProviderOrFamily) invalidate) {
     statsProvider,
     itemsProvider,
     toFixProvider,
+    fixGroupsProvider,
     itemProvider,
     tagsProvider,
     skuSettingsProvider,

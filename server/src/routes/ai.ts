@@ -59,10 +59,14 @@ const SettingsDto = z
     readsPhotos: z.boolean().nullable(),
     autoDraft: z.boolean(),
     smartSearch: z.boolean(),
+    /** Answer by itself what marketplaces ask about items. */
+    autoFill: z.boolean(),
+    /** A paid model would go through this many items. It waits until someone agrees with `agreeToFill`. */
+    fillAsksFor: z.number().int().optional(),
   })
   .meta({ id: 'AiSettings' });
 
-const toSettingsDto = (a: AiSettings, headers: string[]): z.infer<typeof SettingsDto> => ({
+const toSettingsDto = (a: AiSettings, headers: string[], asksFor: number | null): z.infer<typeof SettingsDto> => ({
   provider: a.provider,
   baseUrl: a.base_url,
   model: a.model,
@@ -71,6 +75,8 @@ const toSettingsDto = (a: AiSettings, headers: string[]): z.infer<typeof Setting
   readsPhotos: a.reads_photos,
   autoDraft: a.auto_draft,
   smartSearch: a.smart_search,
+  autoFill: a.auto_fill,
+  fillAsksFor: asksFor ?? undefined,
 });
 
 const DraftDto = z
@@ -174,7 +180,7 @@ export const aiRoutes =
       },
       async () => {
         const a = await ai.settings();
-        return a ? { settings: toSettingsDto(a, ai.headerNames(a)) } : {};
+        return a ? { settings: toSettingsDto(a, ai.headerNames(a), await s.answering.asksFor()) } : {};
       },
     );
 
@@ -213,13 +219,16 @@ export const aiRoutes =
             model: z.string().trim().min(1).max(200),
             autoDraft: z.boolean().default(true),
             smartSearch: z.boolean().default(true),
+            /** Left out: as it was, or on. */
+            autoFill: z.boolean().optional(),
+            agreeToFill: z.boolean().optional(),
           }),
           response: { 200: SettingsDto },
         },
         preHandler: requireAdmin(db),
       },
       async (req) => {
-        const { model, autoDraft, smartSearch } = req.body;
+        const { model, autoDraft, smartSearch, autoFill, agreeToFill } = req.body;
         const current = await ai.settings();
         const { provider, baseUrl, apiKey, headers } = connection(req.body, current);
         const headerNames = Object.keys(headers);
@@ -233,6 +242,9 @@ export const aiRoutes =
           reads_photos: same ? current.reads_photos : null,
           auto_draft: autoDraft,
           smart_search: smartSearch,
+          auto_fill: autoFill ?? current?.auto_fill ?? true,
+          // A yes is for this provider only.
+          fill_agreed: agreeToFill ?? (current?.provider === provider && current.fill_agreed),
           updated_at: new Date(),
         };
         const saved = await db
@@ -241,7 +253,7 @@ export const aiRoutes =
           .onConflict((oc) => oc.column('id').doUpdateSet(values))
           .returningAll()
           .executeTakeFirstOrThrow();
-        return toSettingsDto(saved, headerNames);
+        return toSettingsDto(saved, headerNames, await s.answering.asksFor());
       },
     );
 

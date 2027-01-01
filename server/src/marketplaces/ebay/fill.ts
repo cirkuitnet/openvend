@@ -56,8 +56,9 @@ export class EbayFiller {
     return rows.map((r) => r.id);
   }
 
+  /** Whether it may do so without being asked. */
   async isOn(): Promise<boolean> {
-    return (await this.ai.settings()) !== null;
+    return (await this.ai.settings())?.auto_fill ?? false;
   }
 
   /** Throws an AiError when the model can't be asked. */

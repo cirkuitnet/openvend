@@ -4,7 +4,8 @@ import { type Database, json } from '../db/index.js';
 import type { Account, Item, Job } from '../db/schema.js';
 import { ASKED_FOR, afterQuiet, pacingOf } from '../jobs/pacing.js';
 import { type JobQueue, MAY_BE_UP } from '../jobs/queue.js';
-import type { ItemFacts, MarketplaceRegistry } from '../marketplaces/registry.js';
+import { type ItemFacts, type MarketplaceRegistry, isAnswered } from '../marketplaces/registry.js';
+import { apart, saveAnswers, withAnswers } from './answers.js';
 import { raiseAlert, resolveAlerts } from './alerts.js';
 import { type DetailsService, MAX_TRIES } from './details.js';
 import type { Matches } from './matches.js';
@@ -189,12 +190,24 @@ export interface Choice {
   ownPriceCents: number | null;
   ownTitle: string | null;
   ownDescription: string | null;
+  /** What a person chose. See `withAnswers` for all of it. */
   details: PostingDetails | null;
+  answers: PostingDetails | null;
   postError: string | null;
   /** Someone pressed "List now", and it isn't queued yet. */
   askedAt: Date | null;
   state: ChoiceState;
 }
+
+/** What a marketplace wants to know about an item, and what the AI would say. */
+export interface Question {
+  field: ListingField;
+  /** Its answer, and how to show it. Null: it has none. */
+  suggestion: { value: string; values: string[]; name: string } | null;
+}
+
+/** As in "a condition" or "a look at the category". */
+const inNeed = ({ field, suggestion }: Question) => (suggestion ? `a look at the ${field.label.toLowerCase()}` : (field.needs ?? field.label));
 
 const ABOUT_THE_ITEM = ['needs_price', 'needs_photo', 'needs_title', 'needs_details', 'needs_description'] as const satisfies ChoiceState[];
 
@@ -275,7 +288,7 @@ export class PostingService {
         -- Would go up here if someone agreed to list what is live elsewhere.
         NOT e.enabled AND m.item_id IS NULL AND elsewhere.item_id IS NOT NULL AND here.item_id IS NULL
           AND i.status = 'active' AND i.quantity > 0 AS offered,
-        i.price_cents AS "itemPriceCents", m.price_cents AS "ownPriceCents", m.title AS "ownTitle", m.description AS "ownDescription", m.details, m.post_error AS "postError", m.asked_at AS "askedAt",
+        i.price_cents AS "itemPriceCents", m.price_cents AS "ownPriceCents", m.title AS "ownTitle", m.description AS "ownDescription", m.details, a.details AS answers, m.post_error AS "postError", m.asked_at AS "askedAt",
         CASE
           WHEN here.live THEN 'listed'
           WHEN NOT e.enabled THEN 'off'
@@ -294,6 +307,7 @@ export class PostingService {
         END AS state
       FROM item i
       LEFT JOIN item_marketplace m ON m.item_id = i.id AND m.account_id = ${account.id}
+      LEFT JOIN item_answers a ON a.item_id = i.id AND a.marketplace = ${account.marketplace}
       LEFT JOIN (
         SELECT item_id, bool_or(status IN ('active', 'draft', 'unknown')) AS live
         FROM listing WHERE account_id = ${account.id} AND item_id IS NOT NULL ${among('item_id')} GROUP BY item_id
@@ -344,7 +358,8 @@ export class PostingService {
       ...choice,
       ...(await this.turn(account, choice, now)),
       priceCents: this.priceOn(choice, account),
-      missing: missing.map((f) => f.needs!),
+      details: withAnswers(choice.details, choice.answers),
+      missing: missing.map(inNeed),
       mayBeUp: failure?.mayBeUp ?? false,
       needsDetails: failure?.needsDetails ?? false,
       accountUrl: failure?.accountUrl ?? null,
@@ -353,17 +368,22 @@ export class PostingService {
   }
 
   /** The questions of the marketplace that items in line leave open. Without `only`: all of them. */
-  async unanswered(account: Account, only?: readonly string[], fresh = false): Promise<Map<string, ListingField[]>> {
-    const open = new Map<string, ListingField[]>();
-    if (!this.registry.hasForm(account.marketplace)) return open;
-    const { rows } = await sql<ItemFacts & { id: string; details: PostingDetails | null }>`
-      SELECT i.id, COALESCE(s."ownTitle", i.title) AS title, i.brand, i.size, i.condition, i.category, s.details
+  async unanswered(account: Account, only?: readonly string[], fresh = false): Promise<Map<string, Question[]>> {
+    const open = new Map<string, Question[]>();
+    const { rows } = await sql<ItemFacts & { id: string; details: PostingDetails | null; answers: PostingDetails | null; asked: ListingField[] | null }>`
+      SELECT i.id, COALESCE(s."ownTitle", i.title) AS title, i.brand, i.size, i.condition, i.category, s.details, s.answers, a.open AS asked
       FROM (${await this.states(account, { only, fresh })}) s JOIN item i ON i.id = s."itemId"
+      LEFT JOIN item_answers a ON a.item_id = i.id AND a.marketplace = ${account.marketplace}
       WHERE s.state = 'waiting'
     `.execute(this.db);
-    for (const { id, details, ...item } of rows) {
-      const fields = this.registry.prepare(account.marketplace, item, details ?? {})!.unanswered;
-      if (fields.length) open.set(id, fields);
+    for (const { id, details, answers, asked, ...item } of rows) {
+      const all = withAnswers(details, answers);
+      const form = this.registry.prepare(account.marketplace, item, all);
+      const questions = form
+        ? [...form.unanswered, ...form.toCheck]
+        : // Asked when the AI filled in the form. Another category asks something else.
+          (details?.categoryId && details.categoryId !== answers?.categoryId ? [] : (asked ?? [])).filter((f) => stillOpen(f, all, item));
+      if (questions.length) open.set(id, questions.map((field) => ({ field, suggestion: suggestionFor(field, form?.details ?? all) })));
     }
     return open;
   }
@@ -500,12 +520,18 @@ export class PostingService {
   /** Save what a person chose. */
   async choose(trx: Database, itemId: string, choices: ChoiceInput[], opts: { newItem: boolean }): Promise<void> {
     for (const c of choices) {
+      // A form sends the AI's answers back with their marks. Those stay the AI's.
+      const { own, ai } = c.details ? apart(c.details) : { own: c.details, ai: null };
+      if (ai) {
+        const account = await trx.selectFrom('marketplace_account').select('marketplace').where('id', '=', c.accountId).executeTakeFirst();
+        if (account) await saveAnswers(trx, itemId, account.marketplace, { details: ai });
+      }
       const row = {
         enabled: c.enabled,
         ...(c.priceCents !== undefined ? { price_cents: c.priceCents } : {}),
         ...(c.title !== undefined ? { title: c.title } : {}),
         ...(c.description !== undefined ? { description: c.description } : {}),
-        ...(c.details !== undefined ? { details: c.details && json(c.details) } : {}),
+        ...(own !== undefined ? { details: own && json(own) } : {}),
         updated_at: new Date(),
         ...(c.enabled ? {} : { asked_at: null }),
       };
@@ -732,7 +758,7 @@ export class PostingService {
       price: { amountCents: this.priceOn(choice, account)!, currency: item.currency.trim() },
       quantity: item.quantity,
       photoIds: photos.map((p) => p.id),
-      ...(choice.details ? { details: choice.details } : {}),
+      ...(choice.details || choice.answers ? { details: withAnswers(choice.details, choice.answers) } : {}),
       ...(descriptor?.executor === 'worker' && own && typeof own === 'object' ? { settings: own as Record<string, unknown> } : {}),
       ...(listed ? { knownExternalIds: listed.filter((l) => sameTitle(l.title, title)).map((l) => l.external_id) } : {}),
       ...Object.fromEntries(Object.entries(optional).filter(([, v]) => v !== null)),
@@ -789,6 +815,24 @@ export class PostingService {
       .onConflict((oc) => oc.columns(['item_id', 'account_id']).doUpdateSet(row))
       .execute();
   }
+}
+
+/** What the item says by now settles it as well. */
+function stillOpen(field: ListingField, details: PostingDetails, item: ItemFacts): boolean {
+  const own = (field.id === 'Brand' ? item.brand : field.id === 'condition' ? item.condition : /\bsize$/i.test(field.id) ? item.size : null)?.trim().toLowerCase();
+  const chosen = field.id in (details.aspects ?? {}) && !details.suggested?.includes(field.id);
+  // Where there is a list, it has to be on it.
+  if (own && !chosen && (field.options.length ? field.options.some((o) => o.name.toLowerCase() === own) : field.id !== 'condition')) return false;
+  return !isAnswered(field, details) || !!details.check?.includes(field.id);
+}
+
+/** What the AI says, for someone to agree with. */
+function suggestionFor({ id, options }: ListingField, details: PostingDetails): Question['suggestion'] {
+  if (!details.check?.includes(id)) return null;
+  const value = id === 'category' ? details.categoryId : id === 'condition' ? details.conditionId : details.aspects?.[id]?.[0];
+  if (!value) return null;
+  const name = id === 'category' ? details.categoryName : id === 'condition' ? undefined : details.aspects![id]!.join(', ');
+  return { value, values: id === 'category' || id === 'condition' ? [value] : details.aspects![id]!, name: name ?? options.find((o) => o.id === value)?.name ?? value };
 }
 
 /** Photos a marketplace takes. One that couldn't be measured is left for it to judge. */

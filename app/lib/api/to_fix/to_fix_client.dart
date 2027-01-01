@@ -8,6 +8,9 @@ import '../items/models/item_marketplace.dart' as models show ItemMarketplace;
 import '../items/models/item_missing.dart' as models show ItemMissing;
 import '../items/models/item_sort.dart' as models show ItemSort;
 import '../items/models/item_status.dart' as models show ItemStatus;
+import 'models/answer_for_many_request.dart' as models show AnswerForManyRequest;
+import 'models/answer_result.dart' as models show AnswerResult;
+import 'models/fix_group.dart' as models show FixGroup;
 import 'models/retry_result.dart' as models show RetryResult;
 import 'models/settle_listing_request.dart' as models show SettleListingRequest;
 import 'models/to_fix_page.dart' as models show ToFixPage;
@@ -48,6 +51,9 @@ class ToFixClient {
     /// Only items with a listing that can be renewed now and neither waits for that nor renews by itself.
     String? renewable,
     models.ItemSort? sort,
+
+    /// Only items with this problem, see `listFixGroups`.
+    String? group,
   }) async {
     final _options = (options ?? Options()).copyWith(
       method: "GET",
@@ -74,10 +80,98 @@ class ToFixClient {
         if (pending != null) "pending": pending,
         if (renewable != null) "renewable": renewable,
         if (sort != null) "sort": sort.toJson(),
+        if (group != null) "group": group,
       },
       cancelToken: cancelToken,
     );
     return models.ToFixPage.fromJson(response.data as Map<String, Object?>);
+  }
+
+  /// The problems of the items that need fixing, of those these filters show, the most frequent first. Those of a `field` can be settled for many at once.
+  Future<List<models.FixGroup>> listFixGroups({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+
+    /// Every word has to match, in any form: "boots" finds "boot". Alternatives: "dress|gown".
+    String? q,
+    int? minPriceCents,
+    int? maxPriceCents,
+
+    /// Only items live there, or sold there. "none": not live anywhere.
+    String? marketplace,
+
+    /// For sale at least this many days.
+    int? minDays,
+
+    /// For sale at most this many days.
+    int? maxDays,
+    models.ItemMissing? missing,
+    models.ItemStatus? status,
+    String? tag,
+
+    /// Only items with a listing that is marked pending.
+    String? pending,
+
+    /// Only items with a listing that can be renewed now and neither waits for that nor renews by itself.
+    String? renewable,
+  }) async {
+    final _options = (options ?? Options()).copyWith(
+      method: "GET",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      headers: {...?options?.headers, 'Accept': "application/json"},
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/items/to-fix/groups",
+      options: _options,
+      queryParameters: <String, Object?>{
+        if (q != null) "q": q,
+        if (minPriceCents != null) "minPriceCents": minPriceCents,
+        if (maxPriceCents != null) "maxPriceCents": maxPriceCents,
+        if (marketplace != null) "marketplace": marketplace,
+        if (minDays != null) "minDays": minDays,
+        if (maxDays != null) "maxDays": maxDays,
+        if (missing != null) "missing": missing.toJson(),
+        if (status != null) "status": status.toJson(),
+        if (tag != null) "tag": tag,
+        if (pending != null) "pending": pending,
+        if (renewable != null) "renewable": renewable,
+      },
+      cancelToken: cancelToken,
+    );
+    return (response.data as List<Object?>)
+        .map((item) => models.FixGroup.fromJson(item as Map<String, Object?>))
+        .toList();
+  }
+
+  /// Answer one question for many items: with `value`, or without it each with what the AI suggests. They go back in line.
+  Future<models.AnswerResult> answerForMany({
+    Map<String, Object?> extra = const {},
+    CancelToken? cancelToken,
+    Options? options,
+    required models.AnswerForManyRequest body,
+  }) async {
+    final _options = (options ?? Options()).copyWith(
+      method: "POST",
+      responseType: ResponseType.json,
+      extra: {...?options?.extra, ...extra},
+      contentType: "application/json",
+      headers: {
+        for (final entry in (options?.headers ?? const <String, Object?>{}).entries)
+          if (entry.key.toLowerCase() != 'content-type') entry.key: entry.value,
+        'Accept': "application/json",
+      },
+      validateStatus: (status) => status != null && (status == 200),
+    );
+    final response = await _transport.request<dynamic>(
+      "/api/items/to-fix/answer",
+      options: _options,
+      data: convert.jsonEncode(body),
+      cancelToken: cancelToken,
+    );
+    return models.AnswerResult.fromJson(response.data as Map<String, Object?>);
   }
 
   /// Put back in line what failed for no fault of the item. What may be up already isn't tried again.

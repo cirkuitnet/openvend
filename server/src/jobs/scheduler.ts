@@ -4,6 +4,7 @@ import type { DetailsService } from '../inventory/details.js';
 import type { InventoryService } from '../inventory/service.js';
 import type { PostingService } from '../inventory/posting.js';
 import type { RenewService } from '../inventory/renew.js';
+import type { AnswerService } from '../inventory/answering.js';
 import type { SecondLook } from '../inventory/second-look.js';
 import type { MarketplaceRegistry } from '../marketplaces/registry.js';
 import { BATCH_RETRY_MS, nextBatchAt } from './pacing.js';
@@ -30,6 +31,7 @@ export class Scheduler {
     private readonly details: DetailsService,
     private readonly renew: RenewService,
     private readonly secondLook: SecondLook,
+    private readonly answering: AnswerService,
     private readonly log: FastifyBaseLogger,
     private readonly intervalMs = 60_000,
   ) {}
@@ -39,6 +41,7 @@ export class Scheduler {
       void this.tick().catch((err: unknown) => this.log.error({ err }, 'scheduler tick failed'));
       // On its own: a model may take minutes, and nothing else should wait for it.
       void this.secondLook.run().catch((err: unknown) => this.log.error({ err }, 'comparing possible matches failed'));
+      void this.answering.run().catch((err: unknown) => this.log.error({ err }, 'answering what marketplaces ask failed'));
     };
     run();
     this.timer = setInterval(run, this.intervalMs);
@@ -46,6 +49,7 @@ export class Scheduler {
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
+    this.answering.stop();
   }
 
   async tick(now = new Date()): Promise<{ enqueued: number; reaped: number }> {

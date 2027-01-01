@@ -140,6 +140,13 @@ async function connectAi(answer: (question: { system: string; text: string; phot
     );
 }
 
+/** Someone agrees with everything the AI says. */
+async function confirmAll() {
+  await t.db.updateTable('item_marketplace').set({ post_error: null }).execute();
+  const shownAt = new Date();
+  for (const g of await call('GET', '/items/to-fix/groups')) if (g.toCheck) await call('POST', '/items/to-fix/answer', { group: g.key, shownAt, ids: (await call('GET', '/items/to-fix')).items.map((i: any) => i.id) });
+}
+
 describe('with a connected AI', () => {
   afterEach(async () => {
     await t.db.deleteFrom('ai_settings').execute();
@@ -161,6 +168,10 @@ describe('with a connected AI', () => {
     });
     const id = await add(undefined);
     await round();
+    // Nobody has seen it.
+    expect(sent()).toHaveLength(0);
+    await confirmAll();
+    await round();
     expect(asked).toContain('Size Type (REQUIRED): Regular | Plus');
     // Already known, so not asked.
     expect(asked).not.toContain('- Department');
@@ -168,7 +179,7 @@ describe('with a connected AI', () => {
     expect(sent()[0]).toContain('unit="oz">7<');
     // Nobody needs a guess where eBay can do without.
     expect(sent()[0]).not.toContain('Season');
-    expect(await on(id)).toMatchObject({ state: 'listed', details: { weightOz: 39, suggested: ['Size Type', 'weight'], aiFilled: true } });
+    expect(await on(id)).toMatchObject({ state: 'listed', details: { weightOz: 39, suggested: ['weight'], aiFilled: true } });
     // Only what the AI said is kept, so someone can still correct the item.
     expect((await on(id)).details.aspects).toEqual({ 'Size Type': ['Regular'] });
   });
@@ -179,16 +190,42 @@ describe('with a connected AI', () => {
     const id = await add(undefined, { brand: null, title: 'Wool Coat Women' });
     await round();
     expect(sent()).toHaveLength(0);
-    expect(await on(id)).toMatchObject({ state: 'failed', error: 'eBay needs Brand', needsDetails: true });
+    expect(await on(id)).toMatchObject({ state: 'failed', error: 'Check the brand and size type for eBay', needsDetails: true });
     // The form opens with what the AI said before.
     const form = await call('POST', '/marketplaces/ebay/prepare', { itemId: id, title: 'Wool Coat Women', size: 'M', condition: 'Used - Like New', details: (await on(id)).details });
-    expect(form).toMatchObject({ missing: [], details: { check: ['Brand'], aspects: { Brand: ['Patagonia'], Size: ['M'] }, suggested: ['Brand', 'Size Type'] } });
+    expect(form).toMatchObject({ missing: [], details: { check: ['Brand', 'Size Type'], aspects: { Brand: ['Patagonia'], Size: ['M'] }, suggested: ['Brand', 'Size Type'] } });
     // Someone who looked at it settles it.
     const { suggested: _, check: __, ...details } = form.details;
     await call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: ebay, enabled: true, details }] });
     await round();
     expect((await on(id)).state).toBe('listed');
     expect(asked).toBeLessThanOrEqual(2); // Category and form, once.
+  });
+
+  it('answers ahead of time, and holds what it answered until someone agrees', async () => {
+    let asked = 0;
+    await connectAi(() => (asked++, { answers: [{ field: 'Size Type', values: ['Regular'], from: 'photo' }, { field: 'Brand', values: ['Patagonia'], from: 'photo' }], weightOz: 30 }));
+    const id = await add(undefined, { brand: null, title: 'Wool Coat Women' });
+    expect(await s.answering.run()).toBe(1);
+    expect(await s.answering.run()).toBe(0);
+    const groups = async () => (await call('GET', '/items/to-fix/groups')).map((g: any) => [g.key, g.toCheck, g.items]);
+    expect(await groups()).toEqual([['check:brand', true, 1], ['check:ebay:Size Type', true, 1]]);
+    await round();
+    expect(sent()).toHaveLength(0);
+    // The marks stay when a form sends everything back for something else.
+    await call('PATCH', `/items/${id}`, { marketplaces: [{ accountId: ebay, enabled: true, priceCents: 7000, details: (await on(id)).details }] });
+    expect(await groups()).toHaveLength(2);
+
+    expect(await call('POST', '/items/to-fix/answer', { shownAt: new Date(), ids: [id], group: 'check:ebay:Size Type' })).toEqual({ items: 1 });
+    expect(await call('POST', '/items/to-fix/answer', { shownAt: new Date(), ids: [id], group: 'check:brand', value: 'Pendleton' })).toEqual({ items: 1 });
+    expect(await groups()).toEqual([]);
+    // Agreeing is nothing new to ask about.
+    expect(await s.answering.run()).toBe(0);
+    await round();
+    expect(sent()[0]).toContain('<Value>Pendleton</Value>');
+    expect(sent()[0]).toContain('<Name>Size Type</Name><Value>Regular</Value>');
+    expect((await on(id)).state).toBe('listed');
+    expect(asked).toBe(1);
   });
 
   it('lets a corrected item go before what the AI found', async () => {

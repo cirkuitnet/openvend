@@ -83,6 +83,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         ref
           ..invalidate(itemsProvider)
           ..invalidate(toFixProvider)
+          ..invalidate(fixGroupsProvider)
           ..invalidate(itemProvider)
           ..invalidate(matchesProvider)
           ..invalidate(alertsProvider)

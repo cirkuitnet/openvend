@@ -15,6 +15,7 @@ void main() {
   Map<String, Object?> fix(String kind, {List<String> on = const ['facebook'], Map<String, Object?> more = const {}}) =>
       {
         'kind': kind,
+        'group': kind,
         'accounts': [
           for (final marketplace in on)
             {
@@ -67,7 +68,8 @@ void main() {
       ]),
     ];
     server = FakeServer()
-      ..routes['GET /api/items/to-fix'] = ((_) => (200, {'total': items.length, 'failed': 1, 'items': items}))
+      ..routes['GET /api/items/to-fix'] = ((_) =>
+          (200, {'total': items.length, 'shownAt': '2027-01-01T12:00:00.000Z', 'failed': 1, 'items': items}))
       ..routes['GET /api/stats'] = (_) => (
         200,
         statsJson({
@@ -75,6 +77,12 @@ void main() {
           'itemsToFix': items.length,
         }),
       );
+    server.routes['POST /api/items/to-fix/answer'] = (_) {
+      final sent = server.sent('POST /api/items/to-fix/answer')! as Map;
+      final before = items.length;
+      items.removeWhere((x) => (sent['ids'] as List).contains(x['id']));
+      return (200, {'items': before - items.length});
+    };
     for (var i = 1; i <= 5; i++) {
       server.routes['PATCH /api/items/${uuid(i)}'] = (_) {
         items.removeWhere((x) => x['id'] == uuid(i));
@@ -112,17 +120,103 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Used - Good').last);
     await t.pumpAndSettle();
-    // The other answers stay, and so do an own price and title.
-    expect(server.sent('PATCH /api/items/${uuid(3)}'), {
-      'marketplaces': [
-        {
-          'accountId': facebook,
-          'enabled': true,
-          'details': {'categoryId': 'Furniture', 'conditionId': 'Good'},
-        },
-      ],
+    expect(server.sent('POST /api/items/to-fix/answer'), {
+      'group': 'field',
+      'shownAt': '2027-01-01T12:00:00.000Z',
+      'ids': [uuid(3)],
+      'value': 'Good',
     });
     expect(find.text('Lamp'), findsNothing);
+  });
+
+  testWidgets('one answer settles many, without the ones someone unticks', (t) async {
+    final size = {'id': 'Size', 'label': 'Size', 'options': <Object?>[]};
+    items = [
+      for (var i = 1; i <= 5; i++)
+        item(i, 'Dress $i', [
+          fix(
+            'field',
+            on: ['mercari'],
+            more: {
+              'group': 'check:size',
+              'fields': [size],
+              'suggestion': {'value': 'M', 'name': 'M'},
+            },
+          ),
+          fix('price', on: ['mercari']),
+        ]),
+    ];
+    server.routes['GET /api/items/to-fix/groups'] = (_) => (
+      200,
+      [
+        {'key': 'check:size', 'kind': 'field', 'field': size, 'toCheck': true, 'items': items.length},
+        {'key': 'price', 'kind': 'price', 'toCheck': false, 'items': items.length},
+      ],
+    );
+    await open(t);
+    expect(find.text('Check size: M'), findsNWidgets(5));
+    await t.tap(find.text('Check size 5'));
+    await t.pumpAndSettle();
+    // Only what this is about.
+    expect(find.text('No price'), findsNothing);
+    expect(find.text('5 of 5'), findsOneWidget);
+    await t.tap(find.text('Dress 1'));
+    await t.pumpAndSettle();
+    expect(find.text('4 of 5'), findsOneWidget);
+    await t.tap(find.text('Confirm 4'));
+    await t.pumpAndSettle();
+    expect(server.sent('POST /api/items/to-fix/answer'), {
+      'group': 'check:size',
+      'shownAt': '2027-01-01T12:00:00.000Z',
+      'ids': [for (var i = 2; i <= 5; i++) uuid(i)],
+    });
+    expect(find.text('4 items saved.'), findsOneWidget);
+    // The one that was wrong is still there, and still unticked.
+    expect(find.text('0 of 1'), findsOneWidget);
+    await t.tap(find.byType(Checkbox).first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Change size'));
+    await t.pumpAndSettle();
+    await t.enterText(find.widgetWithText(TextFormField, 'Size'), 'L');
+    await t.tap(find.text('Set for 1'));
+    await t.pumpAndSettle();
+    expect((server.sent('POST /api/items/to-fix/answer')! as Map)['value'], 'L');
+    // Nothing left of it: back to everything.
+    expect(find.byType(Checkbox), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('what is empty starts out unticked, on a phone too', (t) async {
+    final size = {'id': 'Size', 'label': 'Size', 'options': <Object?>[]};
+    items = [
+      for (var i = 1; i <= 5; i++)
+        item(i, 'Dress $i', [
+          fix(
+            'field',
+            on: ['mercari'],
+            more: {
+              'group': 'field:size',
+              'fields': [size],
+            },
+          ),
+        ]),
+    ];
+    server.routes['GET /api/items/to-fix/groups'] = (_) => (
+      200,
+      [
+        {'key': 'field:size', 'kind': 'field', 'field': size, 'toCheck': false, 'items': 5},
+        {'key': 'price', 'kind': 'price', 'toCheck': false, 'items': 1},
+      ],
+    );
+    await open(t, size: const Size(390, 844));
+    await t.tap(find.text('No size 5'));
+    await t.pumpAndSettle();
+    expect(find.text('0 of 5'), findsOneWidget);
+    expect(t.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Set size')).onPressed, isNull);
+    await t.tap(find.text('Dress 2'));
+    await t.pumpAndSettle();
+    expect(find.text('1 of 5'), findsOneWidget);
+    expect(t.takeException(), isNull);
   });
 
   testWidgets('one button tries again what failed for no fault of the item', (t) async {

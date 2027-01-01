@@ -39,6 +39,7 @@ import { Sealer } from './lib/crypto.js';
 import { LogFiles } from './lib/log-files.js';
 import { LoginProviders } from './login/provider.js';
 import { EbayAdapter, ebayDescriptor } from './marketplaces/ebay/adapter.js';
+import { ebayAnswerer } from './marketplaces/ebay/answerer.js';
 import { facebookDetails } from './marketplaces/facebook/details.js';
 import { facebookForm } from './marketplaces/facebook/listing.js';
 import { mercariForm } from './marketplaces/mercari/listing.js';
@@ -54,6 +55,7 @@ import { devRoutes } from './routes/dev.js';
 import { ebayRoutes } from './routes/ebay.js';
 import { itemRoutes } from './routes/items.js';
 import { duplicateRoutes } from './routes/duplicates.js';
+import { AnswerService, type Answerer, formAnswerer } from './inventory/answering.js';
 import { SecondLook } from './inventory/second-look.js';
 import { matchRoutes } from './routes/matches.js';
 import { tagRoutes } from './routes/tags.js';
@@ -85,6 +87,7 @@ export interface Services {
   duplicates: Duplicates;
   matches: Matches;
   secondLook: SecondLook;
+  answering: AnswerService;
   bulk: BulkService;
   toFix: ToFix;
   sales: Sales;
@@ -127,6 +130,9 @@ export function createServices(
   const posting = new PostingService(db, queue, registry, inventory, details, matches);
   const renew = new RenewService(db, queue, registry);
   const jobs = new JobService(db, queue, registry, inventory, importer, posting, details, renew);
+  // Facebook has so few categories that the item's own words do.
+  const answerers = new Map<string, Answerer>([[mercariDescriptor.id, formAnswerer(ai, registry, photos, mercariDescriptor.id)]]);
+  if (ebay) answerers.set(ebayDescriptor.id, ebayAnswerer(ebay.filler, ebay.catalog));
   const signIns = new SignInHub(db, jobs);
   const sales = new Sales(db);
   return {
@@ -145,6 +151,7 @@ export function createServices(
     duplicates,
     matches,
     secondLook: new SecondLook(db, ai, matches, photos),
+    answering: new AnswerService(db, ai, registry, answerers),
     bulk: new BulkService(db, registry, inventory, posting, renew),
     toFix: new ToFix(db, registry, posting, matches, renew),
     sales,
@@ -308,6 +315,6 @@ export async function buildApp(services: Services): Promise<{
     app.log,
     config.JOB_CONCURRENCY,
   );
-  const scheduler = new Scheduler(services.db, services.jobs, services.registry, services.posting, services.inventory, services.details, services.renew, services.secondLook, app.log);
+  const scheduler = new Scheduler(services.db, services.jobs, services.registry, services.posting, services.inventory, services.details, services.renew, services.secondLook, services.answering, app.log);
   return { app, runner, scheduler };
 }

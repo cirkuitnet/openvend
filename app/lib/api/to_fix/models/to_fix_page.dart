@@ -5,6 +5,7 @@ import 'item_to_fix.dart';
 class ToFixPage {
   const ToFixPage({
     required this.total,
+    required this.shownAt,
     required this.failed,
     required this.items,
     this.additionalProperties = const {},
@@ -12,6 +13,7 @@ class ToFixPage {
 
   factory ToFixPage.fromJson(Map<String, Object?> json) => ToFixPage(
     total: json["total"] as int,
+    shownAt: DateTime.parse(json["shownAt"] as String).toUtc(),
     failed: json["failed"] as int,
     items: (json["items"] as List<Object?>).map((item) => ItemToFix.fromJson(item as Map<String, Object?>)).toList(),
     additionalProperties: {
@@ -22,11 +24,13 @@ class ToFixPage {
 
   final int total;
 
+  final DateTime shownAt;
+
   final int failed;
 
   final List<ItemToFix> items;
 
-  static const _knownKeys = <String>{"total", "failed", "items"};
+  static const _knownKeys = <String>{"total", "shownAt", "failed", "items"};
 
   final Map<String, Object?> additionalProperties;
 
@@ -34,6 +38,7 @@ class ToFixPage {
     for (final entry in additionalProperties.entries)
       if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
     "total": this.total,
+    "shownAt": this.shownAt.toUtc().toIso8601String(),
     "failed": this.failed,
     "items": this.items.map((item) => item.toJson()).toList(),
   };

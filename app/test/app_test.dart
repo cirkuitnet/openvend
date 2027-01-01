@@ -1331,6 +1331,7 @@ void main() {
       'headers': <Object?>[],
       'autoDraft': true,
       'smartSearch': true,
+      'autoFill': true,
       'readsPhotos': true,
       ...changes,
     };

@@ -50,6 +50,12 @@ Future<ListingAnswers?> showListingDetails(
   builder: (_) => _DetailsDialog(marketplace, facts, details),
 );
 
+/// With the answers to look at as the person's own, now that they did.
+PostingDetailsInput _seen(PostingDetailsInput details) => PostingDetailsInput.fromJson({
+  ...details.toJson()..remove('check'),
+  'suggested': ?details.suggested?.where((name) => !(details.check?.contains(name) ?? false)).toList(),
+});
+
 class _DetailsDialog extends ConsumerStatefulWidget {
   const _DetailsDialog(this.marketplace, this.facts, this.details);
   final String marketplace;
@@ -121,14 +127,16 @@ class _DetailsDialogState extends ConsumerState<_DetailsDialog> {
               ),
             ] else if (form == null)
               const LoadingState()
-            else
+            else ...[
               for (final f in form.fields)
                 ListingFieldInput(
                   f,
                   label: '${f.label} on $name',
                   value: answerTo(f, _details),
+                  help: (_details.check?.contains(f.id) ?? false) ? 'Filled in by AI. Please check.' : null,
                   onChanged: (v) => setState(() => _details = withAnswer(_details, f, v)),
                 ),
+            ],
           ],
         ),
       ),
@@ -138,7 +146,8 @@ class _DetailsDialogState extends ConsumerState<_DetailsDialog> {
           onPressed: form == null
               ? null
               : () => Navigator.pop<ListingAnswers>(context, (
-                  details: _details,
+                  // Seen, with the note above them.
+                  details: _seen(_details),
                   missing: [
                     for (final f in form.fields)
                       if (answerTo(f, _details) == null) ?f.needs,

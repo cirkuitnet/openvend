@@ -33,7 +33,7 @@ the risk to your account is yours.
 
 - Matching of imported listings to items you already have, by SKU, photo and title
 - Bulk listing, take-down, tagging and renewing
-- [AI features](docs/ai.md), optional: listings from photos, eBay's questions, search in your own words. Works
+- [AI features](docs/ai.md), optional: listings from photos, what marketplaces ask, search in your own words. Works
   with OpenAI, Claude or your own model, but only the last has been tried for real.
 - [Notifications on phones](docs/notifications.md)
 - [Sign-in with Google or another OpenID provider](docs/openid.md)

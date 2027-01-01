@@ -12,6 +12,8 @@ class AiSettings {
     required this.readsPhotos,
     required this.autoDraft,
     required this.smartSearch,
+    required this.autoFill,
+    this.fillAsksFor,
     this.additionalProperties = const {},
   });
 
@@ -31,6 +33,8 @@ class AiSettings {
       readsPhotos: json["readsPhotos"] as bool?,
       autoDraft: json["autoDraft"] as bool,
       smartSearch: json["smartSearch"] as bool,
+      autoFill: json["autoFill"] as bool,
+      fillAsksFor: json.containsKey("fillAsksFor") ? json["fillAsksFor"] as int : null,
       additionalProperties: {
         for (final entry in json.entries)
           if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -54,6 +58,10 @@ class AiSettings {
 
   final bool smartSearch;
 
+  final bool autoFill;
+
+  final int? fillAsksFor;
+
   static const _knownKeys = <String>{
     "provider",
     "baseUrl",
@@ -63,6 +71,8 @@ class AiSettings {
     "readsPhotos",
     "autoDraft",
     "smartSearch",
+    "autoFill",
+    "fillAsksFor",
   };
 
   final Map<String, Object?> additionalProperties;
@@ -78,5 +88,7 @@ class AiSettings {
     "readsPhotos": this.readsPhotos,
     "autoDraft": this.autoDraft,
     "smartSearch": this.smartSearch,
+    "autoFill": this.autoFill,
+    if (this.fillAsksFor != null) "fillAsksFor": this.fillAsksFor,
   };
 }

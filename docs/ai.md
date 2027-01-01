@@ -7,8 +7,9 @@ OpenAI-compatible API (Ollama, LM Studio, llama.cpp, vLLM and others).
   item. It fills in empty fields only, and nothing is saved until you save the item.
 - **Text for each marketplace.** Under **Sell on**, choose **Write different text per marketplace**, then **Suggest text for
   each marketplace**. It rewords your text to suit each one and adds no facts.
-- **eBay's questions.** Fills in the category, item specifics and an estimated weight. Required answers it only guessed wait for
-  you to check. See [eBay](ebay.md#creating-listings).
+- **What marketplaces ask.** Finds the category, brand, size and more that eBay and Mercari ask for, for all your items and
+  before you list them. What is needed there waits under **To fix** until you confirm it, one by one or for many items at once. It
+  never fills in the condition. You can switch this off. With OpenAI or Claude, it asks before it goes through more than 20 items.
 - **Search in your own words.** "Winter coats under $50 that have been up for two months" sets the search, filters and
   order. You can change what it set.
 - **Fewer questions in Review.** Where only two titles are alike, it compares the photos too and drops pairs it is sure are
@@ -74,7 +75,7 @@ Only to the provider you chose:
 |---|---|
 | A listing from photos | Up to four photos, what you typed in the title, description, brand, size, condition and category, and your tag names |
 | Text for each marketplace | The same fields, and which marketplaces are on. No photos. |
-| eBay's questions | The same fields, up to four photos, what the marketplace the item came from says about it, and eBay's questions. Also when an item goes up, once per item. |
+| What marketplaces ask | The same fields, up to four photos, what the marketplace the item came from says about it, and the questions. Runs by itself, once per item and again when its text changes. |
 | Comparing two things in Review | Title, size and first photo of each. Runs by itself. |
 | A search | The sentence, your marketplaces and your tag names. Not your items. |
 
