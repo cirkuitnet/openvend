@@ -935,7 +935,16 @@ void main() {
       await enter(t, 'Ounces', '8');
       await t.tap(find.text('Change'));
       await t.pumpAndSettle();
+      // What eBay has for the title, before anyone types.
       expect(find.text('Capes'), findsOneWidget);
+      expect(find.text('Clothing > Women'), findsWidgets);
+      await t.enterText(find.widgetWithIcon(TextField, Icons.search).last, 'cape');
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Clear search'));
+      await t.pumpAndSettle();
+      expect(find.text('Capes'), findsOneWidget);
+      await t.tap(find.byTooltip('Close'));
+      await t.pumpAndSettle();
       await t.tap(find.text('Done'));
       await t.pumpAndSettle();
       expect(find.text('Coats'), findsOneWidget);

@@ -8,6 +8,7 @@ import type { Matches } from './matches.js';
 import { withAnswers } from './answers.js';
 import type { ChoiceState, PostingService, Question } from './posting.js';
 import type { RenewService } from './renew.js';
+import { ConflictError } from './service.js';
 import { type ItemQuery, type ItemSort, itemOrder, matching } from './search.js';
 
 export const FIX_KINDS = [
@@ -143,9 +144,15 @@ export class ToFix {
    * Answer one question for many items: with `value`, or else each with what the AI suggests for it. Only as
    * someone saw it: what the AI answered after `shownAt` is left for another look. Returns how many it settled.
    */
-  async answer(group: string, ids: string[], shownAt: Date, value?: string): Promise<number> {
+  async answer(group: string, ids: string[], shownAt: Date, value?: string, called?: string): Promise<number> {
     this.forget();
     const { problems } = await this.found.get();
+    if (value !== undefined) {
+      // Each item came with its own ideas, so the answer may be one that only another item had.
+      const asked = [...problems.values()].flat().filter((p) => p.kind === 'field' && groupOf(p) === group);
+      called ??= asked.flatMap((p) => p.field!.options).find((o) => o.id === value)?.name;
+      if (!called && asked[0]?.field!.id === 'category') throw new ConflictError('Choose a category from the list');
+    }
     let settled = 0;
     for (const id of new Set(ids)) {
       const questions = (problems.get(id) ?? []).filter(
@@ -153,17 +160,17 @@ export class ToFix {
       );
       if (!questions.length) continue;
       await this.db.transaction().execute(async (trx) => {
-        for (const p of questions) await this.settle(trx, id, p, value);
+        for (const p of questions) await this.settle(trx, id, p, value, called);
       });
       settled++;
     }
     return settled;
   }
 
-  private async settle(trx: Database, itemId: string, p: Problem, value?: string): Promise<void> {
+  private async settle(trx: Database, itemId: string, p: Problem, value?: string, called?: string): Promise<void> {
     const field = p.field!;
     const values = value === undefined ? p.suggestion!.values : [value];
-    const name = field.options.find((o) => o.id === values[0])?.name ?? (value === undefined ? p.suggestion!.name : values[0]!);
+    const name = field.options.find((o) => o.id === values[0])?.name ?? (value === undefined ? p.suggestion!.name : (called ?? values[0]!));
     const own = ofItem(p);
     // The item says it from now on, for every marketplace. What it says already stays.
     const item = own && (await trx.selectFrom('item').select(['brand', 'size']).where('id', '=', itemId).executeTakeFirst());

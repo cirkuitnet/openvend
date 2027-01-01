@@ -229,6 +229,27 @@ describe('with a connected AI', () => {
     expect(asked).toBe(1);
   });
 
+  it('takes a category someone looked up, with its name', async () => {
+    mock.on((r) => r.url.pathname.endsWith('/get_category_suggestions'), () => json({ categorySuggestions: [{ category: { categoryId: '1', categoryName: 'Posters' } }, { category: { categoryId: '63862', categoryName: 'Coats' } }] }));
+    await connectAi(({ text }) => (text.includes('Categories:') ? { id: '63862' } : { answers: [], weightOz: null }));
+    const id = await add(undefined, { title: 'Wool Coat Women' });
+    await s.answering.run();
+    const name = 'Clothing > Baby > Outfits & Sets';
+    expect(await call('POST', '/items/to-fix/answer', { shownAt: new Date(), ids: [id], group: 'check:ebay:category:63862', value: '260024', name })).toEqual({ items: 1 });
+    expect((await on(id)).details).toMatchObject({ categoryId: '260024', categoryName: name });
+
+    // One that only another item was offered has a name too. Anything else is no category.
+    await t.db.updateTable('item_marketplace').set({ details: null }).execute();
+    const other = await add(undefined, { title: 'Peacoat', sku: null });
+    mock.on((r) => r.url.pathname.endsWith('/get_category_suggestions'), () => json({ categorySuggestions: [{ category: { categoryId: '2', categoryName: 'Blazers' } }, { category: { categoryId: '63862', categoryName: 'Coats' } }] }));
+    await s.answering.run();
+    const answer = (value: string) => ({ method: 'POST' as const, url: '/api/items/to-fix/answer', headers, payload: { shownAt: new Date(), ids: [id, other], group: 'check:ebay:category:63862', value } });
+    const refused = await app.inject(answer('baby'));
+    expect([refused.statusCode, refused.json().message]).toEqual([409, 'Choose a category from the list']);
+    expect((await app.inject(answer('2'))).json()).toEqual({ items: 2 });
+    for (const i of [id, other]) expect((await on(i)).details).toMatchObject({ categoryId: '2', categoryName: 'Blazers' });
+  });
+
   it('lets a corrected item go before what the AI found', async () => {
     await connectAi(() => ({ answers: [], weightOz: null }));
     const form = await call('POST', '/marketplaces/ebay/prepare', {

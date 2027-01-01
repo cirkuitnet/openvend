@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/api.dart';
 import '../core/data.dart';
 import '../core/marketplaces.dart';
+import '../marketplaces/option_search.dart';
 import '../theme.dart';
 import '../widgets/photo_view.dart';
 import 'fix_control.dart';
@@ -108,7 +109,7 @@ class _Problem extends ConsumerWidget {
         Text(where, style: context.text.bodyMedium?.copyWith(color: context.colors.onSurfaceVariant, height: 1.35)),
         if (many && fix.suggestion != null)
           Text(
-            fix.suggestion!.name,
+            categoryShort(fix.suggestion!.name),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: context.text.bodyLarge?.copyWith(fontWeight: FontWeight.w700),
@@ -116,7 +117,7 @@ class _Problem extends ConsumerWidget {
         else
           Text(
             problemText(fix),
-            maxLines: 3,
+            maxLines: 4,
             overflow: TextOverflow.ellipsis,
             style: context.text.bodyMedium?.copyWith(
               color: fix.suggestion == null ? context.colors.error : context.colors.onSurface,
@@ -134,7 +135,8 @@ String problemText(Fix fix) => switch (fix.kind) {
   FixKind.price => 'No price',
   FixKind.title => fix.titleMax == null ? 'Title is too long' : 'Title is over ${fix.titleMax} characters',
   FixKind.description => 'No description',
-  FixKind.field when fix.suggestion != null => 'Check ${fix.fields.first.label.toLowerCase()}: ${fix.suggestion!.name}',
+  FixKind.field when fix.suggestion != null =>
+    'Check ${fix.fields.first.label.toLowerCase()}: ${categoryShort(fix.suggestion!.name)}',
   FixKind.field => 'No ${fix.fields.first.label.toLowerCase()}',
   // With what the marketplace said, when it said something.
   FixKind.mayBeUp => fix.message == null ? 'May already be up' : 'May already be up. ${fix.message}',

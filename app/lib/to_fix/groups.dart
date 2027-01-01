@@ -6,8 +6,9 @@ import '../core/data.dart';
 import '../core/errors.dart';
 import '../core/format.dart';
 import '../core/marketplaces.dart';
-import '../marketplaces/details.dart';
 import '../marketplaces/listing_field.dart';
+import '../marketplaces/option_search.dart';
+import '../marketplaces/special.dart';
 import '../theme.dart';
 import '../widgets/buttons.dart';
 import '../widgets/dialogs.dart';
@@ -99,13 +100,19 @@ class FixForMany extends ConsumerWidget {
   /// [page] is still about something else.
   final bool loading;
 
-  Future<void> _answer(BuildContext context, FixGroup group, List<String> ids, [String? value]) async {
+  Future<void> _answer(BuildContext context, FixGroup group, List<String> ids, [ListingOption? answer]) async {
     final container = ProviderScope.containerOf(context);
     final done = await container
         .read(apiProvider)
         .toFix
         .answerForMany(
-          body: AnswerForManyRequest(group: group.key, shownAt: page.shownAt, ids: ids, value: value),
+          body: AnswerForManyRequest(
+            group: group.key,
+            shownAt: page.shownAt,
+            ids: ids,
+            value: answer?.id,
+            name: answer?.name,
+          ),
         );
     // It stays open for those that are left.
     container.read(fixFocusProvider.notifier).settled(ids);
@@ -149,7 +156,8 @@ class FixForMany extends ConsumerWidget {
                         field: field,
                         title: '${field.label} for ${plural(n, 'item')}',
                         submitLabel: 'Set for $n',
-                        onSave: (value) => _answer(context, group, ids, value),
+                        find: finderFor(group.marketplace, field),
+                        onSave: (answer) => _answer(context, group, ids, answer),
                       ),
                     )
                   : null,
@@ -175,36 +183,46 @@ class AnswerDialog extends StatefulWidget {
     required this.title,
     required this.onSave,
     this.value,
+    this.valueName,
+    this.find,
     this.submitLabel = 'Save',
   });
   final ListingField field;
   final String submitLabel;
   final String title;
   final String? value;
-  final Future<void> Function(String value) onSave;
+  final String? valueName;
+  final FindOptions? find;
+  final Future<void> Function(ListingOption answer) onSave;
 
   @override
   State<AnswerDialog> createState() => _AnswerDialogState();
 }
 
 class _AnswerDialogState extends State<AnswerDialog> {
-  late String? _value = widget.value;
+  late ListingOption? _answer = switch (widget.value) {
+    null => null,
+    final id => ListingOption(id: id, name: widget.valueName ?? id),
+  };
 
   @override
   Widget build(BuildContext context) => FormDialog<void>(
     title: widget.title,
     submitLabel: widget.submitLabel,
     onSubmit: () async {
-      final value = _value;
-      if (value == null) throw UserError('Fill in the ${widget.field.label.toLowerCase()} first');
-      await widget.onSave(value);
+      final answer = _answer;
+      if (answer == null) throw UserError('Fill in the ${widget.field.label.toLowerCase()} first');
+      await widget.onSave(answer);
     },
     children: [
       ListingFieldInput(
         widget.field,
         label: widget.field.label,
-        value: _value,
-        onChanged: (v) => setState(() => _value = v),
+        value: _answer?.id,
+        valueName: _answer?.name,
+        find: widget.find,
+        canClear: false,
+        onChanged: (v) => setState(() => _answer = v),
       ),
     ],
   );

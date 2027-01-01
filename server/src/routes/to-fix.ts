@@ -181,13 +181,15 @@ export const toFixRoutes =
             ids: z.array(z.uuid()).min(1).max(20_000),
             /** The id of an option, or text. */
             value: z.string().trim().min(1).max(200).optional(),
+            /** What `value` is called, for a category that isn't among the options. */
+            name: z.string().trim().min(1).max(500).optional(),
           }),
           response: { 200: z.object({ items: z.number().int() }).meta({ id: 'AnswerResult' }) },
         },
       },
       async (req) => {
-        const { group, shownAt, ids, value } = req.body;
-        return { items: await toFix.answer(group, ids, new Date(shownAt), value) };
+        const { group, shownAt, ids, value, name } = req.body;
+        return { items: await toFix.answer(group, ids, new Date(shownAt), value, name) };
       },
     );
 

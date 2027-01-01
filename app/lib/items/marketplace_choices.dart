@@ -7,6 +7,7 @@ import '../core/errors.dart';
 import '../core/format.dart';
 import '../core/marketplaces.dart';
 import '../marketplaces/details.dart';
+import '../marketplaces/option_search.dart';
 import '../marketplaces/special.dart';
 import '../theme.dart';
 import '../widgets/buttons.dart';

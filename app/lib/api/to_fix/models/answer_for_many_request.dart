@@ -6,6 +6,7 @@ class AnswerForManyRequest {
     required this.shownAt,
     required this.ids,
     this.value,
+    this.name,
     this.additionalProperties = const {},
   });
 
@@ -14,6 +15,7 @@ class AnswerForManyRequest {
     shownAt: DateTime.parse(json["shownAt"] as String).toUtc(),
     ids: (json["ids"] as List<Object?>).map((item) => item as String).toList(),
     value: json.containsKey("value") ? json["value"] as String : null,
+    name: json.containsKey("name") ? json["name"] as String : null,
     additionalProperties: {
       for (final entry in json.entries)
         if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -28,7 +30,9 @@ class AnswerForManyRequest {
 
   final String? value;
 
-  static const _knownKeys = <String>{"group", "shownAt", "ids", "value"};
+  final String? name;
+
+  static const _knownKeys = <String>{"group", "shownAt", "ids", "value", "name"};
 
   final Map<String, Object?> additionalProperties;
 
@@ -39,5 +43,6 @@ class AnswerForManyRequest {
     "shownAt": this.shownAt.toUtc().toIso8601String(),
     "ids": this.ids.map((item) => item).toList(),
     if (this.value != null) "value": this.value,
+    if (this.name != null) "name": this.name,
   };
 }

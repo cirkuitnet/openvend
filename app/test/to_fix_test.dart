@@ -125,6 +125,7 @@ void main() {
       'shownAt': '2027-01-01T12:00:00.000Z',
       'ids': [uuid(3)],
       'value': 'Good',
+      'name': 'Used - Good',
     });
     expect(find.text('Lamp'), findsNothing);
   });
@@ -183,6 +184,106 @@ void main() {
     expect((server.sent('POST /api/items/to-fix/answer')! as Map)['value'], 'L');
     // Nothing left of it: back to everything.
     expect(find.byType(Checkbox), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('an eBay category is looked up at eBay while someone types', (t) async {
+    Map<String, Object?> category(List<Object?> options) => {'id': 'category', 'label': 'Category', 'options': options};
+    final idea = {'id': '1', 'name': 'Clothing > Women > Tops'};
+    items = [
+      // Nothing to choose from is no reason for a text field.
+      item(1, 'Romper', [
+        fix(
+          'field',
+          on: ['ebay'],
+          more: {
+            'group': 'field:ebay:category',
+            'fields': [category([])],
+          },
+        ),
+      ]),
+      item(2, 'Onesie', [
+        fix(
+          'field',
+          on: ['ebay'],
+          more: {
+            'group': 'check:ebay:category:1',
+            'fields': [
+              category([idea]),
+            ],
+            'suggestion': {'value': '1', 'name': idea['name']},
+          },
+        ),
+      ]),
+      for (var i = 3; i < 6; i++) item(i, 'Other $i', [fix('photo')]),
+    ];
+    final asked = <String?>[];
+    server.routes['GET /api/marketplaces/ebay/categories'] = (request) {
+      final q = request.uri.queryParameters['q'];
+      asked.add(q);
+      if (q == 'broken') return (502, {'message': 'eBay is down'});
+      return (
+        200,
+        [
+          if (q == 'baby') {'id': '260024', 'name': 'Outfits & Sets', 'path': 'Clothing > Baby'},
+          // A number is no answer here: nobody checks it.
+          if (q == '123') {'id': '123', 'name': 'Category 123', 'path': ''},
+        ],
+      );
+    };
+    await open(t, size: const Size(390, 844));
+    await t.tap(find.byTooltip('Change category of Onesie'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Women > Tops').last);
+    await t.pumpAndSettle();
+    final search = find.widgetWithIcon(TextField, Icons.search).last;
+    // The ideas first, and nothing asked yet.
+    expect(find.text('Tops'), findsOneWidget);
+    expect(asked, isEmpty);
+    for (final text in ['ba', 'bab', 'baby']) {
+      await t.enterText(search, text);
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    await t.pumpAndSettle();
+    expect(asked, ['baby']);
+    expect(find.text('Outfits & Sets'), findsOneWidget);
+    expect(find.text('Clothing > Baby'), findsOneWidget);
+    await t.enterText(search, 'broken');
+    await t.pumpAndSettle();
+    expect(find.text('eBay is down'), findsOneWidget);
+    await t.tap(find.text('Try again').last);
+    await t.pumpAndSettle();
+    expect(asked, ['baby', 'broken', 'broken']);
+    // Back to the ideas.
+    await t.tap(find.byTooltip('Clear search'));
+    await t.pumpAndSettle();
+    expect(find.text('Tops'), findsOneWidget);
+    for (final text in ['zzz', '123']) {
+      await t.enterText(search, text);
+      await t.pumpAndSettle();
+      expect(find.text('No match for "$text"'), findsOneWidget);
+    }
+    await t.enterText(search, 'baby');
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Outfits & Sets'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Save'));
+    await t.pumpAndSettle();
+    expect(server.sent('POST /api/items/to-fix/answer'), {
+      'group': 'check:ebay:category:1',
+      'shownAt': '2027-01-01T12:00:00.000Z',
+      'ids': [uuid(2)],
+      'value': '260024',
+      'name': 'Clothing > Baby > Outfits & Sets',
+    });
+    await t.tap(find.text('Category'));
+    await t.pumpAndSettle();
+    await t.enterText(find.widgetWithIcon(TextField, Icons.search).last, 'baby');
+    await t.pumpAndSettle();
+    await t.tap(find.text('Outfits & Sets'));
+    await t.pumpAndSettle();
+    expect(server.sent('POST /api/items/to-fix/answer'), containsPair('ids', [uuid(1)]));
     expect(t.takeException(), isNull);
   });
 

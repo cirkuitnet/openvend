@@ -11,6 +11,8 @@ import '../core/format.dart';
 import '../core/marketplaces.dart';
 import '../marketplaces/fill_in.dart';
 import '../marketplaces/listing_field.dart';
+import '../marketplaces/option_search.dart';
+import '../marketplaces/special.dart';
 import '../theme.dart';
 import '../widgets/buttons.dart';
 import '../widgets/dialogs.dart';
@@ -75,7 +77,9 @@ class FixControl extends ConsumerWidget {
                 field: fix.fields.first,
                 title: '${fix.fields.first.label} for ${item.title}',
                 value: fix.suggestion!.value,
-                onSave: (value) => _answerOne(context, value),
+                valueName: fix.suggestion!.name,
+                find: _finder(fix.fields.first),
+                onSave: (answer) => _answerOne(context, answer),
               ),
             ),
           ),
@@ -84,16 +88,20 @@ class FixControl extends ConsumerWidget {
       FixKind.field => SizedBox(
         width: inputWidth,
         child: switch (fix.fields.first) {
-          final field when field.options.isEmpty => _SaveField(
+          final field when field.options.isEmpty && _finder(field) == null => _SaveField(
             label: field.label,
-            onSave: (text) => _answer(context, text),
+            onSave: (text) => _answerOne(context, ListingOption(id: text, name: text)),
           ),
           final field => ListingFieldInput(
             field,
             label: field.label,
             value: null,
             dense: true,
-            onChanged: (value) => attempt(context, () => _answer(context, value)),
+            find: _finder(field),
+            canClear: false,
+            onChanged: (answer) {
+              if (answer != null) attempt(context, () => _answerOne(context, answer));
+            },
           ),
         },
       ),
@@ -171,18 +179,22 @@ class FixControl extends ConsumerWidget {
     ],
   );
 
-  Future<void> _answer(BuildContext context, String? value) async {
-    if (value != null) await _answerOne(context, value);
-  }
+  FindOptions? _finder(ListingField field) => finderFor(fix.accounts.first.marketplace, field);
 
-  /// As someone does for many: a null [value] agrees with what is suggested.
-  Future<void> _answerOne(BuildContext context, String? value) async {
+  /// As someone does for many: a null [answer] agrees with what is suggested.
+  Future<void> _answerOne(BuildContext context, ListingOption? answer) async {
     final container = ProviderScope.containerOf(context);
     await container
         .read(apiProvider)
         .toFix
         .answerForMany(
-          body: AnswerForManyRequest(group: fix.group, shownAt: shownAt, ids: [item.id], value: value),
+          body: AnswerForManyRequest(
+            group: fix.group,
+            shownAt: shownAt,
+            ids: [item.id],
+            value: answer?.id,
+            name: answer?.name,
+          ),
         );
     container.read(fixFocusProvider.notifier).settled([item.id]);
     refreshInventory(container.invalidate);

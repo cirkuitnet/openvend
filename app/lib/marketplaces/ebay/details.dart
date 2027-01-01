@@ -7,11 +7,12 @@ import '../../core/api.dart';
 import '../../core/data.dart';
 import '../../core/errors.dart';
 import '../../theme.dart';
-import '../../widgets/buttons.dart';
 import '../../widgets/dialogs.dart';
 import '../../widgets/info_tip.dart';
 import '../../widgets/states.dart';
 import '../details.dart';
+import '../option_search.dart';
+import 'categories.dart';
 
 /// Category, condition and item specifics for one listing on eBay. Null when cancelled.
 Future<ListingAnswers?> showEbayDetails(
@@ -38,7 +39,6 @@ class _EbayDetailsDialog extends ConsumerStatefulWidget {
 
 class _EbayDetailsDialogState extends ConsumerState<_EbayDetailsDialog> {
   final _form = GlobalKey<FormState>();
-  final _find = TextEditingController();
   late final _pounds = TextEditingController(text: _part((widget.details?.weightOz ?? 0) ~/ 16));
   late final _ounces = TextEditingController(text: _part((widget.details?.weightOz ?? 0) % 16));
 
@@ -46,8 +46,6 @@ class _EbayDetailsDialogState extends ConsumerState<_EbayDetailsDialog> {
   String? _condition;
   Map<String, TextEditingController> _aspects = {};
 
-  /// Categories to choose from, while someone picks another one.
-  List<EbayCategory>? _found;
   bool _busy = false;
   bool _saving = false;
   String? _error;
@@ -102,7 +100,7 @@ class _EbayDetailsDialogState extends ConsumerState<_EbayDetailsDialog> {
 
   @override
   void dispose() {
-    for (final c in [_find, _pounds, _ounces, ..._aspects.values]) {
+    for (final c in [_pounds, _ounces, ..._aspects.values]) {
       c.dispose();
     }
     super.dispose();
@@ -209,7 +207,6 @@ class _EbayDetailsDialogState extends ConsumerState<_EbayDetailsDialog> {
     });
     _loaded = form;
     _condition = form.details.conditionId;
-    _found = form.details.categoryId == null ? const [] : null;
     _written = {};
     _guesses = {};
     if (_weightOz == 0) _setWeight(form.details.weightOz);
@@ -236,18 +233,26 @@ class _EbayDetailsDialogState extends ConsumerState<_EbayDetailsDialog> {
       if (value.isNotEmpty) key: value,
   };
 
-  Future<void> _search([String? text]) => _work(() async {
-    final found = await ref.read(apiProvider).ebay.findEbayCategories(q: text ?? _find.text.trim());
-    if (mounted) _found = found;
-  });
+  Future<void> _choose() async {
+    final picked = await searchOptions(
+      context,
+      title: 'Category on eBay',
+      chosen: _loaded?.details.categoryId,
+      find: findEbayCategoryOrNumber,
+      about: widget.facts.title,
+      hint: 'What is it? Or a category number',
+      canClear: false,
+    );
+    if (picked?.option case final category? when mounted) await _pick(category);
+  }
 
-  Future<void> _pick(EbayCategory c) async {
+  Future<void> _pick(ListingOption category) async {
     _asking = null;
     final now = _current;
     await _prepare(
       PostingDetailsInput(
-        categoryId: c.id,
-        categoryName: [if (c.path.isNotEmpty) c.path, c.name].join(' > '),
+        categoryId: category.id,
+        categoryName: category.name,
         conditionId: _condition,
         // Another category has other questions, but keep the answers they share.
         aspects: now.aspects,
@@ -487,7 +492,6 @@ class _EbayDetailsDialogState extends ConsumerState<_EbayDetailsDialog> {
 
   Widget _category(EbayForm form) {
     final path = form.details.categoryName;
-    final found = _found;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 8,
@@ -518,37 +522,12 @@ class _EbayDetailsDialogState extends ConsumerState<_EbayDetailsDialog> {
                 ],
               ),
             ),
-            if (found == null)
-              AsyncButton(
-                label: 'Change',
-                kind: ButtonKind.text,
-                onPressed: _busy ? null : () => _search(widget.facts.title),
-              ),
+            if (path == null)
+              OutlinedButton(onPressed: _busy ? null : _choose, child: const Text('Choose'))
+            else
+              TextButton(onPressed: _busy ? null : _choose, child: const Text('Change')),
           ],
         ),
-        if (found != null) ...[
-          TextField(
-            controller: _find,
-            textInputAction: TextInputAction.search,
-            decoration: InputDecoration(
-              labelText: 'Find a category',
-              hintText: 'What is it? Or an eBay category number',
-              suffixIcon: IconButton(
-                tooltip: 'Search',
-                icon: const Icon(Icons.search),
-                onPressed: _busy ? null : _search,
-              ),
-            ),
-            onSubmitted: (_) => _search(),
-          ),
-          for (final c in found)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(c.name),
-              subtitle: c.path.isEmpty ? null : Text(c.path),
-              onTap: _busy ? null : () => _pick(c),
-            ),
-        ],
       ],
     );
   }

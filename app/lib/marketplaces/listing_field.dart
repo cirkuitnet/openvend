@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
+import 'option_search.dart';
 
 /// Where the answer to a marketplace's question is kept: the category and condition have their own
 /// place, anything else is an aspect.
@@ -10,7 +11,7 @@ String? answerTo(ListingField field, PostingDetailsInput details) => switch (fie
   final id => details.aspects?[id]?.firstOrNull,
 };
 
-PostingDetailsInput withAnswer(PostingDetailsInput details, ListingField field, String? answer) {
+PostingDetailsInput withAnswer(PostingDetailsInput details, ListingField field, ListingOption? answer) {
   final json = details.toJson();
   // It is a person's answer now.
   for (final marks in ['suggested', 'check']) {
@@ -19,14 +20,14 @@ PostingDetailsInput withAnswer(PostingDetailsInput details, ListingField field, 
   void put(String key, Object? value) => value == null ? json.remove(key) : json[key] = value;
   switch (field.id) {
     case 'category':
-      put('categoryId', answer);
-      put('categoryName', field.options.where((o) => o.id == answer).firstOrNull?.name ?? answer);
+      put('categoryId', answer?.id);
+      put('categoryName', answer?.name);
     case 'condition':
-      put('conditionId', answer);
+      put('conditionId', answer?.id);
     case final id:
       put('aspects', {
         ...?details.aspects,
-        id: [?answer],
+        id: [?answer?.id],
       });
   }
   return PostingDetailsInput.fromJson(json);
@@ -35,7 +36,8 @@ PostingDetailsInput withAnswer(PostingDetailsInput details, ListingField field, 
 /// From this many options on, a menu can be searched.
 const _searchFrom = 30;
 
-/// One question of a marketplace: a menu, or a text field when there is nothing to choose from.
+/// One question of a marketplace: a menu, or a text field when there is nothing to choose from. With [find],
+/// its options are only the first ideas, and more turn up while someone types.
 class ListingFieldInput extends StatelessWidget {
   const ListingFieldInput(
     this.field, {
@@ -45,42 +47,58 @@ class ListingFieldInput extends StatelessWidget {
     required this.onChanged,
     this.dense = false,
     this.help,
+    this.valueName,
+    this.find,
+    this.canClear = true,
   });
   final ListingField field;
   final String label;
   final String? value;
-  final ValueChanged<String?> onChanged;
+
+  /// What [value] is called, for one that isn't among the options.
+  final String? valueName;
+  final ValueChanged<ListingOption?> onChanged;
+  final FindOptions? find;
+  final bool canClear;
   final bool dense;
   final String? help;
 
   @override
   Widget build(BuildContext context) {
     final decoration = InputDecoration(labelText: label, isDense: dense, helperText: help);
-    if (field.options.isEmpty) {
+    if (field.options.isEmpty && find == null) {
       return TextFormField(
         initialValue: value,
         decoration: decoration,
         textCapitalization: TextCapitalization.sentences,
-        onChanged: (v) => onChanged(v.trim().isEmpty ? null : v.trim()),
+        onChanged: (v) => onChanged(v.trim().isEmpty ? null : ListingOption(id: v.trim(), name: v.trim())),
       );
     }
     // Too many to scroll through: type a few letters to narrow them down.
-    if (field.options.length > _searchFrom) {
-      final chosen = field.options.where((o) => o.id == value).firstOrNull;
+    if (find != null || field.options.length > _searchFrom) {
+      final chosen =
+          field.options.where((o) => o.id == value).firstOrNull ??
+          (value != null && valueName != null ? ListingOption(id: value!, name: valueName!) : null);
       return Semantics(
         button: true,
         child: InkWell(
           onTap: () async {
-            final picked = await showDialog<({String? id})>(
-              context: context,
-              builder: (_) => _SearchDialog(label, field.options, chosen?.id),
+            final picked = await searchOptions(
+              context,
+              title: label,
+              options: field.options,
+              chosen: chosen?.id,
+              find: find,
+              canClear: canClear,
             );
-            if (picked != null) onChanged(picked.id);
+            if (picked != null) onChanged(picked.option);
           },
           child: InputDecorator(
             isEmpty: chosen == null,
             decoration: decoration.copyWith(suffixIcon: const Icon(Icons.arrow_drop_down)),
-            child: chosen == null ? null : Text(chosen.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            child: chosen == null
+                ? null
+                : Text(categoryShort(chosen.name), maxLines: 2, overflow: TextOverflow.ellipsis),
           ),
         ),
       );
@@ -91,78 +109,7 @@ class ListingFieldInput extends StatelessWidget {
       isDense: true,
       decoration: decoration,
       items: [for (final o in field.options) DropdownMenuItem(value: o.id, child: Text(o.name))],
-      onChanged: onChanged,
-    );
-  }
-}
-
-/// A long list with a search box above it: the whole screen on a phone, where a menu has no room.
-class _SearchDialog extends StatefulWidget {
-  const _SearchDialog(this.title, this.options, this.chosen);
-  final String title;
-  final List<ListingOption> options;
-  final String? chosen;
-
-  @override
-  State<_SearchDialog> createState() => _SearchDialogState();
-}
-
-class _SearchDialogState extends State<_SearchDialog> {
-  String _typed = '';
-
-  /// Every word typed is somewhere in the name: "women shoes" finds "Women > Shoes".
-  List<ListingOption> get _found {
-    final words = _typed.toLowerCase().split(RegExp(r'[^a-z0-9]+')).where((w) => w.isNotEmpty).toList();
-    if (words.isEmpty) return widget.options;
-    return [
-      for (final o in widget.options)
-        if (words.every(o.name.toLowerCase().contains)) o,
-    ];
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final found = _found;
-    final body = Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 4, 0),
-          child: Row(
-            children: [
-              Expanded(child: Text(widget.title, style: Theme.of(context).textTheme.titleLarge)),
-              if (widget.chosen != null)
-                TextButton(onPressed: () => Navigator.pop(context, (id: null)), child: const Text('Clear')),
-              IconButton(tooltip: 'Close', icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          child: TextField(
-            autofocus: true,
-            textInputAction: TextInputAction.search,
-            decoration: const InputDecoration(hintText: 'Search', prefixIcon: Icon(Icons.search)),
-            onChanged: (v) => setState(() => _typed = v),
-          ),
-        ),
-        Expanded(
-          child: found.isEmpty
-              ? const Center(child: Text('No match'))
-              : ListView.builder(
-                  itemCount: found.length,
-                  itemBuilder: (context, i) => ListTile(
-                    title: Text(found[i].name),
-                    selected: found[i].id == widget.chosen,
-                    trailing: found[i].id == widget.chosen ? const Icon(Icons.check) : null,
-                    onTap: () => Navigator.pop(context, (id: found[i].id)),
-                  ),
-                ),
-        ),
-      ],
-    );
-    if (MediaQuery.sizeOf(context).width < 600) return Dialog.fullscreen(child: SafeArea(child: body));
-    return Dialog(
-      child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 480, maxHeight: 560), child: body),
+      onChanged: (id) => onChanged(field.options.where((o) => o.id == id).firstOrNull),
     );
   }
 }

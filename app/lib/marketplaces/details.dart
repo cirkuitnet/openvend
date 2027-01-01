@@ -35,9 +35,6 @@ typedef AskDetails = Future<ListingAnswers?> Function(
   Future<void> Function(ListingAnswers answers)? onSave,
 });
 
-/// The last part of "Clothing > Women > Coats".
-String categoryLeaf(String path) => path.split(' > ').last;
-
 /// Draws the fields the server says a marketplace has.
 Future<ListingAnswers?> showListingDetails(
   BuildContext context,
